@@ -468,8 +468,8 @@ test('instructor lesson context combines live progress, homework and recommendat
       if (outgoing.url().endsWith(`/${callable}`)) requests.recommendations++;
       if (outgoing.url().endsWith(`/${progressHistoryCallable}`)) requests.progress++;
       if (
-        outgoing.url().includes('/google.firestore.v1.Firestore/Listen/channel') &&
-        decodeURIComponent(outgoing.postData() ?? '').includes('isHomework')
+        new URL(outgoing.url()).pathname.endsWith('/queryChatMessages') &&
+        outgoing.postDataJSON()?.data?.homeworkOnly === true
       )
         requests.homework++;
     });

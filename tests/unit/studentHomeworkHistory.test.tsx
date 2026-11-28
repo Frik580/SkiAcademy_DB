@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Booking, Instructor, UserProfile } from '../../src/types';
 import { translations } from '../../src/lib/i18n/translations';
@@ -7,8 +7,10 @@ import { StudentHomeworkDashboardSection } from '../../src/features/student-cabi
 import { getStudentHomeworkSources } from '../../src/features/student-cabinet/components/student/studentHomeworkSources';
 import type { CabinetSessionItem } from '../../src/features/course-enrollments';
 import type { LessonBookingCabinetItem } from '../../src/features/lesson-bookings/lessonBookingContracts';
+import { formatMessageTimestamp } from '../../src/features/student-cabinet/components/student/coachUtils';
 
 const fixture = vi.hoisted(() => ({
+  getIdToken: vi.fn().mockResolvedValue('student-id-token'),
   language: 'en' as 'en' | 'ru',
   history: {
     messages: [] as unknown[],
@@ -27,6 +29,16 @@ const fixture = vi.hoisted(() => ({
     signedIn: true,
     loadMore: vi.fn(),
   },
+}));
+vi.mock('../../src/infrastructure/firebase', async (original) => ({
+  ...(await original<object>()),
+  app: {
+    options: {
+      projectId: 'demo-ski-school-e2e',
+      storageBucket: 'demo-ski-school-e2e.appspot.com',
+    },
+  },
+  auth: { currentUser: { getIdToken: fixture.getIdToken } },
 }));
 vi.mock('../../src/app/providers/LanguageContext', () => ({
   useLanguage: () => ({
@@ -81,6 +93,7 @@ function show() {
 }
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
   fixture.history.messages = [];
   fixture.history.loading = false;
   fixture.history.error = false;
@@ -134,41 +147,85 @@ describe('student homework history UI', () => {
     fireEvent.click(screen.getByRole('button', { name: translations[fixture.language].retry }));
     expect(fixture.history.loadMore).toHaveBeenCalledOnce();
   });
-  it('preserves text, attachments, timestamps and newest-first order', () => {
+  it('preserves text, attachments, timestamps and newest-first order', async () => {
+    const mediaUrl =
+      'https://firebasestorage.googleapis.com/v0/b/demo-ski-school-e2e.appspot.com/o/chat%2Flesson%2Fmaterial.mp4?alt=media&token=private-token';
+    const request = vi
+      .fn()
+      .mockResolvedValue(
+        new Response('video', { headers: { 'X-Media-Size': '5', 'Content-Type': 'video/mp4' } })
+      );
+    const blobUrl = 'blob:private-homework';
+    const createObjectURL = vi.fn(() => blobUrl);
+    const revokeObjectURL = vi.fn();
+    vi.stubGlobal('fetch', request);
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static createObjectURL = createObjectURL;
+        static revokeObjectURL = revokeObjectURL;
+      }
+    );
+    fixture.language = 'en';
     fixture.history.hasMore = false;
     fixture.history.messages = [
       {
         id: 'new',
         threadId: 'lesson',
         bookingId: 'lesson',
+        senderRole: 'instructor',
         senderInstructorId: 'coach',
         senderName: 'Coach',
         timestamp: '2026-01-02T00:00:00.000Z',
         text: 'New homework',
         isHomework: true,
-        attachmentType: 'link',
-        attachmentUrl: 'https://example.com/material',
+        attachmentType: 'video',
+        attachmentUrl: mediaUrl,
         attachmentName: 'Material',
       },
       {
         id: 'old',
         threadId: 'lesson',
         bookingId: 'lesson',
+        senderRole: 'instructor',
         senderInstructorId: 'coach',
         senderName: 'Coach',
         timestamp: '2026-01-01T00:00:00.000Z',
         text: 'Old homework',
         isHomework: true,
+        attachmentType: 'link',
+        attachmentUrl: 'https://example.com/material',
+        attachmentName: 'Reading',
       },
     ];
-    show();
-    expect(screen.getByRole('link', { name: 'Material' }).getAttribute('href')).toBe(
+    const { container, unmount } = show();
+    expect(screen.getByRole('link', { name: 'Reading' })).toHaveAttribute(
+      'href',
       'https://example.com/material'
     );
+    for (const timestamp of ['2026-01-02T00:00:00.000Z', '2026-01-01T00:00:00.000Z']) {
+      expect(screen.getByText(formatMessageTimestamp(timestamp, 'en'))).toBeVisible();
+    }
     expect(
       screen.getByText('New homework').compareDocumentPosition(screen.getByText('Old homework')) &
         Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
+    expect(request).not.toHaveBeenCalled();
+    expect(screen.queryByRole('link', { name: 'Material' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Material' }));
+    await waitFor(() => expect(container.querySelector('video')).toHaveAttribute('src', blobUrl));
+    expect(request).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining('/bookingChatMedia?path=chat%2Flesson%2Fmaterial.mp4&index=0'),
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer student-id-token' }),
+      })
+    );
+    expect(request.mock.calls[0][0]).not.toContain('private-token');
+    expect(container.innerHTML).not.toContain('private-token');
+    expect(createObjectURL).toHaveBeenCalledWith(expect.any(Blob));
+    unmount();
+    expect(revokeObjectURL).toHaveBeenCalledWith(blobUrl);
   });
 });
 

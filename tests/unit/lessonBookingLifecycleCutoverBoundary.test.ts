@@ -338,21 +338,45 @@ describe('T32.9A.9B.3 canonical lesson feedback isolation', () => {
     );
   });
 
-  it('keeps legacy recommendation client writes denied and chat homework intact', () => {
+  it('keeps legacy recommendation writes isolated and chat homework on server-authorized paths', () => {
     const rules = readRepoFile('firestore.rules');
     expect(rules).toContain('match /participant_lesson_feedback/{feedbackId}');
-    expect(rules).toContain(
-      'Legacy bookings.recommendations / completedRecommendationIds client writes are closed.'
+    const bookingRules = rules
+      .split('match /bookings/{bookingId}')[1]
+      ?.split('match /availability_slots/')[0];
+    expect(bookingRules).toMatch(/allow update: if \(\s*isAdmin\(\) &&/);
+    expect(bookingRules).toMatch(
+      /match \/messages\/\{messageId\} \{\s*allow read, write: if false;\s*\}/
     );
-    expect(rules).toContain("affectedKeys().hasOnly(['isHomework', 'homeworkForParticipantIds'])");
+    expect(bookingRules).toMatch(
+      /match \/verified_chat_messages\/\{messageId\} \{\s*allow read: if isAuthenticated\(\) && canAccessChatMessages\(bookingId\);\s*allow create, update, delete: if false;\s*\}/
+    );
     const chatService = readRepoFile('src/features/chat/chatService.ts');
-    expect(chatService).toContain('setChatMessageHomework');
-    expect(chatService).toContain('isHomework');
-    expect(chatService).toContain('homeworkForParticipantIds');
+    const homeworkMutation = chatService.split('export async function setChatMessageHomework')[1];
+    expect(homeworkMutation).toMatch(
+      /callFunction\(\s*'mutateChatMessage',\s*\{\s*operation: 'homework'/
+    );
+    expect(homeworkMutation).toContain('expectedAccountId');
+    expect(homeworkMutation).toContain('isHomework');
+    expect(homeworkMutation).toContain('participantIds: homeworkForParticipantIds');
     expect(chatService).not.toContain('homeworkForUserIds');
+    const functionsIndex = readRepoFile('functions/src/index.ts');
+    expect(functionsIndex).toContain('export const mutateChatMessage = onCall(');
+    const chatWrite = readRepoFile('functions/src/chat/chatMessagesWrite.ts');
+    expect(chatWrite).toContain('request.auth?.uid');
+    expect(chatWrite).toContain('await authorizeChatMedia(');
+    expect(chatWrite).toContain('Not the message owner.');
+    const history = readRepoFile('src/features/chat/homeworkHistory.ts');
+    expect(history).toMatch(
+      /'queryChatMessages',\s*\{[^}]*homeworkOnly: true, includeArchivedHomework: true/
+    );
     const chatModal = readRepoFile('src/features/bookings/components/BookingChatModal.tsx');
-    expect(chatModal).toContain('setChatMessageHomework');
-    expect(chatModal).toContain('isHomework');
+    expect(chatModal).toContain(
+      'await setChatMessageHomework(threadId, msg.id, currentUserProfile.uid, true, targets)'
+    );
+    expect(chatModal).toContain(
+      'await setChatMessageHomework(threadId, msg.id, currentUserProfile.uid, false)'
+    );
     expect(chatModal).toContain('HomeworkPanel');
     expect(chatModal).toContain('buildHomeworkForParticipantIds');
     const homework = readRepoFile('src/domain/chat/chatHomework.ts');

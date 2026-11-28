@@ -21,10 +21,13 @@ const { AccountSchema, BookingSchema, timestampFromDate } = requireFunctions(
   '@ski-academy/shared-domain'
 );
 
+const homeworkCallable = '**/queryChatMessages';
+
 function isHomeworkRead(request: Request) {
   return (
-    request.url().includes('/google.firestore.v1.Firestore/Listen/channel') &&
-    decodeURIComponent(request.postData() ?? '').includes('isHomework')
+    request.method() === 'POST' &&
+    new URL(request.url()).pathname.endsWith('/queryChatMessages') &&
+    request.postDataJSON()?.data?.homeworkOnly === true
   );
 }
 
@@ -128,15 +131,26 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
     const id = String(i).padStart(2, '0');
     const text = `Homework fixture ${id}`;
     const targets = i >= 25 ? [b] : i === 24 ? [a] : [];
-    seed(`bookings/${thread}/messages/${id}`, {
+    seed(`bookings/${thread}/verified_chat_messages/${id}`, {
       bookingId: thread,
       timestamp: new Date(Date.UTC(2026, 0, 1, 0, i < 2 ? 0 : i)).toISOString(),
       text,
+      senderId: accountId,
+      senderRole: 'instructor',
+      senderInstructorId: instructorId,
       isHomework: true,
       homeworkForParticipantIds: targets,
     });
     if (i < 25) expectedA.push(text);
   }
+  seed(`bookings/${group}/messages/archived`, {
+    timestamp: '2025-12-31T00:00:00.000Z',
+    text: 'Archived fixture',
+    senderRole: 'instructor',
+    senderName: 'Unverified historical name',
+    isHomework: true,
+    homeworkForParticipantIds: ['unrelated-homework-participant'],
+  });
   seed(`bookings/${foreign}/messages/private`, {
     timestamp: '2026-01-01T00:00:00.000Z',
     text: 'Private fixture',
@@ -163,6 +177,32 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
     );
     expect(denied.status()).toBe(403);
     expect((await denied.json()).error.status).toBe('PERMISSION_DENIED');
+    const archivedRead = await request.get(
+      `http://${FIRESTORE_EMULATOR_HOST}/v1/projects/${E2E_PROJECT_ID}/databases/(default)/documents/bookings/${group}/messages/archived`,
+      { headers: { Authorization: `Bearer ${idToken}` } }
+    );
+    expect(archivedRead.status()).toBe(403);
+    const allowedCallable = await request.post(functionsCallableUrl('queryChatMessages'), {
+      headers: { Authorization: `Bearer ${idToken}` },
+      data: { data: { threadId: group, homeworkOnly: true, includeArchivedHomework: true } },
+    });
+    expect(allowedCallable.ok()).toBe(true);
+    const { result: history } = await allowedCallable.json();
+    expect(history.messages).toContainEqual(
+      expect.objectContaining({
+        id: 'archived',
+        archived: true,
+        senderId: '',
+        senderName: '',
+        isHomework: true,
+      })
+    );
+    const deniedCallable = await request.post(functionsCallableUrl('queryChatMessages'), {
+      headers: { Authorization: `Bearer ${idToken}` },
+      data: { data: { threadId: foreign, homeworkOnly: true, includeArchivedHomework: true } },
+    });
+    expect(deniedCallable.status()).toBe(403);
+    expect((await deniedCallable.json()).error.status).toBe('PERMISSION_DENIED');
 
     // Verify that the seeded lessons reach the canonical schedule and warm its cold worker.
     const schedule = await request.post(functionsCallableUrl('queryLessonBookingReadModels'), {
@@ -218,6 +258,9 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
     await expect(section('en').getByText(translations.en.lessonHomeworkEmpty)).toHaveCount(0);
     await expect(cards).toHaveCount(0);
     expect(homeworkReads.length).toBeGreaterThan(0);
+    expect(homeworkReads.every((read) => read.postDataJSON().data.includeArchivedHomework)).toBe(
+      true
+    );
     await more.click();
     await expect(cards).toHaveCount(20);
     await more.click();
@@ -239,14 +282,13 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
     await expect(cards).toHaveCount(32);
     await page.keyboard.press('Escape');
 
-    // Hold a real Firestore request while closing B and opening A on another Booking.
+    // Hold a real callable request while closing B and opening A on another Booking.
     let releaseRead!: () => void;
     const heldRead = new Promise<void>((resolve) => {
       releaseRead = resolve;
     });
-    const listen = '**/google.firestore.v1.Firestore/Listen/channel?**';
     let held = false;
-    await page.route(listen, async (route) => {
+    await page.route(homeworkCallable, async (route) => {
       if (!held && isHomeworkRead(route.request())) {
         held = true;
         await heldRead;
@@ -257,20 +299,26 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
       await openB.click();
       const started = page.waitForRequest(isHomeworkRead);
       await toggle('en').click();
-      await started;
+      const previousRequest = await started;
       await expect(more).toBeDisabled();
       await page.keyboard.press('Escape');
       await expect(dialog).toHaveCount(0);
       await openA.last().click();
       await expect(toggle('en')).toHaveAttribute('aria-expanded', 'false');
       await toggle('en').click();
+      const previousResponse = page.waitForResponse(
+        (response) => response.request() === previousRequest
+      );
       releaseRead();
+      const staleResponse = await previousResponse;
+      expect(staleResponse.ok()).toBe(true);
+      expect(await staleResponse.finished()).toBeNull();
       await expect(section('en').getByText(translations.en.lessonHomeworkEmptyPage)).toBeVisible();
       await expect(cards).toHaveCount(0);
       await page.keyboard.press('Escape');
     } finally {
       releaseRead();
-      await page.unroute(listen);
+      await page.unroute(homeworkCallable);
     }
 
     // Revoke a previously discovered source while the schedule still holds its original snapshot.

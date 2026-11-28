@@ -1,6 +1,8 @@
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { User } from 'firebase/auth';
+import type { ChatMessage } from '../../src/types';
+import type { HomeworkPage } from '../../src/features/chat/homeworkHistory';
 import { useAuthStore } from '../../src/features/auth/authStore';
 import { useLessonHomeworkHistory } from '../../src/features/instructor-workspace/useLessonHomeworkHistory';
 import { getStudentHomeworkSources } from '../../src/features/student-cabinet/components/student/studentHomeworkSources';
@@ -18,19 +20,32 @@ vi.mock('../../src/infrastructure/firebase', async (original) => ({
   getDocs: mocks.getDocs,
   getDoc: mocks.getDoc,
 }));
-const response = (id: string, participantId: string) => ({
-  docs: [
-    {
-      id,
-      data: () => ({
-        timestamp: '2026-11-01T00:00:00Z',
-        isHomework: true,
-        text: id,
-        homeworkForParticipantIds: [participantId],
-      }),
-    },
-  ],
+const message = (
+  id: string,
+  participantId: string,
+  threadId = `course-${participantId}`
+): ChatMessage => ({
+  id,
+  bookingId: threadId,
+  senderId: 'coach',
+  senderRole: 'instructor',
+  senderName: 'Coach',
+  senderAvatar: '',
+  timestamp: '2026-11-01T00:00:00Z',
+  isHomework: true,
+  text: id,
+  homeworkForParticipantIds: [participantId],
 });
+function response(messages: ChatMessage[], hasMore = false): HomeworkPage {
+  const last = messages.at(-1);
+  return {
+    messages,
+    cursor: last
+      ? { id: last.id, timestamp: last.timestamp, source: 'verified_chat_messages' }
+      : null,
+    hasMore,
+  };
+}
 const sessions = ['a', 'b'].map((participantId) => ({
   kind: 'course_day',
   participantId,
@@ -43,7 +58,6 @@ const sessions = ['a', 'b'].map((participantId) => ({
 beforeEach(() => {
   vi.resetAllMocks();
   useAuthStore.setState({ firebaseUser: { uid: 'account' } as User, authGeneration: 1 });
-  mocks.getDocs.mockResolvedValue({ docs: [] });
   mocks.getDoc.mockResolvedValue({ exists: () => false });
 });
 afterEach(cleanup);
@@ -113,9 +127,8 @@ it('ignores late legacy confirmation across A → B → A and sign-out', async (
 it.each(['success', 'denied'] as const)(
   'isolates A → B → A even when the first A callable settles late (%s)',
   async (outcome) => {
-    let resolve!: (value: unknown) => void;
+    let resolve!: (value: HomeworkPage) => void;
     let reject!: (error: unknown) => void;
-    mocks.getDocs.mockRejectedValueOnce({ code: 'permission-denied' });
     mocks.callFunction.mockImplementationOnce(
       () =>
         new Promise((yes, no) => {
@@ -134,42 +147,46 @@ it.each(['success', 'denied'] as const)(
       { initialProps: { participantId: 'a' } }
     );
     await waitFor(() => expect(mocks.callFunction).toHaveBeenCalledOnce());
-    expect(mocks.callFunction.mock.calls[0][1]).toMatchObject({
-      threadId: 'course-a',
-      homeworkOnly: true,
-    });
-    mocks.getDocs.mockResolvedValueOnce(response('current-b', 'b'));
+    mocks.callFunction.mockResolvedValueOnce(response([message('current-b', 'b')]));
     view.rerender({ participantId: 'b' });
     expect(view.result.current.items).toEqual([]);
     await waitFor(() => expect(view.result.current.items[0]?.id).toBe('current-b'));
-    mocks.getDocs.mockResolvedValueOnce(response('current-a', 'a'));
+    mocks.callFunction.mockResolvedValueOnce(response([message('current-a', 'a')]));
     view.rerender({ participantId: 'a' });
     expect(view.result.current.items).toEqual([]);
     await waitFor(() => expect(view.result.current.items[0]?.id).toBe('current-a'));
     await act(async () => {
       if (outcome === 'denied') reject({ code: 'functions/permission-denied' });
-      else
-        resolve({
-          messages: [{ ...response('stale-a', 'a').docs[0].data(), id: 'stale-a' }],
-          cursor: null,
-          hasMore: false,
-        });
+      else resolve(response([message('stale-a', 'a')]));
     });
     expect(view.result.current.items.map((item) => item.id)).toEqual(['current-a']);
     expect(view.result.current.denied).toEqual([]);
-    expect(mocks.callFunction).toHaveBeenCalledOnce();
-    expect(
-      mocks.getDocs.mock.calls.every(
-        ([query]) => !JSON.stringify(query._query).includes('enrollment-')
-      )
-    ).toBe(true);
+    expect(mocks.callFunction.mock.calls.map(([name, input]) => [name, input])).toEqual(
+      ['course-a', 'course-b', 'course-a'].map((threadId) => [
+        'queryChatMessages',
+        { threadId, take: 1, homeworkOnly: true, includeArchivedHomework: true },
+      ])
+    );
+    expect(mocks.getDocs).not.toHaveBeenCalled();
   }
 );
 
 it('filters another participant audience even in an authorized shared course', async () => {
-  mocks.getDocs.mockResolvedValueOnce({
-    docs: [...response('for-a', 'a').docs, ...response('for-b', 'b').docs],
+  mocks.callFunction.mockImplementation((_, { threadId, cursor }) => {
+    if (threadId === 'foreign-course') {
+      return Promise.reject({ code: 'functions/permission-denied' });
+    }
+    return Promise.resolve(
+      cursor
+        ? response([message('for-a', 'a', threadId)])
+        : response([message('for-b', 'b', threadId)], true)
+    );
   });
-  const view = renderHook(() => useLessonHomeworkHistory(['shared-course'], 'a', 'account', true));
-  await waitFor(() => expect(view.result.current.items.map((item) => item.id)).toEqual(['for-a']));
+  const view = renderHook(() =>
+    useLessonHomeworkHistory(['shared-course', 'foreign-course'], 'a', 'account', true)
+  );
+  await waitFor(() => {
+    expect(view.result.current.items.map((item) => item.id)).toEqual(['for-a']);
+    expect(view.result.current.denied).toEqual(['foreign-course']);
+  });
 });

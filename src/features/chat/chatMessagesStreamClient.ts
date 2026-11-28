@@ -115,7 +115,7 @@ export function subscribeChatMessageStream(
     stream.observers.delete(observer);
     if (!stream.observers.size) {
       stream.stop();
-      streams.delete(key);
+      if (streams.get(key) === stream) streams.delete(key);
     }
   };
 }

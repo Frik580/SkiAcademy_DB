@@ -155,11 +155,24 @@ describe('firestore.rules guardrails', () => {
     );
   });
 
-  it('protects strict and provisioned canonical courses from legacy Admin writes', () => {
-    expect(rulesSource).toContain('function hasStrictCanonicalCourseTopLevelShape');
-    expect(rulesSource).toContain('function canonicalCourseProtectedFromLegacyAdminWrites');
-    expect(rulesSource).toMatch(
-      /allow update, delete: if isAdmin\(\) &&[\s\S]*legacyAdminCourseWriteAllowed\(resource\.data\)/
+  it('protects canonical courses using stable metadata on both write images', () => {
+    const classifier = rulesSource.match(
+      /function canonicalCourseProtectedFromLegacyAdminWrites\(course\) \{([^}]+)\}/
+    )?.[1];
+    expect(classifier).toContain("course.keys().hasAll(['courseId', 'revision', 'audit'])");
+    expect(classifier).toContain('hasCanonicalProvisioningMarker(course)');
+    expect(classifier).not.toContain('hasOnly');
+
+    const courses = rulesSource
+      .match(/match \/courses\/\{courseId\} \{([^}]+)\}/)?.[1]
+      .replace(/\s+/g, ' ');
+    const protectedCourse = 'canonicalCourseProtectedFromLegacyAdminWrites';
+    expect(courses).toContain(`allow create: if !${protectedCourse}(request.resource.data)`);
+    expect(courses).toContain(
+      `allow update: if !${protectedCourse}(resource.data) && !${protectedCourse}(request.resource.data)`
+    );
+    expect(courses).toContain(
+      `allow delete: if resource != null && !${protectedCourse}(resource.data)`
     );
   });
 });

@@ -170,6 +170,38 @@ function toTransactionPath(path: string): string {
   return path.startsWith('/') ? path.slice(1) : path;
 }
 
+export async function readCanonicalCommandReplay<Kind extends CommandKind>(
+  session: CanonicalAtomicTransactionSession,
+  envelope: CommandEnvelope<Kind>,
+  identity: ReturnType<typeof resolveCommandIdempotencyIdentity>
+): Promise<CommandResult<Kind> | undefined> {
+  const idempotencyPath = toTransactionPath(identity.recordPath);
+  const idempotencyRead = await session.tx.get({ path: idempotencyPath });
+  session.plan.planRead({ path: idempotencyPath, category: 'idempotency' });
+  if (!idempotencyRead.exists) return undefined;
+
+  const parsedRecord = parseCommandIdempotencyRecord(idempotencyRead.data);
+  if (!parsedRecord.success) {
+    throw new CanonicalCommandError('internal', {
+      correlationId: envelope.context.correlationId,
+    });
+  }
+
+  const record = parsedRecord.data;
+  if (
+    record.actorScope !== identity.actorScope ||
+    record.dataScope !== identity.scope.dataScope ||
+    record.testSessionId !==
+      (identity.scope.dataScope === 'test' ? identity.scope.testSessionId : undefined) ||
+    record.commandKind !== envelope.kind ||
+    record.fingerprint !== identity.fingerprint
+  ) {
+    throw idempotencyConflictError(envelope);
+  }
+
+  return fromStoredCommandResult(record.result, envelope.kind);
+}
+
 export async function executeAuthoritativeIdempotentCanonicalCommand<Kind extends CommandKind>(
   input: ExecuteAuthoritativeIdempotentCanonicalCommandInput<Kind>
 ): Promise<CommandResult<Kind>> {
@@ -200,32 +232,10 @@ export async function executeIdempotentCanonicalCommand<Kind extends CommandKind
       correlationId: envelope.context.correlationId,
       run: async (baseSession) => {
         const session = scopeCanonicalTransactionSession(baseSession, executionScope);
-        const idempotencyRead = await session.tx.get({ path: idempotencyPath });
-        session.plan.planRead({ path: idempotencyPath, category: 'idempotency' });
-
-        if (idempotencyRead.exists) {
-          const parsedRecord = parseCommandIdempotencyRecord(idempotencyRead.data);
-          if (!parsedRecord.success) {
-            throw new CanonicalCommandError('internal', {
-              correlationId: envelope.context.correlationId,
-            });
-          }
-
-          const record = parsedRecord.data;
-          if (
-            record.actorScope !== identity.actorScope ||
-            record.dataScope !== identity.scope.dataScope ||
-            record.testSessionId !==
-              (identity.scope.dataScope === 'test' ? identity.scope.testSessionId : undefined) ||
-            record.commandKind !== envelope.kind ||
-            record.fingerprint !== identity.fingerprint
-          ) {
-            throw idempotencyConflictError(envelope);
-          }
-
-          const result = fromStoredCommandResult(record.result, envelope.kind);
-          if (handler.authorizeReplay) await handler.authorizeReplay(session, result);
-          return { result, replayed: true };
+        const replay = await readCanonicalCommandReplay(session, envelope, identity);
+        if (replay) {
+          if (handler.authorizeReplay) await handler.authorizeReplay(session, replay);
+          return { result: replay, replayed: true };
         }
 
         if (revisionTarget !== undefined) {

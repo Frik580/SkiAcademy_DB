@@ -116,7 +116,7 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
       ...(phoneNumber ? { phoneNumber } : {}),
     };
     await saveUserProfileService(profile);
-    addNotification('success', t('authWelcomeAcademy'), t('authRegisteredCredits'));
+    addNotification('success', t('authWelcomeAcademy'), t('authRegisteredSuccess'));
     onSuccess(profile);
   };
 
@@ -235,7 +235,7 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
         };
 
         await saveUserProfileService(finalProfile);
-        addNotification('success', t('authWelcomeAcademy'), t('authGoogleLinkedCredits'));
+        addNotification('success', t('authWelcomeAcademy'), t('authGoogleLinkedSuccess'));
       } else {
         const actualName = user.displayName || finalProfile.displayName;
         addNotification(

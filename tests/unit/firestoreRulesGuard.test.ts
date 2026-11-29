@@ -30,8 +30,7 @@ describe('firestore.rules guardrails', () => {
 
   it('denies leftover profile money fields and client-fabricated ledger history', () => {
     expect(rulesSource).toContain('function authoritativeMoneyFieldsUnchanged');
-    expect(rulesSource).toContain('function validStarterCreditSetting');
-    expect(rulesSource).toContain('amountKzt');
+    expect(rulesSource).toContain("settingId != 'starter_credit'");
     expect(rulesSource).not.toContain('function validBalanceDecreaseOnly');
     expect(rulesSource).not.toMatch(
       /request\.resource\.data\.balanceUSD < resource\.data\.balanceUSD;/
@@ -85,7 +84,7 @@ describe('firestore.rules guardrails', () => {
 
   it('contains direct Admin monetary and destructive writes', () => {
     expect(rulesSource).toContain('function authoritativeMoneyFieldsUnchanged');
-    expect(rulesSource).toContain('function validStarterCreditSetting');
+    expect(rulesSource).toContain("settingId != 'starter_credit'");
     expect(rulesSource).toMatch(/match \/users\/\{userId\}[\s\S]*allow delete: if false;/);
     expect(rulesSource).toMatch(
       /match \/settings\/\{settingId\}[\s\S]*settingId != 'guest_wallet'/

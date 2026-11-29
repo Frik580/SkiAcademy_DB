@@ -67,7 +67,6 @@ export * from './paths';
 export * from './paymentWallet';
 export * from './kaspiManualPayment';
 export * from './paymentWalletOperations';
-export * from './starterCredit';
 export * from './testSessions';
 export * from './testSessionLifecycle';
 export * from './canonicalScope';

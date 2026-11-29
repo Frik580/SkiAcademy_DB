@@ -143,7 +143,7 @@ export const translations = {
     welcomeSub: 'Sign in to schedule elite instructors',
     welcomeSub2: 'Manage your wallet and track training sessions.',
     signUpTitle: 'Create your account',
-    signUpSub: 'Join today and receive a starter booking credit!',
+    signUpSub: 'Create an account to book lessons, enroll in courses, and track your progress.',
     fullName: 'Full Name',
     phoneOptional: 'Phone Number (Optional)',
     emailAddress: 'Email Address',
@@ -159,15 +159,13 @@ export const translations = {
     adminMgr: 'Admin Manager',
     topCoaching: 'Top Resort Coaching',
     topCoachingDesc: 'Learn from high-level, multi-lingual FIS certified instructors.',
-    starterCredits: 'Starter Gift Credits',
-    starterCreditsDesc: 'Every new sign-up instantly receives a starter mock balance to explore.',
     seamlessDash: 'Seamless Dashboard',
     seamlessDashDesc: 'Book, cancel, or leave rating reviews directly from your cabinet.',
     authDisplayNameRequired: 'Display name is required',
     authNameCharactersOnly:
       'Name must contain only English or Russian letters, spaces, and hyphens.',
     authWelcomeAcademy: 'Welcome to Carve Academy!',
-    authRegisteredCredits: 'Registered successfully. Enjoy your starter credits!',
+    authRegisteredSuccess: 'Your account has been created.',
     authVerificationInstructions:
       'Confirm your email using the link, then continue here. Your profile will be created after confirmation.',
     authVerificationCheck: 'I confirmed my email',
@@ -205,7 +203,7 @@ export const translations = {
     authErrorPrefix: 'Authentication error:',
     authVerifyCredentials: 'Please verify your credentials and try again.',
     authIssue: 'Auth Issue',
-    authGoogleLinkedCredits: 'Google account linked. Enjoy your starter credits!',
+    authGoogleLinkedSuccess: 'Your Google account is linked.',
     authGoogleProfileFound: 'Found your pre-existing profile with balance',
     authLinkedToName: 'linked to name',
     authPopupBlocked: 'Popup Blocked',
@@ -241,7 +239,7 @@ export const translations = {
     freshPowder: 'Fresh Powder Alert',
     heroTitle: 'Excel Your Stance with Carve Academy',
     heroDesc:
-      'Schedule private, fully customized lessons with resort pro ski and snowboard coaches. Starter balance included.',
+      'Schedule private, fully customized lessons with resort pro ski and snowboard coaches.',
     viewInstructors: 'View Instructors',
     topUpWallet: 'Top Up Wallet',
 
@@ -496,7 +494,6 @@ export const translations = {
     participantAchievementsLoadError: 'Could not load achievements.',
     dashboardLayoutLoadError: 'Could not load the dashboard layout.',
     notificationRetentionLoadError: 'Could not load the notification retention setting.',
-    starterCreditLoadError: 'Could not load the starter credit setting.',
     skillConfigLoadError: 'Could not load the skill matrix.',
     achievementsConfigLoadError: 'Could not load the achievement settings.',
     scProfileSeason: 'This season',
@@ -1661,7 +1658,7 @@ export const translations = {
     adminTestingCreatedAt: 'Created',
     adminTestingStartingBalance: 'Starting test balance',
     adminTestingStartingBalanceHint:
-      'Used only for Test Actor wallets. Production Starter Credit is unchanged.',
+      'Used only for Test Actor wallets.',
     adminTestingInventory: 'Test inventory',
     adminTestingActors: 'Test Actors',
     adminTestingCourseTemplates: 'LIVE course templates',
@@ -1799,13 +1796,6 @@ export const translations = {
     notificationRetentionUnit: 'days',
     notificationRetentionUpdated: 'Notification retention updated',
     notificationRetentionUpdatedDesc: 'The auto-deletion period for notifications has been saved.',
-    starterCreditSettingTitle: 'Starter gift credit',
-    starterCreditSettingSub: 'Registration prize balance granted to new clients',
-    starterCreditSettingLabel: 'Gift amount',
-    starterCreditSettingDesc:
-      'Every newly registered client receives this KZT amount on canonical Wallet as a one-time Starter Credit. Range: 0–10,000 ₸.',
-    starterCreditUpdated: 'Starter gift credit updated',
-    starterCreditUpdatedDesc: 'The registration prize balance has been saved.',
     resortDetailsTitle: 'Resort Details & Weather Location',
     resortDetailsSub:
       'Configure the default resort name and coordinate system. Weather statistics automatically load from Open-Meteo API.',
@@ -2077,9 +2067,8 @@ export const translations = {
     noClientsFound: 'No clients found in the database.',
     editProfile: 'Edit Profile',
     newClientRegistration: 'New Client',
-    startingBalance: 'Starting Balance (KZT)',
     directBalanceEditingDisabled:
-      'Direct balance editing is disabled. Existing balances are read-only; new clients receive the configured starter credit.',
+      'Direct balance editing is disabled. Existing balances are read-only.',
     existingClientEmailEditingDisabled:
       'Existing client email is read-only because it controls legacy profile ownership.',
     accessRole: 'Access Role',
@@ -2888,7 +2877,7 @@ export const translations = {
     welcomeSub: 'Войдите, чтобы бронировать инструкторов',
     welcomeSub2: 'Управляйте кошельком и следите за тренировками.',
     signUpTitle: 'Создать аккаунт',
-    signUpSub: 'Зарегистрируйтесь сегодня и получите стартовый кредит на бронирование!',
+    signUpSub: 'Создайте аккаунт, чтобы бронировать занятия, записываться на курсы и отслеживать свой прогресс.',
     fullName: 'Полное имя',
     phoneOptional: 'Номер телефона (необязательно)',
     emailAddress: 'Электронная почта',
@@ -2905,9 +2894,6 @@ export const translations = {
     topCoaching: 'Лучшие инструкторы курорта',
     topCoachingDesc:
       'Обучайтесь у высококлассных многоязычных инструкторов, сертифицированных FIS.',
-    starterCredits: 'Стартовые подарочные кредиты',
-    starterCreditsDesc:
-      'Каждый новый зарегистрированный пользователь мгновенно получает стартовый учебный баланс для ознакомления.',
     seamlessDash: 'Удобная панель управления',
     seamlessDashDesc:
       'Бронируйте, отменяйте занятия или оставляйте отзывы прямо из личного кабинета.',
@@ -2915,7 +2901,7 @@ export const translations = {
     authNameCharactersOnly:
       'Имя должно содержать только английские или русские буквы, пробелы и дефисы.',
     authWelcomeAcademy: 'Добро пожаловать в Академию карвинга!',
-    authRegisteredCredits: 'Регистрация успешна! Получите стартовый баланс на счёт!',
+    authRegisteredSuccess: 'Аккаунт успешно создан.',
     authVerificationInstructions:
       'Подтвердите почту по ссылке из письма и продолжите здесь. Профиль будет создан после подтверждения.',
     authVerificationCheck: 'Я подтвердил почту',
@@ -2952,7 +2938,7 @@ export const translations = {
     authErrorPrefix: 'Ошибка авторизации:',
     authVerifyCredentials: 'Проверьте введённые данные и попробуйте ещё раз.',
     authIssue: 'Ошибка авторизации',
-    authGoogleLinkedCredits: 'Аккаунт Google привязан. Получите стартовый баланс на счёт!',
+    authGoogleLinkedSuccess: 'Аккаунт Google привязан.',
     authGoogleProfileFound: 'Найден ваш существующий профиль с балансом',
     authLinkedToName: 'привязанный к имени',
     authPopupBlocked: 'Окно заблокировано',
@@ -2988,7 +2974,7 @@ export const translations = {
     freshPowder: 'Внимание: Свежий пухляк!',
     heroTitle: 'Оттачивайте технику в Академии карвинга Carve Academy',
     heroDesc:
-      'Запланируйте индивидуальные уроки с профессиональными тренерами курорта по лыжам и сноуборду. Стартовый баланс включён.',
+      'Запланируйте индивидуальные уроки с профессиональными тренерами курорта по лыжам и сноуборду.',
     viewInstructors: 'Посмотреть инструкторов',
     topUpWallet: 'Пополнить баланс',
 
@@ -3246,7 +3232,6 @@ export const translations = {
     participantAchievementsLoadError: 'Не удалось загрузить достижения.',
     dashboardLayoutLoadError: 'Не удалось загрузить раскладку кабинета.',
     notificationRetentionLoadError: 'Не удалось загрузить срок хранения уведомлений.',
-    starterCreditLoadError: 'Не удалось загрузить настройку стартового бонуса.',
     skillConfigLoadError: 'Не удалось загрузить матрицу навыков.',
     achievementsConfigLoadError: 'Не удалось загрузить настройки достижений.',
     scProfileSeason: 'Этот сезон',
@@ -4410,7 +4395,7 @@ export const translations = {
     adminTestingCreatedAt: 'Создана',
     adminTestingStartingBalance: 'Стартовый тестовый баланс',
     adminTestingStartingBalanceHint:
-      'Используется только для кошельков Test Actor. Production Starter Credit не меняется.',
+      'Используется только для кошельков Test Actor.',
     adminTestingInventory: 'Тестовый инвентарь',
     adminTestingActors: 'Test Actors',
     adminTestingCourseTemplates: 'LIVE-шаблоны курсов',
@@ -4550,13 +4535,6 @@ export const translations = {
     notificationRetentionUnit: 'дней',
     notificationRetentionUpdated: 'Срок хранения уведомлений обновлён',
     notificationRetentionUpdatedDesc: 'Период автоматического удаления уведомлений сохранён.',
-    starterCreditSettingTitle: 'Призовой баланс',
-    starterCreditSettingSub: 'Стартовый подарочный баланс для новых клиентов',
-    starterCreditSettingLabel: 'Сумма подарка',
-    starterCreditSettingDesc:
-      'Каждый новый зарегистрированный клиент получает эту сумму в KZT на канонический кошелёк один раз. Диапазон: 0–10 000 ₸.',
-    starterCreditUpdated: 'Призовой баланс обновлён',
-    starterCreditUpdatedDesc: 'Размер стартового подарочного баланса сохранён.',
     resortDetailsTitle: 'Данные курорта и геолокация погоды',
     resortDetailsSub:
       'Настройка названия курорта и географических координат. Статистика погоды загружается автоматически через API Open-Meteo.',
@@ -4832,9 +4810,8 @@ export const translations = {
     noClientsFound: 'Клиенты в базе данных не найдены.',
     editProfile: 'Редактирование профиля',
     newClientRegistration: 'Регистрация клиента',
-    startingBalance: 'Стартовый баланс (KZT)',
     directBalanceEditingDisabled:
-      'Прямое изменение баланса отключено. Существующие балансы доступны только для чтения; новые клиенты получают настроенный стартовый кредит.',
+      'Прямое изменение баланса отключено. Существующие балансы доступны только для чтения.',
     existingClientEmailEditingDisabled:
       'Email существующего клиента доступен только для чтения, так как он определяет владельца legacy-профиля.',
     accessRole: 'Роль доступа',

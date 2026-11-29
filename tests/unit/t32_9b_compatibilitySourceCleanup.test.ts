@@ -53,7 +53,7 @@ describe('T32.9B compatibility source cleanup', () => {
     expect(rules).not.toContain('function validBalanceDecreaseOnly');
     expect(rules).not.toContain('function validPaymentLedgerCreate');
     expect(rules).toContain('function authoritativeMoneyFieldsUnchanged');
-    expect(rules).toContain('function validStarterCreditSetting');
+    expect(rules).toContain("settingId != 'starter_credit'");
 
     expect(translations).not.toContain('resetSchoolFinancesTitle');
     expect(translations).not.toContain('guestWalletPanelTitle');

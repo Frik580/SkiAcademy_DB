@@ -60,6 +60,7 @@ vi.mock('firebase/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('firebase/auth')>()),
   signInWithEmailAndPassword: (...args: any[]) => mockSignInWithEmailAndPassword(...args),
   createUserWithEmailAndPassword: (...args: any[]) => mockCreateUserWithEmailAndPassword(...args),
+  signInWithPopup: (...args: any[]) => mockSignInWithPopup(...args),
   sendPasswordResetEmail: (...args: any[]) => mockSendPasswordResetEmail(...args),
   sendEmailVerification: (...args: any[]) => mockSendEmailVerification(...args),
   reauthenticateWithPopup: (...args: any[]) => mockReauthenticateWithPopup(...args),
@@ -92,6 +93,34 @@ describe('Auth', () => {
     mockReadUserProfile.mockImplementation((data: any, id?: string) =>
       realReadUserProfile(data, id)
     );
+  });
+
+  it.each(['en', 'ru'] as const)('creates and then reuses a profile after Google sign-in (%s)', async (language) => {
+    mockLanguage.current = language;
+    const user = {
+      uid: 'google-sign-in',
+      email: 'google@example.com',
+      displayName: 'Google Student',
+      emailVerified: true,
+    };
+    mockSignInWithPopup.mockResolvedValue({ user });
+    const view = render(<Auth onSuccess={onSuccess} />);
+    await userEvent.click(screen.getByRole('button', { name: 'googleSignIn' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({
+      uid: user.uid,
+      email: user.email,
+    })));
+    expect(mockSetDoc).toHaveBeenCalledOnce();
+    expect(mockAddNotification).toHaveBeenCalledWith('success', 'authWelcomeAcademy', 'authGoogleLinkedSuccess');
+    const profile = onSuccess.mock.calls[0][0];
+    view.unmount();
+
+    mockGetDoc.mockResolvedValue({ id: user.uid, exists: () => true, data: () => profile });
+    render(<Auth onSuccess={onSuccess} />);
+    await userEvent.click(screen.getByRole('button', { name: 'googleSignIn' }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalledTimes(2));
+    expect(mockSetDoc).toHaveBeenCalledOnce();
+    expect(mockAddNotification).toHaveBeenLastCalledWith('success', 'authLoggedIn', 'authWelcomeBackName Google Student!');
   });
 
   it('renders the sign-in form by default', () => {

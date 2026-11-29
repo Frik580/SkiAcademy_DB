@@ -5,7 +5,6 @@ import { retrySecondarySetting, type SecondarySetting, useSettingsStore } from '
 const errorLabels = {
   studentDashboardLayout: 'dashboardLayoutLoadError',
   notificationRetentionDays: 'notificationRetentionLoadError',
-  starterCreditKzt: 'starterCreditLoadError',
   skillConfig: 'skillConfigLoadError',
   achievementsConfig: 'achievementsConfigLoadError',
 } satisfies Record<SecondarySetting, TranslationKey>;

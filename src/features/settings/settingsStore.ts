@@ -3,14 +3,12 @@ import { canonicalJsonStringify } from '@ski-academy/shared-domain/canonical/can
 import { AchievementsConfig, DEFAULT_ACHIEVEMENTS_CONFIG } from '../../domain/achievements';
 import { DEFAULT_NOTIFICATION_RETENTION_DAYS } from '../../domain/notifications';
 import { DEFAULT_SKILL_CONFIG, SkillConfig } from '../../domain/achievements';
-import { DEFAULT_STARTER_CREDIT_KZT } from '../../domain/wallet';
 import { notify, t } from '../../store/storeContext';
 import {
   saveAchievementsConfig,
   saveFiltersEnabled,
   saveNotificationRetentionDays,
   saveSkillConfig,
-  saveStarterCreditKzt,
   saveStudentDashboardLayout,
 } from './settingsService';
 import {
@@ -23,7 +21,6 @@ type SecondarySettingValues = Pick<
   SettingsState,
   | 'studentDashboardLayout'
   | 'notificationRetentionDays'
-  | 'starterCreditKzt'
   | 'skillConfig'
   | 'achievementsConfig'
 >;
@@ -50,19 +47,16 @@ export interface SettingsState {
   handleUpdateStudentDashboardLayout: (config: StudentDashboardLayout) => Promise<void>;
   filtersEnabled: boolean;
   notificationRetentionDays: number;
-  starterCreditKzt: number;
   skillConfig: SkillConfig;
   achievementsConfig: AchievementsConfig;
 
   setFiltersEnabled: (enabled: boolean) => void;
   setNotificationRetentionDays: (days: number) => void;
-  setStarterCreditKzt: (amount: number) => void;
   setSkillConfig: (config: SkillConfig) => void;
   setAchievementsConfig: (config: AchievementsConfig) => void;
 
   handleToggleFilters: (enabled: boolean) => Promise<void>;
   handleSetNotificationRetentionDays: (days: number) => Promise<void>;
-  handleSetStarterCreditKzt: (amount: number) => Promise<void>;
   handleUpdateSkillConfig: (config: SkillConfig) => Promise<void>;
   handleUpdateAchievementsConfig: (config: AchievementsConfig) => Promise<void>;
 }
@@ -71,7 +65,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   secondaryReads: {
     studentDashboardLayout: initialRead,
     notificationRetentionDays: initialRead,
-    starterCreditKzt: initialRead,
     skillConfig: initialRead,
     achievementsConfig: initialRead,
   },
@@ -111,14 +104,12 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
   },
   filtersEnabled: true,
   notificationRetentionDays: DEFAULT_NOTIFICATION_RETENTION_DAYS,
-  starterCreditKzt: DEFAULT_STARTER_CREDIT_KZT,
   skillConfig: DEFAULT_SKILL_CONFIG,
   achievementsConfig: DEFAULT_ACHIEVEMENTS_CONFIG,
 
   setFiltersEnabled: (filtersEnabled) => set({ filtersEnabled }),
   setNotificationRetentionDays: (days) =>
     get().receiveSecondarySetting('notificationRetentionDays', days, true),
-  setStarterCreditKzt: (amount) => get().receiveSecondarySetting('starterCreditKzt', amount, true),
   setSkillConfig: (config) => get().receiveSecondarySetting('skillConfig', config, true),
   setAchievementsConfig: (config) =>
     get().receiveSecondarySetting('achievementsConfig', config, true),
@@ -131,11 +122,6 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     const notificationRetentionDays = await saveNotificationRetentionDays(days);
     set({ notificationRetentionDays });
     notify('info', t('notificationRetentionUpdated'), t('notificationRetentionUpdatedDesc'));
-  },
-  handleSetStarterCreditKzt: async (amount) => {
-    const starterCreditKzt = await saveStarterCreditKzt(amount);
-    set({ starterCreditKzt });
-    notify('info', t('starterCreditUpdated'), t('starterCreditUpdatedDesc'));
   },
   handleUpdateSkillConfig: async (skillConfig) => {
     await saveSkillConfig(skillConfig);

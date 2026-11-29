@@ -13,12 +13,6 @@ import {
   MIN_NOTIFICATION_RETENTION_DAYS,
 } from '../../domain/notifications';
 import { SkillConfig } from '../../domain/achievements';
-import {
-  MAX_STARTER_CREDIT_KZT,
-  MIN_STARTER_CREDIT_KZT,
-  normalizeStarterCreditKzt,
-} from '../../domain/wallet';
-
 export const saveFiltersEnabled = (enabled: boolean): Promise<void> =>
   setDoc(doc(db, 'settings', 'instructor_filters'), { enabled });
 
@@ -44,16 +38,6 @@ export async function saveNotificationRetentionDays(days: number): Promise<numbe
   );
   await setDoc(doc(db, 'settings', 'notification_retention'), { days: normalizedDays });
   return normalizedDays;
-}
-
-export async function saveStarterCreditKzt(amount: number): Promise<number> {
-  const normalizedAmount = normalizeStarterCreditKzt(
-    Math.min(MAX_STARTER_CREDIT_KZT, Math.max(MIN_STARTER_CREDIT_KZT, amount))
-  );
-  await setDoc(doc(db, 'settings', 'starter_credit'), {
-    amountKzt: normalizedAmount,
-  });
-  return normalizedAmount;
 }
 
 export const saveSkillConfig = (config: SkillConfig): Promise<void> =>

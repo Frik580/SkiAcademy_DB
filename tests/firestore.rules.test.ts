@@ -1471,6 +1471,23 @@ describe('user profiles and roles', () => {
     );
   });
 
+  it('keeps the retired starter credit setting readable and denies writes for administrators', async () => {
+    const ownerDb = testEnv.authenticatedContext(OWNER_ID, { email: 'owner@example.com' }).firestore();
+    const ref = doc(ownerDb, 'settings', 'starter_credit');
+    await assertFails(setDoc(ref, { amountKzt: 300 }));
+
+    await seedData(async (context) => {
+      await setDoc(doc(context.firestore(), 'settings', 'starter_credit'), { amountKzt: 250 });
+    });
+    const publicDb = testEnv.unauthenticatedContext().firestore();
+    expect((await assertSucceeds(getDoc(doc(publicDb, 'settings', 'starter_credit')))).data())
+      .toEqual({ amountKzt: 250 });
+    await assertFails(updateDoc(ref, { amountKzt: 300 }));
+    await assertFails(setDoc(ref, { amountKzt: 0 }));
+    await assertFails(deleteDoc(ref));
+    await assertSucceeds(setDoc(doc(ownerDb, 'settings', 'instructor_filters'), { enabled: false }));
+  });
+
   it('constrains initial balances and denies Admin delete-recreate bypasses', async () => {
     const ownerDb = testEnv
       .authenticatedContext(OWNER_ID, { email: 'owner@example.com' })
@@ -1490,22 +1507,6 @@ describe('user profiles and roles', () => {
       balanceUSD: 250,
     };
 
-    await assertFails(setDoc(doc(ownerDb, 'settings', 'starter_credit'), { amountUsd: 999_999 }));
-    await assertFails(
-      setDoc(doc(ownerDb, 'settings', 'starter_credit'), {
-        amountKzt: 500,
-        amountUsd: 500,
-      })
-    );
-    await assertSucceeds(setDoc(doc(ownerDb, 'settings', 'starter_credit'), { amountKzt: 300 }));
-    await assertFails(
-      setDoc(doc(ownerDb, 'settings', 'starter_credit'), {
-        amountKzt: 400,
-        amountUsd: 500,
-      })
-    );
-    await assertSucceeds(setDoc(doc(ownerDb, 'settings', 'starter_credit'), { amountKzt: 250 }));
-    await assertSucceeds(setDoc(doc(ownerDb, 'settings', 'starter_credit'), { amountKzt: 0 }));
     await assertFails(
       setDoc(doc(ownerDb, 'users', 'client_inflated_wallet'), {
         ...userProfile('client_inflated_wallet', 'inflated@example.com'),

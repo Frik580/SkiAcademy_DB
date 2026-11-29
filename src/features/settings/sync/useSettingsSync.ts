@@ -7,7 +7,6 @@ import {
 } from '../../../domain/achievements';
 import { DEFAULT_NOTIFICATION_RETENTION_DAYS } from '../../../domain/notifications';
 import { DEFAULT_SKILL_CONFIG } from '../../../domain/achievements';
-import { DEFAULT_STARTER_CREDIT_KZT, resolveStarterCreditAmountKzt } from '../../../domain/wallet';
 import { logger } from '../../../shared';
 import { useSettingsStore, type SecondarySetting } from '../settingsStore';
 import {
@@ -19,7 +18,6 @@ import type { DocumentData } from 'firebase/firestore';
 const secondarySettingIds: Record<SecondarySetting, string> = {
   studentDashboardLayout: STUDENT_DASHBOARD_LAYOUT_SETTING_ID,
   notificationRetentionDays: 'notification_retention',
-  starterCreditKzt: 'starter_credit',
   skillConfig: 'skill_config',
   achievementsConfig: 'achievements_config',
 };
@@ -39,14 +37,6 @@ const receiveSecondarySetting: Record<SecondarySetting, (data?: DocumentData) =>
       .receiveSecondarySetting(
         'notificationRetentionDays',
         data?.days ?? DEFAULT_NOTIFICATION_RETENTION_DAYS,
-        data !== undefined
-      ),
-  starterCreditKzt: (data) =>
-    useSettingsStore
-      .getState()
-      .receiveSecondarySetting(
-        'starterCreditKzt',
-        data ? resolveStarterCreditAmountKzt(data) : DEFAULT_STARTER_CREDIT_KZT,
         data !== undefined
       ),
   skillConfig: (data) =>

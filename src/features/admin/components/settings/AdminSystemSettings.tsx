@@ -1,6 +1,6 @@
 import { AdminLessonLevelsSettings } from './AdminLessonLevelsSettings';
 import React, { useState } from 'react';
-import { Settings, Award, Trophy, Bell, Trash2, Gift } from 'lucide-react';
+import { Settings, Award, Trophy, Bell, Trash2 } from 'lucide-react';
 import { useLanguage } from '../../../../app/providers/LanguageContext';
 import { SkillConfig } from '../../../../domain/achievements';
 import { AchievementsConfig } from '../../../../domain/achievements';
@@ -10,11 +10,6 @@ import {
   MAX_NOTIFICATION_RETENTION_DAYS,
   MIN_NOTIFICATION_RETENTION_DAYS,
 } from '../../../../domain/notifications';
-import {
-  DEFAULT_STARTER_CREDIT_KZT,
-  MAX_STARTER_CREDIT_KZT,
-  MIN_STARTER_CREDIT_KZT,
-} from '../../../../domain/wallet';
 import { SkillConfigManager } from './SkillConfigManager';
 import { AchievementsManager } from './AchievementsManager';
 import { AdminCollapsibleSection } from './AdminCollapsibleSection';
@@ -28,8 +23,6 @@ export interface AdminSystemSettingsProps {
   onToggleFilters?: (enabled: boolean) => Promise<void>;
   notificationRetentionDays?: number;
   onSetNotificationRetentionDays?: (days: number) => Promise<void>;
-  starterCreditKzt?: number;
-  onSetStarterCreditKzt?: (amount: number) => Promise<void>;
   skillConfig?: SkillConfig;
   achievementsConfig?: AchievementsConfig;
   onUpdateSkillConfig?: (config: SkillConfig) => Promise<void>;
@@ -42,8 +35,6 @@ export const AdminSystemSettings: React.FC<AdminSystemSettingsProps> = ({
   onToggleFilters,
   notificationRetentionDays = DEFAULT_NOTIFICATION_RETENTION_DAYS,
   onSetNotificationRetentionDays,
-  starterCreditKzt = DEFAULT_STARTER_CREDIT_KZT,
-  onSetStarterCreditKzt,
   skillConfig,
   achievementsConfig,
   onUpdateSkillConfig,
@@ -53,16 +44,10 @@ export const AdminSystemSettings: React.FC<AdminSystemSettingsProps> = ({
   const reads = useSettingsStore((state) => state.secondaryReads);
   const [retentionInput, setRetentionInput] = useState(String(notificationRetentionDays));
   const [isSavingRetention, setIsSavingRetention] = useState(false);
-  const [starterCreditInput, setStarterCreditInput] = useState(String(starterCreditKzt));
-  const [isSavingStarterCredit, setIsSavingStarterCredit] = useState(false);
 
   React.useEffect(() => {
     setRetentionInput(String(notificationRetentionDays));
   }, [notificationRetentionDays]);
-
-  React.useEffect(() => {
-    setStarterCreditInput(String(starterCreditKzt));
-  }, [starterCreditKzt]);
 
   const handleSaveRetention = async () => {
     if (
@@ -87,28 +72,6 @@ export const AdminSystemSettings: React.FC<AdminSystemSettingsProps> = ({
       await onSetNotificationRetentionDays(parsed);
     } finally {
       setIsSavingRetention(false);
-    }
-  };
-
-  const handleSaveStarterCredit = async () => {
-    if (!reads.starterCreditKzt.confirmed || !onSetStarterCreditKzt || isSavingStarterCredit)
-      return;
-
-    const parsed = Number(starterCreditInput);
-    if (
-      !Number.isFinite(parsed) ||
-      parsed < MIN_STARTER_CREDIT_KZT ||
-      parsed > MAX_STARTER_CREDIT_KZT
-    ) {
-      setStarterCreditInput(String(starterCreditKzt));
-      return;
-    }
-
-    setIsSavingStarterCredit(true);
-    try {
-      await onSetStarterCreditKzt(parsed);
-    } finally {
-      setIsSavingStarterCredit(false);
     }
   };
 
@@ -180,56 +143,6 @@ export const AdminSystemSettings: React.FC<AdminSystemSettingsProps> = ({
             disabled={!onSetNotificationRetentionDays}
             className="btn-primary px-4 py-2 type-button"
             onClick={() => void handleSaveRetention()}
-          >
-            {t('saveChanges')}
-          </ActionButton>
-        </div>
-      </AdminCollapsibleSection>
-
-      <AdminCollapsibleSection
-        id="starter_credit"
-        title={t('starterCreditSettingTitle')}
-        subtitle={t('starterCreditSettingSub')}
-        icon={Gift}
-        defaultOpen={false}
-      >
-        <SecondarySettingFeedback setting="starterCreditKzt" t={t} />
-        <div hidden={!reads.starterCreditKzt.confirmed} className="space-y-3 max-w-md">
-          <div className="space-y-1.5 border border-[var(--border)] p-3 bg-black/5 dark:bg-white/5">
-            <label
-              htmlFor="starter-credit-kzt"
-              className="block type-caption uppercase text-[var(--ink)] font-medium"
-            >
-              {t('starterCreditSettingLabel')}
-            </label>
-            <p className="type-caption text-[var(--ink-dim)]">{t('starterCreditSettingDesc')}</p>
-            <div className="flex items-center gap-3 pt-1">
-              <input
-                id="starter-credit-kzt"
-                type="number"
-                min={MIN_STARTER_CREDIT_KZT}
-                max={MAX_STARTER_CREDIT_KZT}
-                step={1}
-                value={starterCreditInput}
-                onChange={(e) => setStarterCreditInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleSaveStarterCredit();
-                  }
-                }}
-                className="w-36 bg-transparent border border-[var(--border)] px-3 py-1.5 type-body text-[var(--ink)] focus:outline-none focus:border-[var(--ink)] rounded-none"
-              />
-              <span className="type-caption uppercase text-[var(--ink-dim)]">₸ KZT</span>
-            </div>
-          </div>
-          <ActionButton
-            type="button"
-            pending={isSavingStarterCredit}
-            pendingLabel={t('saving')}
-            disabled={!onSetStarterCreditKzt}
-            className="btn-primary px-4 py-2 type-button"
-            onClick={() => void handleSaveStarterCredit()}
           >
             {t('saveChanges')}
           </ActionButton>

@@ -7,6 +7,9 @@ import {
   BookingIdSchema,
   BookingSchema,
   CorrelationIdSchema,
+  COMMAND_IDEMPOTENCY_SCHEMA_VERSION,
+  commandSuccessResult,
+  toStoredCommandResult,
   PaymentSchema,
   PaymentIdSchema,
   WalletSchema,
@@ -223,6 +226,102 @@ describe.skipIf(!runsOnFirestoreEmulator)('finance commands emulator concurrency
 
   beforeEach(async () => {
     await seedSharedWalletFixture();
+  });
+
+  it('keeps old-client calls read-only across every retired setting state', async () => {
+    const settingRef = firestore.doc('settings/starter_credit');
+    const walletRef = firestore.doc(`users/${accountId}/wallet/state`);
+    const markerRef = firestore.doc(`users/${accountId}/wallet/starter_credit_grant`);
+    const commands = createProductionCanonicalCommands(
+      { clock: createAuthoritativeCommandClock(new Date('2026-01-01T00:00:00.000Z')) },
+      createFirestoreCanonicalTransactionExecutor(firestore)
+    );
+    const command: CommandEnvelope<'grant_starter_credit'> = {
+      kind: 'grant_starter_credit',
+      context: {
+        actor: accountCommandActor(accountId),
+        exercisedCapability: 'account_owner',
+        idempotencyKey: 'grant-starter-credit-v1',
+        correlationId,
+        source: 'client_callable',
+      },
+      intent: {},
+    };
+    const historicalKey = resolveCommandIdempotencyIdentity(command);
+    const recordRef = firestore.doc(historicalKey.recordPath.slice(1));
+    const eventRef = firestore.doc(
+      `monetary_events/${monetaryEventIdFromCommandEffect(historicalKey.commandKey, 0)}`
+    );
+    const historicalResult = commandSuccessResult(command.kind, correlationId);
+    try {
+      await walletRef.delete();
+      for (const setting of [undefined, {}, { amountKzt: 250 }, { amountKzt: 0 }, { amountKzt: 'bad' }]) {
+        if (setting) await settingRef.set(setting);
+        else await settingRef.delete();
+        expect(await commands.execute(command)).toEqual(historicalResult);
+        expect(await Promise.all([commands.execute(command), commands.execute(command)]))
+          .toEqual([historicalResult, historicalResult]);
+        for (const ref of [walletRef, markerRef, recordRef, eventRef]) {
+          expect((await ref.get()).exists).toBe(false);
+        }
+        expect((await settingRef.get()).data()).toEqual(setting);
+      }
+
+      await Promise.all([
+        walletRef.set(seedWallet(250)),
+        markerRef.set({ granted: true, amountKzt: 250, grantedAt: decidedAt }),
+        eventRef.set({
+          eventId: eventRef.id,
+          eventKind: 'wallet_credit',
+          currency: 'KZT',
+          walletAccountId: accountId,
+          walletBalanceDelta: 250,
+          sourceKind: 'system',
+          actor: command.context.actor,
+          commandId: historicalKey.commandKey,
+          correlationId,
+          walletEventRevision: 1,
+          occurredAt: decidedAt,
+          recordedAt: decidedAt,
+        }),
+        recordRef.set({
+          schemaVersion: COMMAND_IDEMPOTENCY_SCHEMA_VERSION,
+          ...historicalKey.scope,
+          actorScope: historicalKey.actorScope,
+          fingerprint: historicalKey.fingerprint,
+          commandKind: command.kind,
+          completionState: 'completed',
+          result: toStoredCommandResult(historicalResult),
+          correlationId,
+          decidedAt,
+          createdAt: decidedAt,
+        }),
+      ]);
+      const preservedRefs = [walletRef, markerRef, eventRef, recordRef, firestore.doc(`payments/${paymentIdA}`)];
+      const before = await firestore.getAll(...preservedRefs);
+      expect(await commands.execute({
+        ...command,
+        context: { ...command.context, correlationId: correlationIdB },
+      })).toEqual(historicalResult);
+      expect(await commands.execute({
+        ...command,
+        context: { ...command.context, idempotencyKey: 'starter-credit-new-key', correlationId: correlationIdB },
+      })).toEqual(commandSuccessResult(command.kind, correlationIdB));
+      const after = await firestore.getAll(...preservedRefs);
+      expect(after.map((doc) => [doc.data(), doc.updateTime])).toEqual(
+        before.map((doc) => [doc.data(), doc.updateTime])
+      );
+      for (const [collection, count] of [
+        ['monetary_events', 1],
+        ['command_idempotency', 1],
+        ['payments', 2],
+        ['activity_logs', 0],
+      ] as const) {
+        expect((await firestore.collection(collection).count().get()).data().count).toBe(count);
+      }
+    } finally {
+      await Promise.all([settingRef.delete(), markerRef.delete()]);
+    }
   });
 
   it(

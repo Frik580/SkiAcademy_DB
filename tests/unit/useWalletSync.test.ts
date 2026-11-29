@@ -1,6 +1,7 @@
 import { act, renderHook } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../src/features/auth/authStore';
+import { useProfileStore } from '../../src/features/profile/profileStore';
 import { useWalletStore } from '../../src/features/wallet/walletStore';
 import { useWalletSync } from '../../src/features/wallet/sync/useWalletSync';
 
@@ -49,6 +50,7 @@ describe('canonical Wallet synchronization', () => {
   beforeEach(() => {
     listeners.length = 0;
     useWalletStore.getState().resetCanonicalWallet();
+    useProfileStore.getState().setCanonicalReadyAccountId('account_wallet_a');
     useAuthStore.setState({ firebaseUser: user('account_wallet_a'), authGeneration: 1 });
   });
 
@@ -75,6 +77,22 @@ describe('canonical Wallet synchronization', () => {
     expect(useWalletStore.getState().canonicalWalletError).toBe(true);
     expect(useWalletStore.getState().canonicalBalanceKzt).toBe(20000);
     view.unmount();
+  });
+
+  it('waits for the canonical Account before subscribing to a new wallet', () => {
+    useProfileStore.getState().setCanonicalReadyAccountId(null);
+    renderHook(() => useWalletSync());
+    expect(listeners).toHaveLength(0);
+
+    act(() => useProfileStore.getState().setCanonicalReadyAccountId('account_wallet_a'));
+    expect(listeners).toHaveLength(1);
+    act(() => listeners[0].next({ ...snapshot(), exists: () => false }));
+    expect(useWalletStore.getState().canonicalBalanceKzt).toBe(0);
+    expect(useWalletStore.getState().canonicalWalletTrusted).toBe(true);
+
+    act(() => useProfileStore.getState().setCanonicalReadyAccountId(null));
+    expect(listeners[0].unsubscribe).toHaveBeenCalledOnce();
+    expect(useWalletStore.getState().canonicalBalanceKzt).toBeNull();
   });
 
   it('confirms absence only after a server snapshot', () => {
@@ -114,6 +132,8 @@ describe('canonical Wallet synchronization', () => {
     expect(useWalletStore.getState().canonicalBalanceKzt).toBeNull();
     act(() => listeners[0].next(snapshot()));
     expect(useWalletStore.getState().canonicalBalanceKzt).toBeNull();
+    expect(listeners).toHaveLength(1);
+    act(() => useProfileStore.getState().setCanonicalReadyAccountId('account_wallet_b'));
     act(() => listeners[1].next(snapshot('account_wallet_b')));
     expect(useWalletStore.getState().canonicalWalletAccountId).toBe('account_wallet_b');
     act(() => useAuthStore.setState({ firebaseUser: null, authGeneration: 3 }));

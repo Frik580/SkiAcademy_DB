@@ -729,5 +729,6 @@
   "functions/src/images/optimizeImage.emulator.test.ts": "canonical-backend",
   "tests/unit/webAppCheckSdk.test.ts": "app-unit",
   "functions/src/security/administratorSession.test.ts": "functions-unit",
-  "tests/unit/administratorStepUp.test.tsx": "app-unit"
+  "tests/unit/administratorStepUp.test.tsx": "app-unit",
+  "e2e/starter-credit-retirement.spec.ts": "playwright"
 }

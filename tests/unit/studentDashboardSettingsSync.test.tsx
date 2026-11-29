@@ -6,7 +6,6 @@ import { retrySecondarySetting, useSettingsStore } from '../../src/features/sett
 import { DEFAULT_STUDENT_DASHBOARD_LAYOUT } from '../../src/features/settings/studentDashboardLayout';
 import { DEFAULT_ACHIEVEMENTS_CONFIG, DEFAULT_SKILL_CONFIG } from '../../src/domain/achievements';
 import { DEFAULT_NOTIFICATION_RETENTION_DAYS } from '../../src/domain/notifications';
-import { DEFAULT_STARTER_CREDIT_KZT } from '../../src/domain/wallet';
 
 vi.mock('../../src/infrastructure/firebase', () => ({
   db: {},
@@ -93,7 +92,6 @@ describe('student dashboard config sync', () => {
       { days: DEFAULT_NOTIFICATION_RETENTION_DAYS + 1 },
       DEFAULT_NOTIFICATION_RETENTION_DAYS,
     ],
-    ['starter_credit', 'starterCreditKzt', { amountKzt: 3000 }, DEFAULT_STARTER_CREDIT_KZT],
     ['skill_config', 'skillConfig', { passPercentage: 86 }, DEFAULT_SKILL_CONFIG],
     ['achievements_config', 'achievementsConfig', { items: [] }, DEFAULT_ACHIEVEMENTS_CONFIG],
   ] as const)('tracks %s and retries only its own listener', (id, key, data, fallback) => {
@@ -103,7 +101,7 @@ describe('student dashboard config sync', () => {
     expect(read()).toEqual({ status: 'loading', confirmed: false });
     expect(calls()).toHaveLength(2);
     act(() => vi.runOnlyPendingTimers());
-    expect(calls()).toHaveLength(7);
+    expect(calls()).toHaveLength(6);
     const index = calls().findIndex((call) => String(call[0]) === `settings/${id}`);
     expect(index).toBeGreaterThanOrEqual(2);
     const listener = (at: number) => ({
@@ -128,7 +126,7 @@ describe('student dashboard config sync', () => {
     act(() => retrySecondarySetting(key));
     expect(read()).toEqual({ status: 'loading', confirmed: false });
     expect(old.unsubscribe).toHaveBeenCalledOnce();
-    const current = listener(7);
+    const current = listener(6);
     act(() => current.next(remote(data)));
     expect(read()).toEqual({ status: 'ready', confirmed: true });
     const confirmed = useSettingsStore.getState()[key];
@@ -143,16 +141,16 @@ describe('student dashboard config sync', () => {
     });
     expect(read()).toEqual({ status: 'refreshing', confirmed: true });
     expect(useSettingsStore.getState()[key]).toBe(confirmed);
-    expect(calls()).toHaveLength(9);
+    expect(calls()).toHaveLength(8);
     expect(
       calls()
-        .slice(7)
+        .slice(6)
         .map((call) => String(call[0]))
     ).toEqual([`settings/${id}`, `settings/${id}`]);
     expect(current.unsubscribe).toHaveBeenCalledOnce();
     act(() => current.next(remote(undefined)));
     expect(useSettingsStore.getState()[key]).toBe(confirmed);
-    const replacement = listener(8);
+    const replacement = listener(7);
     act(() => replacement.next(remote(data)));
     expect(read()).toEqual({ status: 'ready', confirmed: true });
     expect(useSettingsStore.getState()[key]).toBe(confirmed);

@@ -39,8 +39,11 @@ export const Navbar: React.FC<NavbarProps> = ({
   const { t, language, setLanguage } = useLanguage();
   const { formatPrice } = useCurrency();
   const effectiveBalance = useEffectiveBalance();
-  const balanceLoaded = useWalletStore(
-    (state) => state.canonicalWalletAccountId === userProfile?.uid && state.canonicalWalletLoaded
+  const balanceConfirmed = useWalletStore(
+    (state) =>
+      state.canonicalWalletAccountId === userProfile?.uid &&
+      state.canonicalWalletLoaded &&
+      state.canonicalWalletTrusted
   );
   const balanceError = useWalletStore(
     (state) => state.canonicalWalletAccountId === userProfile?.uid && state.canonicalWalletError
@@ -68,10 +71,10 @@ export const Navbar: React.FC<NavbarProps> = ({
   const notificationButtonTitle = hasUnreadNotifications
     ? `${t('newNotifications')} (${unreadNotificationCount})`
     : t('notifications');
-  const formattedBalance = balanceLoaded ? formatPrice(effectiveBalance) : '—';
+  const formattedBalance = balanceConfirmed && !balanceError ? formatPrice(effectiveBalance) : '—';
   const balanceStatus = balanceError
     ? t('walletBalanceLoadError')
-    : balanceLoaded
+    : balanceConfirmed
       ? undefined
       : t('loading');
   const workspaceItems = [

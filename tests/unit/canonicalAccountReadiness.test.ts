@@ -30,6 +30,16 @@ describe('canonical Account readiness for client read sync', () => {
     expect(isCanonicalAccountReadyForReads(canonical, accountId)).toBe(true);
   });
 
+  it('preserves Wallet and canonical reads for active LIVE Accounts predating dataScope', () => {
+    const { dataScope, ...unscoped } = canonical;
+    expect(dataScope).toBe('live');
+    expect(isCanonicalAccountReadyForReads(unscoped, accountId)).toBe(true);
+    expect(
+      isCanonicalAccountReadyForReads({ ...unscoped, testSessionId: 'test_session_old' }, accountId)
+    ).toBe(false);
+    expect(isCanonicalAccountReadyForReads({ ...unscoped, dataScope: null }, accountId)).toBe(false);
+  });
+
   it('never accepts a different, disabled, or malformed canonical Account', () => {
     expect(isCanonicalAccountReadyForReads(canonical, 'another-uid')).toBe(false);
     expect(

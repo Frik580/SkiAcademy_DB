@@ -826,67 +826,28 @@ describe('grant_starter_credit', () => {
     };
   }
 
-  it('credits canonical wallet from amountKzt and is idempotent', async () => {
+  it.each([
+    ['missing document', undefined],
+    ['missing amount', {}],
+    ['positive amount', { amountKzt: 250 }],
+    ['zero amount', { amountKzt: 0 }],
+    ['invalid amount', { amountKzt: 'invalid' }],
+  ])('is a read-only compatibility command with %s', async (_label, setting) => {
     const executor = createInMemoryCanonicalTransactionExecutor({
       [`users/${accountId}`]: seedAccount(),
-      'settings/starter_credit': { amountKzt: 250 },
+      ...(setting && { 'settings/starter_credit': setting }),
     });
+    const before = executor.snapshot();
+    const command = grantEnvelope('grant-starter-credit-v1');
+    const results = await Promise.all([
+      runCommand(executor, command),
+      runCommand(executor, command),
+      runCommand(executor, grantEnvelope('another-starter-credit-key')),
+    ]);
 
-    const first = grantEnvelope('starter-credit-1');
-    const firstResult = await runCommand(executor, first);
-    expect(firstResult.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data.balance).toBe(250);
-
-    const identity = resolveCommandIdempotencyIdentity(first);
-    const eventId = monetaryEventIdFromCommandEffect(identity.commandKey, 0);
-    expect(executor.snapshot().docs.get(`monetary_events/${eventId}`)?.data).toMatchObject({
-      eventKind: 'wallet_credit',
-      walletBalanceDelta: 250,
-      sourceKind: 'system',
-    });
-    expect(
-      executor.snapshot().docs.get(`users/${accountId}/wallet/starter_credit_grant`)?.data.granted
-    ).toBe(true);
-
-    const replay = await runCommand(executor, first);
-    expect(replay.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data.balance).toBe(250);
-    expect(monetaryEventCount(executor.snapshot())).toBe(1);
-
-    const secondKey = await runCommand(executor, grantEnvelope('starter-credit-2'));
-    expect(secondKey.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data.balance).toBe(250);
-    expect(monetaryEventCount(executor.snapshot())).toBe(1);
-  });
-
-  it('treats amountKzt 0 as a valid no-credit grant', async () => {
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${accountId}`]: seedAccount(),
-      'settings/starter_credit': { amountKzt: 0 },
-    });
-
-    const result = await runCommand(executor, grantEnvelope('starter-credit-zero'));
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)).toBeUndefined();
-    expect(monetaryEventCount(executor.snapshot())).toBe(0);
-    expect(
-      executor.snapshot().docs.get(`users/${accountId}/wallet/starter_credit_grant`)?.data.amountKzt
-    ).toBe(0);
-
-    const retry = await runCommand(executor, grantEnvelope('starter-credit-zero-retry'));
-    expect(retry.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)).toBeUndefined();
-    expect(monetaryEventCount(executor.snapshot())).toBe(0);
-  });
-
-  it('does not require amountUsd and ignores a missing balanceUSD profile field', async () => {
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${accountId}`]: seedAccount(),
-      'settings/starter_credit': { amountKzt: 175 },
-    });
-    const result = await runCommand(executor, grantEnvelope('starter-credit-no-usd'));
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data.balance).toBe(175);
+    expect(results.map(({ status }) => status)).toEqual(['success', 'success', 'success']);
+    expect(await runCommand(executor, command)).toEqual(results[0]);
+    expect(executor.snapshot()).toEqual(before);
   });
 
   it('rejects administrator capability', async () => {

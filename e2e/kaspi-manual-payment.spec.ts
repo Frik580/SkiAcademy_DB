@@ -15,11 +15,6 @@ const requireRoot = createRequire(`${process.cwd()}/package.json`);
 const requireFunctions = createRequire(`${process.cwd()}/functions/package.json`);
 const {
   AccountIdSchema,
-  IdempotencyKeySchema,
-  accountCommandActor,
-  deriveCommandKey,
-  encodeCommandActorScope,
-  monetaryEventIdFromCommandEffect,
   timestampFromDate,
   KASPI_CONFIGURATION_PATH,
   selfParticipantIdFromAccountId,
@@ -194,47 +189,13 @@ test('Kaspi top-up: guest-safe flag, customer statement, clarification, admin ba
   try {
     await configRef.delete();
     const walletRef = db.doc(`users/${runtime.studentUid}/wallet/state`);
-    const seededWallet = (await walletRef.get()).data()!;
-    // A fresh account receives starter credit asynchronously after sign-in.
-    // Account for that separate monetary operation before observing Kaspi effects.
-    const starterGrantResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/executeCanonicalCommand') &&
-        response.request().method() === 'POST' &&
-        response.request().postDataJSON()?.data?.kind === 'grant_starter_credit'
-    );
+    const walletBefore = (await walletRef.get()).data()!;
     await signInStudent(page, runtime);
-    const grantResponse = await starterGrantResponse;
-    expect(grantResponse.status()).toBe(200);
-    expect((await grantResponse.json()).result).toMatchObject({
-      kind: 'grant_starter_credit',
-      status: 'success',
-    });
-    const grant = (await db.doc(`users/${runtime.studentUid}/wallet/starter_credit_grant`).get())
-      .data()!;
-    expect(grant.granted).toBe(true);
-    expect(grant.amountKzt).toBeGreaterThan(0);
-    const starterCommandId = deriveCommandKey(
-      encodeCommandActorScope(accountCommandActor(AccountIdSchema.parse(runtime.studentUid))),
-      IdempotencyKeySchema.parse('grant-starter-credit-v1')
-    );
-    const starterEventId = monetaryEventIdFromCommandEffect(starterCommandId, 0);
     const accountEvents = db
       .collection('monetary_events')
       .where('walletAccountId', '==', runtime.studentUid);
-    const beforeEvents = await accountEvents.get();
-    expect(beforeEvents.docs.map((doc) => doc.id)).toEqual([starterEventId]);
-    expect(beforeEvents.docs[0]!.data()).toMatchObject({
-      eventKind: 'wallet_credit',
-      sourceKind: 'system',
-      currency: 'KZT',
-      walletAccountId: runtime.studentUid,
-      walletBalanceDelta: grant.amountKzt,
-      commandId: starterCommandId,
-      walletEventRevision: seededWallet.eventRevision + 1,
-    });
-    const walletBefore = (await walletRef.get()).data()!;
-    expect(walletBefore.balance).toBe(seededWallet.balance + grant.amountKzt);
+    expect((await accountEvents.get()).empty).toBe(true);
+    expect((await walletRef.get()).data()).toEqual(walletBefore);
     await page.goto('/cabinet/profile_wallet');
     const wallet = page.getByRole('region', { name: 'Kaspi QR payment', exact: true });
     await expect(wallet).toHaveCount(0);
@@ -287,7 +248,7 @@ test('Kaspi top-up: guest-safe flag, customer statement, clarification, admin ba
     expect(claimed.claimedAt).toBeTruthy();
     expect(claimed.receiptEventId).toBeUndefined();
     expect(claimed.receipt).toBeUndefined();
-    expect((await accountEvents.get()).docs.map((doc) => doc.id)).toEqual([starterEventId]);
+    expect((await accountEvents.get()).empty).toBe(true);
     await signInAccount(admin, { email: runtime.adminEmail, password: runtime.adminPassword });
     await admin.goto(`/admin?tab=finance&account=${runtime.studentUid}`);
     const payments = admin.getByRole('region', { name: 'Kaspi payment requests', exact: true });
@@ -354,9 +315,7 @@ test('Kaspi top-up: guest-safe flag, customer statement, clarification, admin ba
       walletEventRevision: walletBefore.eventRevision + 1,
       actor: { kind: 'account', accountId: adminUser.uid },
     });
-    expect((await accountEvents.get()).docs.map((doc) => doc.id).sort()).toEqual(
-      [starterEventId, events.docs[0]!.id].sort()
-    );
+    expect((await accountEvents.get()).docs.map((doc) => doc.id)).toEqual([events.docs[0]!.id]);
     expect((await walletRef.get()).data()).toMatchObject({
       balance: balanceBefore + 1234,
       revision: walletBefore.revision + 1,

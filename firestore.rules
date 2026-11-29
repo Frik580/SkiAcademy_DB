@@ -217,14 +217,6 @@ service cloud.firestore {
         selfServiceAccountCreateHasNoMoneyFields();
     }
 
-    function validStarterCreditSetting() {
-      let keys = request.resource.data.keys();
-      return keys.hasOnly(['amountKzt']) &&
-        request.resource.data.amountKzt is number &&
-        request.resource.data.amountKzt >= 0 &&
-        request.resource.data.amountKzt <= 10000;
-    }
-
     function isInstructor() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
@@ -717,10 +709,7 @@ service cloud.firestore {
       allow write: if isAdmin() &&
         settingId != 'guest_wallet' &&
         settingId != 'lesson_levels' &&
-        (
-          settingId != 'starter_credit' ||
-          validStarterCreditSetting()
-        );
+        settingId != 'starter_credit';
     }
 
     // Courses

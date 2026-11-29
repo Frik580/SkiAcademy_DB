@@ -231,7 +231,12 @@ it('keeps the opener centered and shares header theme and language controls with
 });
 
 it('centers wallet, notifications and theme icons and reveals the balance on demand', async () => {
-  useWalletStore.setState({ canonicalWalletAccountId: 'fixture', canonicalWalletLoaded: true });
+  useWalletStore.getState().syncCanonicalWalletFromSnapshot({
+    accountId: 'fixture',
+    exists: false,
+    balanceKzt: 0,
+    trusted: true,
+  });
   const { container } = mount(
     { uid: 'fixture', role: 'admin', displayName: 'Admin' } as UserProfile,
     12
@@ -265,6 +270,28 @@ it('centers wallet, notifications and theme icons and reveals the balance on dem
     'false'
   );
   expect(within(panel()).getByTestId('navbar-balance-mobile')).toHaveAttribute('hidden');
+});
+
+it('hides the previously confirmed zero during a read error and pending retry', () => {
+  useWalletStore.getState().syncCanonicalWalletFromSnapshot({
+    accountId: 'fixture',
+    exists: false,
+    balanceKzt: 0,
+    trusted: true,
+  });
+  mount({ uid: 'fixture', role: 'user', displayName: 'Student' } as UserProfile);
+  const balance = screen.getByTestId('navbar-balance');
+  expect(balance).toHaveTextContent('0 ₸');
+
+  act(() => useWalletStore.setState({ canonicalWalletError: true, canonicalWalletTrusted: false }));
+
+  expect(balance).toHaveTextContent('—');
+  expect(balance).toHaveAttribute('title', 'Could not verify the wallet balance.');
+
+  act(() => useWalletStore.getState().refreshCanonicalWallet());
+
+  expect(balance).toHaveTextContent('—');
+  expect(balance).toHaveAttribute('title', 'Loading...');
 });
 
 it('retains authorized workspace links and closes on selection', async () => {

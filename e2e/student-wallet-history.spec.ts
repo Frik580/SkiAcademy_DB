@@ -146,7 +146,7 @@ test('wallet history survives reload and participant changes in RU/EN, mobile/de
     expect(creditBefore?.dataScope).toBeUndefined();
     expect((await db.doc(`test_actors/${runtime.studentUid}`).get()).exists).toBe(false);
     const walletRef = db.doc(`users/${runtime.studentUid}/wallet/state`);
-    const walletBefore = WalletSchema.parse(
+    const seededWallet = WalletSchema.parse(
       normalizeFirestoreDocument((await walletRef.get()).data())
     );
     const starterCommandId = deriveCommandKey(
@@ -156,57 +156,48 @@ test('wallet history survives reload and participant changes in RU/EN, mobile/de
     const starterRef = db.doc(
       `monetary_events/${monetaryEventIdFromCommandEffect(starterCommandId, 0)}`
     );
-    expect((await starterRef.get()).exists).toBe(false);
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    let reads = 0;
-    page.on('request', (request) => {
-      if (request.url().endsWith('/queryAccountWalletHistory')) reads++;
-    });
-    // Auth/profile provisioning runs in the background. Wait for its real
-    // monetary command and wallet subscription before mounting the history.
-    const starterGrantResponse = page.waitForResponse(
-      (response) =>
-        response.url().endsWith('/executeCanonicalCommand') &&
-        response.request().method() === 'POST' &&
-        response.request().postDataJSON()?.data?.kind === 'grant_starter_credit'
-    );
-    await signInStudent(page, runtime);
-    const grantResponse = await starterGrantResponse;
-    expect(grantResponse.status()).toBe(200);
-    expect((await grantResponse.json()).result).toMatchObject({
-      kind: 'grant_starter_credit',
-      status: 'success',
-    });
-    const starter = MonetaryEventSchema.parse(
-      normalizeFirestoreDocument((await starterRef.get()).data())
-    );
-    const walletReady = WalletSchema.parse(
-      normalizeFirestoreDocument((await walletRef.get()).data())
-    );
-    const grant = (
-      await db.doc(`users/${runtime.studentUid}/wallet/starter_credit_grant`).get()
-    ).data();
-    expect(grant).toMatchObject({ granted: true });
-    expect(starter).toMatchObject({
+    const markerRef = db.doc(`users/${runtime.studentUid}/wallet/starter_credit_grant`);
+    refs.push(starterRef, markerRef);
+    const starter = MonetaryEventSchema.parse({
+      eventId: starterRef.id,
       eventKind: 'wallet_credit',
       walletAccountId: runtime.studentUid,
-      walletBalanceDelta: grant?.amountKzt,
+      walletBalanceDelta: 250,
       currency: 'KZT',
       sourceKind: 'system',
+      actor: { kind: 'account', accountId: runtime.studentUid },
       commandId: starterCommandId,
-      walletEventRevision: walletBefore.eventRevision + 1,
+      correlationId: 'correlation_wallet_e2e_starter',
+      walletEventRevision: seededWallet.eventRevision + 1,
+      occurredAt: at,
+      recordedAt: at,
     });
-    expect(starter.walletBalanceDelta).toBeGreaterThan(0);
-    expect(starter.occurredAt).toEqual(starter.recordedAt);
-    expect(walletReady.eventRevision).toBe(starter.walletEventRevision);
-    // Header balance and eventRevision are set together by useWalletSync.
+    const historicalMarker = { granted: true, amountKzt: 250, grantedAt: at };
+    const walletReady = WalletSchema.parse({
+      ...seededWallet,
+      balance: seededWallet.balance + starter.walletBalanceDelta,
+      revision: seededWallet.revision + 1,
+      eventRevision: starter.walletEventRevision,
+    });
+    await Promise.all([
+      starterRef.set(starter),
+      markerRef.set(historicalMarker),
+      walletRef.set(walletReady),
+    ]);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    let reads = 0;
+    let starterCalls = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith('/queryAccountWalletHistory')) reads++;
+      if (
+        request.url().endsWith('/executeCanonicalCommand') &&
+        request.postDataJSON()?.data?.kind === 'grant_starter_credit'
+      ) starterCalls++;
+    });
+    await signInStudent(page, runtime);
     await expect(page.getByTestId('navbar-balance')).toHaveText(
       `${walletReady.balance.toLocaleString('ru-RU')} ₸`
     );
-    await info.attach('wallet-initialization', {
-      body: JSON.stringify({ walletBefore, walletReady, starter }, null, 2),
-      contentType: 'application/json',
-    });
     const firstHistoryResponse = page.waitForResponse(
       (response) =>
         response.request().method() === 'POST' &&
@@ -256,12 +247,16 @@ test('wallet history survives reload and participant changes in RU/EN, mobile/de
     expect(reads).toBe(previousReads);
     expect(normalizeFirestoreDocument((await walletRef.get()).data())).toEqual(walletReady);
     expect(normalizeFirestoreDocument((await starterRef.get()).data())).toEqual(starter);
+    expect((await markerRef.get()).data()).toEqual(historicalMarker);
 
     for (const language of ['en', 'ru'] as const) {
       await page.evaluate((lang) => localStorage.setItem('alpine_glide_lang', lang), language);
       await page.reload();
       await expect(history).toContainText(
         language === 'ru' ? 'Пополнение кошелька' : 'Wallet top-up'
+      );
+      await expect(history).toContainText(
+        language === 'ru' ? 'Стартовый бонус' : 'Welcome starter credit'
       );
       expect(
         await history
@@ -309,6 +304,7 @@ test('wallet history survives reload and participant changes in RU/EN, mobile/de
     await page.reload();
     await expect(page.getByText('Операций по кошельку пока нет.')).toBeVisible();
     await expect(page.getByRole('alert')).toHaveCount(0);
+    expect(starterCalls).toBe(0);
   } catch (error) {
     await info.attach('wallet-read-responses', {
       body: JSON.stringify(historyResponses, null, 2),

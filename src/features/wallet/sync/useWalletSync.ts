@@ -5,6 +5,7 @@ import { type Wallet } from '@ski-academy/shared-domain';
 import { db, doc, onSnapshot } from '../../../infrastructure/firebase';
 import { logger } from '../../../shared';
 import { useAuthStore } from '../../auth/authStore';
+import { useProfileStore } from '../../profile/profileStore';
 import { useWalletStore } from '../walletStore';
 
 function parseCanonicalWallet(data: Record<string, unknown> | undefined): Wallet | undefined {
@@ -21,14 +22,17 @@ function parseCanonicalWallet(data: Record<string, unknown> | undefined): Wallet
 export const useWalletSync = () => {
   const accountId = useAuthStore((s) => s.firebaseUser?.uid);
   const authGeneration = useAuthStore((s) => s.authGeneration);
+  const canonicalReadyAccountId = useProfileStore((s) => s.canonicalReadyAccountId);
   const refreshNonce = useWalletStore((s) => s.canonicalWalletRefreshNonce);
 
   // Canonical wallet balance — source of truth for Header / spendable balance UI.
   useEffect(() => {
-    if (useWalletStore.getState().canonicalWalletAccountId !== (accountId ?? null)) {
+    const accountReady = accountId && canonicalReadyAccountId === accountId;
+    if (!accountReady || useWalletStore.getState().canonicalWalletAccountId !== accountId) {
       useWalletStore.getState().resetCanonicalWallet();
     }
-    if (!accountId) return;
+    // Rules require a persisted Account. An early permission denial ends the listener.
+    if (!accountReady) return;
 
     const walletRef = doc(db, 'users', accountId, 'wallet', 'state');
     let active = true;
@@ -36,6 +40,7 @@ export const useWalletSync = () => {
       active &&
       useAuthStore.getState().authGeneration === authGeneration &&
       useAuthStore.getState().firebaseUser?.uid === accountId &&
+      useProfileStore.getState().canonicalReadyAccountId === accountId &&
       useWalletStore.getState().canonicalWalletRefreshNonce === refreshNonce;
     const fail = () => {
       useWalletStore.setState({
@@ -99,5 +104,5 @@ export const useWalletSync = () => {
       active = false;
       unsubscribe();
     };
-  }, [accountId, authGeneration, refreshNonce]);
+  }, [accountId, authGeneration, canonicalReadyAccountId, refreshNonce]);
 };

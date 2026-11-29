@@ -135,45 +135,10 @@ service cloud.firestore {
         course.provisioningManifestFingerprint.size() > 0;
     }
 
-    function hasStrictCanonicalCourseTopLevelShape(course) {
-      return course is map &&
-        course.keys().hasAll([
-          'courseId',
-          'title',
-          'price',
-          'capacity',
-          'instructorRosterIds',
-          'startAt',
-          'scheduleProjection',
-          'revision',
-          'createdAt',
-          'updatedAt',
-          'audit'
-        ]) &&
-        course.keys().hasOnly([
-          'courseId',
-          'title',
-          'price',
-          'capacity',
-          'instructorRosterIds',
-          'startAt',
-          'scheduleProjection',
-          'provisioningManifestFingerprint',
-          'provisioningExpectedCourseDayIds',
-          'revision',
-          'createdAt',
-          'updatedAt',
-          'audit'
-        ]);
-    }
-
     function canonicalCourseProtectedFromLegacyAdminWrites(course) {
-      return hasCanonicalProvisioningMarker(course) ||
-        hasStrictCanonicalCourseTopLevelShape(course);
-    }
-
-    function legacyAdminCourseWriteAllowed(course) {
-      return !canonicalCourseProtectedFromLegacyAdminWrites(course);
+      // Required CourseSchema identity and revision metadata survive all canonical commands.
+      return course.keys().hasAll(['courseId', 'revision', 'audit']) ||
+        hasCanonicalProvisioningMarker(course);
     }
 
     function explicitlyScopedLiveClientCreate() {
@@ -762,12 +727,19 @@ service cloud.firestore {
     match /courses/{courseId} {
       allow get: if publicLiveRead(resource == null ? null : resource.data);
       allow list: if false;
-      allow create: if isAdmin() &&
-        explicitlyScopedLiveClientCreate() &&
-        legacyAdminCourseWriteAllowed(request.resource.data);
-      allow update, delete: if isAdmin() &&
-        isLiveResource(resource.data) && legacyAdminCourseWriteAllowed(resource.data) &&
-        (request.method == 'delete' || isLiveResource(request.resource.data));
+      allow create: if !canonicalCourseProtectedFromLegacyAdminWrites(request.resource.data) &&
+        isAdmin() &&
+        ('dataScope' in request.resource.data) &&
+        explicitlyScopedLiveClientCreate();
+      allow update: if !canonicalCourseProtectedFromLegacyAdminWrites(resource.data) &&
+        !canonicalCourseProtectedFromLegacyAdminWrites(request.resource.data) &&
+        isAdmin() &&
+        isLiveResource(resource.data) &&
+        isLiveResource(request.resource.data);
+      allow delete: if resource != null &&
+        !canonicalCourseProtectedFromLegacyAdminWrites(resource.data) &&
+        isAdmin() &&
+        isLiveResource(resource.data);
     }
 
     // Non-authoritative course catalog/presentation content for public UI.

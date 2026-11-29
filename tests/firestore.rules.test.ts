@@ -12,6 +12,7 @@ import {
   collection,
   collectionGroup,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -30,6 +31,7 @@ import {
   ParticipantIdSchema,
   InstructorIdSchema,
   CorrelationIdSchema,
+  CourseSchema,
   paymentIdFromBookingId,
   timestampFromDate,
   TestSessionSchema,
@@ -3925,34 +3927,46 @@ describe('course enrollment transactions', () => {
   });
 });
 
-describe('courses canonical provisioning marker', () => {
-  const CANONICAL_COURSE_ID = 'course-canonical-marker-1';
-  const STRICT_COURSE_ID = 'course-strict-shape-1';
-  const LEGACY_COURSE_ID = 'course-legacy-marker-1';
-  const canonicalCourseData = (courseId: string, withMarker = false) => ({
-    courseId,
-    title: 'Canonical Course',
-    price: 100_000,
-    capacity: { totalSeats: 8, availableSeats: 8 },
-    instructorRosterIds: ['instructor-1'],
-    startAt: { seconds: 1_700_000_000, nanoseconds: 0 },
-    scheduleProjection: {
-      courseDayCount: 1,
-      finalCourseDayEndsAt: { seconds: 1_700_010_000, nanoseconds: 0 },
-      courseScheduleRevision: 1,
-    },
-    revision: 1,
-    createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
-    updatedAt: { seconds: 1_700_000_000, nanoseconds: 0 },
-    audit: {
-      createdByCommandId: 'command_seed',
-      lastChangedByCommandId: 'command_seed',
-      correlationId: 'correlation_seed',
-    },
-    ...(withMarker
-      ? { provisioningManifestFingerprint: 'fingerprint_canonical_marker_course' }
-      : {}),
-  });
+describe('canonical Course write protection', () => {
+  const CANONICAL_COURSE_ID = 'course-canonical-provisioned';
+  const OPERATED_COURSE_ID = 'course-canonical-operated';
+  const TEST_COURSE_ID = 'course-canonical-test';
+  const LEGACY_COURSE_ID = 'course-legacy';
+  const canonicalCourseData = (
+    courseId: string,
+    phase: 'provisioned' | 'operated' | 'test' = 'operated'
+  ) =>
+    CourseSchema.parse({
+      courseId,
+      ...(phase === 'test'
+        ? { dataScope: 'test', testSessionId: 'test_session', sourceCourseId: OPERATED_COURSE_ID }
+        : { dataScope: 'live' }),
+      lifecycle: phase === 'operated' ? 'archived' : 'active',
+      title: 'Canonical Course',
+      price: 100_000,
+      capacity: { totalSeats: 8, availableSeats: 8 },
+      instructorRosterIds: ['instructor-1'],
+      startAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+      scheduleProjection: {
+        courseDayCount: 1,
+        finalCourseDayEndsAt: { seconds: 1_700_010_000, nanoseconds: 0 },
+        courseScheduleRevision: 1,
+      },
+      revision: phase === 'operated' ? 3 : 1,
+      createdAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+      updatedAt: { seconds: 1_700_000_000, nanoseconds: 0 },
+      audit: {
+        createdByCommandId: 'command_seed',
+        lastChangedByCommandId: phase === 'operated' ? 'command_archive' : 'command_seed',
+        correlationId: 'correlation_seed',
+      },
+      ...(phase === 'provisioned'
+        ? {
+            provisioningManifestFingerprint: 'a'.repeat(64),
+            provisioningExpectedCourseDayIds: ['course-day-1'],
+          }
+        : {}),
+    });
 
   beforeEach(async () => {
     await seedData(async (context) => {
@@ -3960,9 +3974,10 @@ describe('courses canonical provisioning marker', () => {
       await setDoc(doc(db, 'users', ADMIN_ID), userProfile(ADMIN_ID, 'admin@example.com', 'admin'));
       await setDoc(
         doc(db, 'courses', CANONICAL_COURSE_ID),
-        canonicalCourseData(CANONICAL_COURSE_ID, true)
+        canonicalCourseData(CANONICAL_COURSE_ID, 'provisioned')
       );
-      await setDoc(doc(db, 'courses', STRICT_COURSE_ID), canonicalCourseData(STRICT_COURSE_ID));
+      await setDoc(doc(db, 'courses', OPERATED_COURSE_ID), canonicalCourseData(OPERATED_COURSE_ID));
+      await setDoc(doc(db, 'courses', TEST_COURSE_ID), canonicalCourseData(TEST_COURSE_ID, 'test'));
       await setDoc(doc(db, 'courses', LEGACY_COURSE_ID), {
         title: 'Legacy Marker Course',
         totalSeats: 8,
@@ -3989,21 +4004,48 @@ describe('courses canonical provisioning marker', () => {
     );
   });
 
-  it('denies Admin client replacement and deletion of protected canonical courses', async () => {
+  it('allows LIVE reads and denies direct writes across Course lifecycle states', async () => {
     const adminDb = testEnv
       .authenticatedContext(ADMIN_ID, { email: 'admin@example.com' })
       .firestore();
+    const publicDb = testEnv.unauthenticatedContext().firestore();
 
-    await assertFails(
-      setDoc(doc(adminDb, 'courses', CANONICAL_COURSE_ID), {
-        title: 'Legacy replacement',
-        totalSeats: 8,
-        availableSeats: 8,
-        price: 100,
-      })
-    );
-    await assertFails(deleteDoc(doc(adminDb, 'courses', CANONICAL_COURSE_ID)));
-    await assertFails(deleteDoc(doc(adminDb, 'courses', STRICT_COURSE_ID)));
+    for (const courseId of [CANONICAL_COURSE_ID, OPERATED_COURSE_ID]) {
+      const courseRef = doc(adminDb, 'courses', courseId);
+      const original = (await assertSucceeds(getDoc(courseRef))).data();
+      await assertSucceeds(getDoc(doc(publicDb, 'courses', courseId)));
+      for (const patch of [
+        { title: 'Client edit' },
+        { price: 10 },
+        { 'scheduleProjection.courseDayCount': 2 },
+        { 'capacity.availableSeats': 1 },
+        { instructorRosterIds: ['instructor-2'] },
+        { lifecycle: 'active' },
+        { revision: 100 },
+        { 'audit.lastChangedByCommandId': 'command_client' },
+        { courseId: deleteField(), revision: deleteField(), audit: deleteField() },
+        { provisioningManifestFingerprint: deleteField() },
+        { description: 'Additional field' },
+        { dataScope: 'test', testSessionId: 'test_session' },
+      ]) {
+        await assertFails(updateDoc(courseRef, patch));
+      }
+      await assertFails(setDoc(courseRef, { price: 10 }, { merge: true }));
+      await assertFails(
+        setDoc(courseRef, {
+          dataScope: 'live',
+          title: 'Legacy replacement',
+          totalSeats: 8,
+          availableSeats: 8,
+          price: 100,
+        })
+      );
+      await assertFails(deleteDoc(courseRef));
+      expect((await getDoc(courseRef)).data()).toEqual(original);
+    }
+    await assertFails(getDoc(doc(publicDb, 'courses', TEST_COURSE_ID)));
+    await assertFails(updateDoc(doc(adminDb, 'courses', TEST_COURSE_ID), { title: 'Client edit' }));
+    await assertFails(deleteDoc(doc(adminDb, 'courses', TEST_COURSE_ID)));
   });
 
   it('denies legacy client creation of canonical identities and shapes', async () => {
@@ -4013,14 +4055,55 @@ describe('courses canonical provisioning marker', () => {
     const newCanonicalId = 'course-client-canonical-create';
 
     await assertFails(
-      setDoc(doc(adminDb, 'courses', newCanonicalId), canonicalCourseData(newCanonicalId, true))
+      setDoc(
+        doc(adminDb, 'courses', newCanonicalId),
+        canonicalCourseData(newCanonicalId, 'provisioned')
+      )
     );
     await assertFails(
       setDoc(
-        doc(adminDb, 'courses', `${newCanonicalId}-strict`),
-        canonicalCourseData(`${newCanonicalId}-strict`)
+        doc(adminDb, 'courses', `${newCanonicalId}-operated`),
+        canonicalCourseData(`${newCanonicalId}-operated`)
       )
     );
+  });
+
+  it('requires the legacy update to stay legacy and denies the entire rejected batch', async () => {
+    const adminDb = testEnv.authenticatedContext(ADMIN_ID).firestore();
+    const legacyRef = doc(adminDb, 'courses', LEGACY_COURSE_ID);
+    const before = (await assertSucceeds(getDoc(legacyRef))).data();
+    await assertFails(setDoc(legacyRef, canonicalCourseData(LEGACY_COURSE_ID)));
+    await assertFails(setDoc(legacyRef, canonicalCourseData(LEGACY_COURSE_ID), { merge: true }));
+
+    const batch = writeBatch(adminDb);
+    batch.update(legacyRef, { description: 'Valid legacy edit' });
+    batch.update(doc(adminDb, 'courses', OPERATED_COURSE_ID), { price: 10 });
+    await assertFails(batch.commit());
+    expect((await getDoc(legacyRef)).data()).toEqual(before);
+    expect((await getDoc(doc(adminDb, 'courses', OPERATED_COURSE_ID))).data()).toEqual(
+      canonicalCourseData(OPERATED_COURSE_ID)
+    );
+  });
+
+  it('denies Course writes by student, instructor and disabled administrator Accounts', async () => {
+    const disabledAdminId = 'disabled-course-admin';
+    await seedData(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'users', INSTRUCTOR_USER_ID), {
+        ...userProfile(INSTRUCTOR_USER_ID, 'coach@example.com'),
+        instructorId: 'instructor-1',
+      });
+      await setDoc(doc(db, 'users', disabledAdminId), {
+        ...userProfile(disabledAdminId, 'disabled@example.com', 'admin'),
+        lifecycle: { status: 'disabled' },
+      });
+    });
+    for (const accountId of [USER_ID, INSTRUCTOR_USER_ID, disabledAdminId]) {
+      const db = testEnv.authenticatedContext(accountId).firestore();
+      for (const courseId of [OPERATED_COURSE_ID, LEGACY_COURSE_ID]) {
+        await assertFails(updateDoc(doc(db, 'courses', courseId), { title: 'Client edit' }));
+      }
+    }
   });
 
   it('allows admin client update for legacy courses without canonical marker', async () => {

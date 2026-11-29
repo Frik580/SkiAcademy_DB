@@ -2,6 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
+  assertFails,
+  initializeTestEnvironment,
+  type RulesTestEnvironment,
+} from '@firebase/rules-unit-testing';
+import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import {
   AccountIdSchema,
   AccountSchema,
   CorrelationIdSchema,
@@ -24,6 +30,7 @@ const runsOnFirestoreEmulator = Boolean(
   process.env.FIREBASE_EMULATOR_HUB ?? process.env.FIRESTORE_EMULATOR_HOST
 );
 const adminId = AccountIdSchema.parse('account_course_admin_emulator_01');
+const rulesAdminId = 'account_course_rules_admin_emulator_01';
 const courseId = CourseIdSchema.parse('course_admin_emulator_01');
 const dayId = CourseDayIdSchema.parse('course_day_admin_emulator_01');
 const secondDayId = CourseDayIdSchema.parse('course_day_admin_emulator_02');
@@ -33,6 +40,14 @@ const correlationId = CorrelationIdSchema.parse('correlation_course_admin_emulat
 const createdAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
 let app: App;
 let firestore: Firestore;
+let rulesEnv: RulesTestEnvironment;
+
+async function expectCourseClientWriteDenied() {
+  const client = rulesEnv.authenticatedContext(rulesAdminId).firestore();
+  const course = doc(client, 'courses', courseId);
+  expect((await getDoc(course)).exists()).toBe(true);
+  await assertFails(updateDoc(course, { title: 'Client edit' }));
+}
 
 async function clear() {
   await Promise.all([
@@ -61,30 +76,43 @@ beforeAll(async () => {
   if (!runsOnFirestoreEmulator) return;
   app = initializeApp({ projectId: PROJECT_ID }, `course-admin-${Date.now()}`);
   firestore = getFirestore(app);
+  rulesEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      host: '127.0.0.1',
+      port: Number(process.env.FIRESTORE_EMULATOR_HOST?.split(':').at(-1) ?? 8080),
+    },
+  });
   await clear();
 });
 
 beforeEach(async () => {
   if (!runsOnFirestoreEmulator) return;
   await clear();
-  await firestore.doc(`users/${adminId}`).set(
-    AccountSchema.parse({
-      accountId: adminId,
-      lifecycle: { status: 'active' },
-      revision: 1,
-      createdAt,
-      updatedAt: createdAt,
-      audit: {
-        createdByCommandId: 'command_seed',
-        lastChangedByCommandId: 'command_seed',
-        correlationId,
-      },
-    })
-  );
+  const admin = AccountSchema.parse({
+    accountId: adminId,
+    lifecycle: { status: 'active' },
+    revision: 1,
+    createdAt,
+    updatedAt: createdAt,
+    audit: {
+      createdByCommandId: 'command_seed',
+      lastChangedByCommandId: 'command_seed',
+      correlationId,
+    },
+  });
+  await firestore.doc(`users/${adminId}`).set(admin);
+  await firestore.doc(`users/${rulesAdminId}`).set({
+    ...admin,
+    accountId: rulesAdminId,
+    role: 'admin',
+    dataScope: 'live',
+  });
   await firestore.doc(`courses/${courseId}`).set(
     CourseSchema.parse({
       courseId,
       title: 'Concurrent Course',
+      dataScope: 'live',
       lifecycle: 'active',
       price: 50_000,
       capacity: { totalSeats: 8, availableSeats: 8 },
@@ -95,6 +123,7 @@ beforeEach(async () => {
         finalCourseDayEndsAt: timestampFromDate(new Date('2026-12-01T07:00:00.000Z')),
         courseScheduleRevision: 1,
       },
+      provisioningManifestFingerprint: 'a'.repeat(64),
       provisioningExpectedCourseDayIds: [dayId],
       revision: 1,
       createdAt,
@@ -144,6 +173,7 @@ beforeEach(async () => {
 afterAll(async () => {
   if (!runsOnFirestoreEmulator) return;
   await clear();
+  await rulesEnv?.cleanup();
   if (app && getApps().includes(app)) await deleteApp(app);
 });
 
@@ -176,6 +206,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course archive/reactivate lifecycle',
       intent: { courseId, reasonExplanation: 'Archive lifecycle proof' },
     });
     expect(archived.status).toBe('success');
+    await expectCourseClientWriteDenied();
 
     const stale = await commands.execute({
       kind: 'reactivate_course',
@@ -208,6 +239,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course archive/reactivate lifecycle',
       intent: { courseId, reasonExplanation: 'Restore lifecycle proof' },
     });
     expect(reactivated.status).toBe('success');
+    await expectCourseClientWriteDenied();
     const restored = CourseSchema.parse((await firestore.doc(`courses/${courseId}`).get()).data());
     expect(restored.courseId).toBe(courseId);
     expect(restored.lifecycle).toBe('active');
@@ -222,6 +254,44 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course archive/reactivate lifecycle',
         ].map(async (path) => (await firestore.doc(path).get()).exists)
       )
     ).resolves.toEqual([true, true, true, true, true]);
+  });
+
+  it('keeps the persisted Course protected after title and price changes', async () => {
+    const courseRef = firestore.doc(`courses/${courseId}`);
+    const commands = createProductionCanonicalCommands(
+      { clock: createAuthoritativeCommandClock(new Date('2026-02-01T00:00:00.000Z')) },
+      createFirestoreCanonicalTransactionExecutor(firestore)
+    );
+    const context = {
+      actor: accountCommandActor(adminId),
+      exercisedCapability: 'administrator',
+      correlationId,
+      source: 'admin_callable',
+    } as const;
+
+    await expectCourseClientWriteDenied();
+    const title = await commands.execute({
+      kind: 'change_course_title',
+      context: { ...context, expectedRevision: 1, idempotencyKey: 'idem-course-title-rules' },
+      intent: { courseId, title: 'Updated Course', reasonExplanation: 'Title correction' },
+    });
+    expect(title.status).toBe('success');
+    const edited = CourseSchema.parse((await courseRef.get()).data());
+    expect(edited).toMatchObject({ title: 'Updated Course', revision: 2, dataScope: 'live' });
+    expect(edited).not.toHaveProperty('provisioningManifestFingerprint');
+    await expectCourseClientWriteDenied();
+
+    const price = await commands.execute({
+      kind: 'change_course_price',
+      context: { ...context, expectedRevision: 2, idempotencyKey: 'idem-course-price-rules' },
+      intent: { courseId, price: 60_000, reasonExplanation: 'Approved price change' },
+    });
+    expect(price.status).toBe('success');
+    expect(CourseSchema.parse((await courseRef.get()).data())).toMatchObject({
+      price: 60_000,
+      revision: 3,
+    });
+    await expectCourseClientWriteDenied();
   });
 });
 
@@ -290,6 +360,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course capacity concurrency', () => {
       intent: { courseId, courseDayId: secondDayId, instructorId },
     });
     expect(created.status).toBe('success');
+    await expectCourseClientWriteDenied();
     const firstOldIdentity = courseDayInstructorClaimIdentity({
       courseDayId: secondDayId,
       instructorId,
@@ -355,6 +426,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course capacity concurrency', () => {
       },
     });
     expect(rescheduled.status).toBe('success');
+    await expectCourseClientWriteDenied();
     const firstNewIdentity = courseDayInstructorClaimIdentity({
       courseDayId: secondDayId,
       instructorId,
@@ -402,6 +474,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('Course capacity concurrency', () => {
       },
     });
     expect(removed.status).toBe('success');
+    await expectCourseClientWriteDenied();
     expect((await firestore.doc(`courses/${courseId}/days/${secondDayId}`).get()).exists).toBe(
       false
     );

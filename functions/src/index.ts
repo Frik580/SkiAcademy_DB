@@ -1,4 +1,5 @@
 import './deploymentProvenanceBootstrap';
+import { stagingHttpCanaryRuntime } from './stagingHttpCanaryRuntime';
 import { createQueryKaspiPaymentsHandler } from './canonical/readModels/queryKaspiPaymentsCallable';
 import { defineSecret } from 'firebase-functions/params';
 import {
@@ -208,7 +209,7 @@ export const clearErrorLogs = onCall(
 
 export const revokeOwnAdministratorSessions = onCall(
   'revokeOwnAdministratorSessions',
-  CANONICAL_CALLABLE_OPTIONS,
+  { ...CANONICAL_CALLABLE_OPTIONS, ...stagingHttpCanaryRuntime },
   (request) => createRevokeOwnAdministratorSessionsHandler(getAdminFirestore())(request)
 );
 
@@ -354,7 +355,7 @@ export const queryBookingInstructorCatalogueReadModels = onCall(
 
 export const queryLessonPricingSettingsReadModel = onCall(
   'queryLessonPricingSettingsReadModel',
-  CANONICAL_CALLABLE_OPTIONS,
+  { ...CANONICAL_CALLABLE_OPTIONS, ...stagingHttpCanaryRuntime },
   async (request) => createQueryLessonPricingSettingsReadModelHandler(getAdminFirestore())(request)
 );
 

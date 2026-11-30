@@ -1,5 +1,6 @@
 import { getAdminFirestore } from '../adminFirestore';
 import { onRequest } from 'firebase-functions/v2/https';
+import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitImageCacheMiss } from './imageMissAdmission';
 import { CACHE_CONTROL, optimizeImageFromParams, parseOptimizeImageQuery } from './optimizeImage';
 
@@ -9,6 +10,7 @@ import { CACHE_CONTROL, optimizeImageFromParams, parseOptimizeImageQuery } from 
  */
 export const optimizeImage = onRequest(
   {
+    ...stagingHttpCanaryRuntime,
     region: 'us-central1',
     memory: '512MiB',
     timeoutSeconds: 60,

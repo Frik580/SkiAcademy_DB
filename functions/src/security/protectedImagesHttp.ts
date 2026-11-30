@@ -3,6 +3,7 @@ import { getStorage } from 'firebase-admin/storage';
 import { HttpsError, onRequest } from 'firebase-functions/v2/https';
 import { getOrInitApp } from '../adminApp';
 import { getAdminFirestore } from '../adminFirestore';
+import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitRequest } from './requestAdmission';
 import { mediaDigest, withLiveMediaUpload } from './liveMediaUploadQuota';
 import { authorizeProtectedImage } from './protectedImageAccess';
@@ -161,6 +162,12 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
   }
 };
 export const protectedImages = onRequest(
-  { region: 'us-central1', cors: true, timeoutSeconds: 60, maxInstances: 10 },
+  {
+    ...stagingHttpCanaryRuntime,
+    region: 'us-central1',
+    cors: true,
+    timeoutSeconds: 60,
+    maxInstances: 10,
+  },
   handleProtectedImages
 );

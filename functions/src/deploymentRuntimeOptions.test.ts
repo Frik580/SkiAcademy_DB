@@ -119,6 +119,9 @@ describe('reviewed Functions deployment configuration', () => {
         );
         const expectedEndpoints = [
           ...secretCallables,
+          ...Object.keys(eventDocuments),
+          ...maxOne,
+          'scheduledPurgeExpiredNotifications',
           'bookingChatMedia',
           'chatMessagesStream',
           'optimizeImage',

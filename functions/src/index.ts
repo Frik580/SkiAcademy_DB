@@ -159,6 +159,7 @@ export const mutateChatMessage = onCall(
 const clientSignal = (collection: string) =>
   onDocumentWritten(
     {
+      ...stagingHttpCanaryRuntime,
       document: `${collection}/{id}`,
       region: 'us-central1',
       maxInstances: 10,
@@ -434,6 +435,7 @@ export const executeTestSessionLifecycle = onCall(
 
 export const deliverDomainOutboxOnCreate = onDocumentCreated(
   {
+    ...stagingHttpCanaryRuntime,
     document: 'domain_outbox/{outboxId}',
     region: 'us-central1',
     cpu: 1,
@@ -450,6 +452,7 @@ export const deliverDomainOutboxOnCreate = onDocumentCreated(
 
 export const scheduledDeliverDomainOutbox = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: `every ${OUTBOX_RECOVERY_INTERVAL_MINUTES} minutes`,
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -477,6 +480,7 @@ export const scheduledDeliverDomainOutbox = onSchedule(
 
 export const scheduledPurgeExpiredNotifications = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 24 hours',
     timeZone: 'Asia/Almaty',
     maxInstances: 20,
@@ -498,6 +502,7 @@ export const scheduledPurgeExpiredNotifications = onSchedule(
 
 export const scheduledReconcileGuestConfirmationMismatches = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 5 minutes',
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -516,6 +521,7 @@ export const scheduledReconcileGuestConfirmationMismatches = onSchedule(
 );
 
 const GUEST_RECONCILIATION_TRIGGER_OPTIONS = {
+  ...stagingHttpCanaryRuntime,
   region: 'us-central1',
   cpu: 1,
   memory: '256MiB' as const,
@@ -579,6 +585,7 @@ export const syncGuestPaymentConfirmationWork = onDocumentWritten(
 
 export const scheduledExpireGuestLessonReservations = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 5 minutes',
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -595,6 +602,7 @@ export const scheduledExpireGuestLessonReservations = onSchedule(
 
 export const scheduledExpireGuestCourseReservations = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 5 minutes',
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -623,6 +631,7 @@ export const scheduledExpireGuestCourseReservations = onSchedule(
 
 export const scheduledResolveLessonBookingAttendanceOutcomes = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 5 minutes',
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -650,6 +659,7 @@ export const scheduledResolveLessonBookingAttendanceOutcomes = onSchedule(
 
 export const scheduledResolveCourseEnrollmentOutcomes = onSchedule(
   {
+    ...stagingHttpCanaryRuntime,
     schedule: 'every 5 minutes',
     timeZone: 'UTC',
     cpu: 'gcf_gen1',
@@ -664,6 +674,7 @@ export const scheduledResolveCourseEnrollmentOutcomes = onSchedule(
 
 export const syncLessonBookingAttendanceOutcomeWork = onDocumentWritten(
   {
+    ...stagingHttpCanaryRuntime,
     document: 'bookings/{bookingId}',
     region: 'us-central1',
     cpu: 1,
@@ -692,6 +703,7 @@ export const syncLessonBookingAttendanceOutcomeWork = onDocumentWritten(
 
 export const syncCourseEnrollmentOutcomeWork = onDocumentWritten(
   {
+    ...stagingHttpCanaryRuntime,
     document: 'course_enrollments/{enrollmentId}',
     region: 'us-central1',
     cpu: 1,

@@ -91,6 +91,7 @@ const guestActionTokenSecret = defineSecret('GUEST_ACTION_TOKEN_SECRET');
 const PLATFORM_DEFAULT_CALLABLE_OPTIONS = { region: 'us-central1', invoker: 'public' as const };
 const CANONICAL_CALLABLE_OPTIONS = {
   ...PLATFORM_DEFAULT_CALLABLE_OPTIONS,
+  ...stagingHttpCanaryRuntime,
   // Preserve the production cap explicitly; an unspecified SDK option is reset
   // to the platform default by Firebase CLI, rather than kept at 20.
   maxInstances: 20,
@@ -209,7 +210,7 @@ export const clearErrorLogs = onCall(
 
 export const revokeOwnAdministratorSessions = onCall(
   'revokeOwnAdministratorSessions',
-  { ...CANONICAL_CALLABLE_OPTIONS, ...stagingHttpCanaryRuntime },
+  CANONICAL_CALLABLE_OPTIONS,
   (request) => createRevokeOwnAdministratorSessionsHandler(getAdminFirestore())(request)
 );
 
@@ -355,7 +356,7 @@ export const queryBookingInstructorCatalogueReadModels = onCall(
 
 export const queryLessonPricingSettingsReadModel = onCall(
   'queryLessonPricingSettingsReadModel',
-  { ...CANONICAL_CALLABLE_OPTIONS, ...stagingHttpCanaryRuntime },
+  CANONICAL_CALLABLE_OPTIONS,
   async (request) => createQueryLessonPricingSettingsReadModelHandler(getAdminFirestore())(request)
 );
 

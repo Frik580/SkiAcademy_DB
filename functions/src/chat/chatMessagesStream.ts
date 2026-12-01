@@ -3,6 +3,7 @@ import { HttpsError, onRequest } from 'firebase-functions/v2/https';
 import type { QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { getOrInitApp } from '../adminApp';
 import { getAdminFirestore } from '../adminFirestore';
+import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitRequest } from '../security/requestAdmission';
 import { authorizeChatMedia } from './chatMediaAccess';
 import { chatMessagesQuery, ChatMessagesInput, mergeChatMessages } from './chatMessagesRead';
@@ -124,6 +125,13 @@ export const handleChatMessagesStream: Parameters<typeof onRequest>[0] = async (
   }
 };
 export const chatMessagesStream = onRequest(
-  { region: 'us-central1', cors: true, timeoutSeconds: 120, maxInstances: 20, concurrency: 40 },
+  {
+    region: 'us-central1',
+    cors: true,
+    timeoutSeconds: 120,
+    maxInstances: 20,
+    concurrency: 40,
+    ...stagingHttpCanaryRuntime,
+  },
   handleChatMessagesStream
 );

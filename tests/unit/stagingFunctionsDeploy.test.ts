@@ -65,7 +65,10 @@ describe('staging Firebase Functions deploy guard', () => {
     })).not.toThrow();
   });
 
-  it('runs the identity check through the real Firebase predeploy shell', async () => {
+  it.each([
+    { launch: 'unguarded', marker: undefined },
+    { launch: 'guarded', marker: guard.CLI_VERSION },
+  ])('checks a $launch staging deploy through the real Firebase predeploy shell', async ({ marker }) => {
     const { lifecycleHooks } = require('firebase-tools/lib/deploy/lifecycleHooks');
     const { functions } = require('../../firebase.json');
     const projectDir = dirname(require.resolve('../../firebase.json'));
@@ -80,9 +83,15 @@ describe('staging Firebase Functions deploy guard', () => {
         path: (source: string) => resolve(projectDir, source),
       },
     };
-    vi.stubEnv('CARVE_STAGING_FUNCTIONS_GUARD', guard.CLI_VERSION);
+    vi.stubEnv('CARVE_STAGING_FUNCTIONS_GUARD', marker);
     try {
-      await expect(predeploy({}, options)).resolves.toBeUndefined();
+      if (marker === undefined) {
+        await expect(predeploy({}, options)).rejects.toThrow(
+          /predeploy error: Command terminated with non-zero exit code/
+        );
+      } else {
+        await expect(predeploy({}, options)).resolves.toBeUndefined();
+      }
     } finally {
       vi.unstubAllEnvs();
     }

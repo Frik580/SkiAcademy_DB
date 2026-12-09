@@ -1487,3 +1487,122 @@ describe('create_course_enrollments command', () => {
     });
   });
 });
+
+describe('create_course_enrollments notification routing', () => {
+  type OutboxDoc = {
+    recipient: { kind: string; id: string };
+    channel: string;
+    templateId: string;
+    renderInputs: Record<string, unknown>;
+  };
+
+  function outboxDocs(executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>) {
+    return [...executor.snapshot().docs.entries()]
+      .filter(([path]) => path.startsWith('domain_outbox/'))
+      .map(([, doc]) => doc.data as OutboxDoc);
+  }
+
+  function activityEffectKinds(
+    executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>,
+    commandKey: string
+  ): string[] {
+    const log = executor.snapshot().docs.get(`activity_logs/${activityLogIdFromCommandId(commandKey)}`)
+      ?.data as { effects?: { kind: string }[] } | undefined;
+    return (log?.effects ?? []).map((effect) => effect.kind);
+  }
+
+  it('does not queue an account-only in_app obligation for an unlinked guest enrollment', async () => {
+    const enrollmentId = CourseEnrollmentIdSchema.parse('enrollment_guest_routing');
+    const guestParticipantId = ParticipantIdSchema.parse('participant_guest_routing');
+    const executor = createInMemoryCanonicalTransactionExecutor(baseFixture());
+    const parsed = parseCallableGuestCommandTransport({
+      kind: 'create_course_enrollments',
+      intent: { courseId, participantIds: [guestParticipantId], enrollmentIds: [enrollmentId] },
+      idempotencyKey: 'create-guest-private:5c0d6a1b2e3f40718293a4b5c6d7e8f9',
+      correlationId,
+      guestParticipantDisplayName: 'Guest',
+      guestParticipantDiscipline: 'ski',
+      guestPhone: '+77001234567',
+      guestEmail: 'guest.routing@example.test',
+    });
+    if (!parsed.success || parsed.data.kind !== 'create_course_enrollments')
+      throw new Error('Invalid fixture');
+    const envelope = buildGuestCommandEnvelopeFromCallable(
+      guestSubjectIdFromCourseEnrollmentId(enrollmentId),
+      parsed.data
+    );
+    const commands = createProductionCanonicalCommands(environment(), executor, {
+      guestActionTokenSecret: 'guest-routing-secret',
+    });
+
+    const result = await commands.execute(envelope);
+    expect(result).toMatchObject({ status: 'success', payload: { outcome: 'created' } });
+
+    const snapshot = executor.snapshot();
+    const enrollment = snapshot.docs.get(`course_enrollments/${enrollmentId}`)?.data;
+    expect(CourseEnrollmentSchema.safeParse(enrollment).success).toBe(true);
+    expect(enrollment?.lifecycle.status).toBe('pending');
+    expect(snapshot.docs.has(`payments/${paymentIdFromCourseEnrollmentId(enrollmentId)}`)).toBe(
+      true
+    );
+    expect(snapshot.docs.get(`guest_contacts/course_enrollment_${enrollmentId}`)?.data).toMatchObject(
+      { subject: { kind: 'course_enrollment', enrollmentId } }
+    );
+
+    const outbox = outboxDocs(executor);
+    expect(outbox.filter((doc) => doc.channel === 'in_app' && doc.recipient.kind !== 'account')).toEqual(
+      []
+    );
+    expect(outbox.filter((doc) => doc.templateId === 'course_enrollment_created')).toEqual([]);
+    expect(outbox).toEqual([]);
+
+    const commandKey = resolveCommandIdempotencyIdentity(envelope).commandKey;
+    expect(snapshot.docs.has(`activity_logs/${activityLogIdFromCommandId(commandKey)}`)).toBe(true);
+    expect(activityEffectKinds(executor, commandKey)).not.toContain('outbox_obligation_created');
+
+    const after = executor.snapshot();
+    expect(await commands.execute(envelope)).toEqual(result);
+    expect(executor.snapshot()).toEqual(after);
+  });
+
+  it('queues exactly one account in_app course_enrollment_created obligation for self-service', async () => {
+    const executor = createInMemoryCanonicalTransactionExecutor(baseFixture());
+    const envelope = createEnvelope();
+    expect(await runCommand(executor, envelope)).toMatchObject({ status: 'success' });
+    const enrollmentId = courseEnrollmentIdFromCommandParticipant({
+      commandId: resolveCommandIdempotencyIdentity(envelope).commandKey,
+      participantId,
+    });
+
+    expect(outboxDocs(executor)).toEqual([
+      expect.objectContaining({
+        recipient: { kind: 'account', id: accountId },
+        channel: 'in_app',
+        templateId: 'course_enrollment_created',
+        renderInputs: { courseId, enrollmentId },
+      }),
+    ]);
+    expect(
+      activityEffectKinds(executor, resolveCommandIdempotencyIdentity(envelope).commandKey)
+    ).toContain('outbox_obligation_created');
+
+    const after = executor.snapshot();
+    expect(await runCommand(executor, envelope)).toMatchObject({ status: 'success' });
+    expect(executor.snapshot()).toEqual(after);
+  });
+
+  it('routes an administrator-created enrollment to the managing account in_app', async () => {
+    const executor = createInMemoryCanonicalTransactionExecutor(baseFixture());
+    const envelope = createEnvelope({
+      context: accountContext('administrator', accountId, 'enrollment-routing-admin'),
+    });
+    expect(await runCommand(executor, envelope)).toMatchObject({ status: 'success' });
+    expect(outboxDocs(executor)).toEqual([
+      expect.objectContaining({
+        recipient: { kind: 'account', id: accountId },
+        channel: 'in_app',
+        templateId: 'course_enrollment_created',
+      }),
+    ]);
+  });
+});

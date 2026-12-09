@@ -264,6 +264,7 @@ export function buildPendingGuestCancellationAuditPlan(input: {
 export function buildLinkGuestBookingAuditPlan(input: {
   bookingId: BookingId;
   participantId: ParticipantId;
+  linkedAccountId: AccountId;
   bookingRevision: number;
   participantRevision: number;
   managementRevision: number;
@@ -322,7 +323,7 @@ export function buildLinkGuestBookingAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: { kind: 'guest', id: input.bookingId },
+        recipient: { kind: 'account', id: input.linkedAccountId },
         channel: 'in_app',
         templateId: 'guest_booking_linked',
         templateVersion: 'v1',

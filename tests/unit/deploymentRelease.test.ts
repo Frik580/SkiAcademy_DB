@@ -235,10 +235,15 @@ describe('deployment release and verification CLI', () => {
 
   it('invokes functions-only verification for functions releases', async () => {
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
+    const spawnDeploy = vi.fn(() => ({ status: 0 }));
     await runRelease('functions:staging', {
-      spawnDeploy: () => ({ status: 0 }),
+      spawnDeploy,
       runPostVerify,
     });
+    expect(spawnDeploy).toHaveBeenCalledWith(
+      'node --use-system-ca scripts/stagingFunctionsDeploy.cjs',
+      process.env
+    );
     expect(runPostVerify).toHaveBeenCalledWith({
       verifyArgv: ['--environment', 'staging', '--functions-only'],
       spec: expect.objectContaining({ scope: 'functions', environment: 'staging' }),

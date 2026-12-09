@@ -371,7 +371,7 @@ export const RELEASE_TARGET_SPECS = {
   'functions:staging': {
     environment: 'staging',
     scope: 'functions',
-    deploy: 'firebase deploy --project staging --only functions',
+    deploy: 'node --use-system-ca scripts/stagingFunctionsDeploy.cjs',
   },
   'functions:prod': {
     environment: 'production',

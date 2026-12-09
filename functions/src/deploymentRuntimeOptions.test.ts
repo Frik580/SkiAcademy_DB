@@ -96,15 +96,53 @@ const secretCallables = new Set(
   maxTwenty.filter((name) => name !== 'scheduledPurgeExpiredNotifications')
 );
 
-function deploymentSpec(): Record<string, Record<string, unknown>> {
+function deploymentSpec(functionsModule = functions): Record<string, Record<string, unknown>> {
   const endpoints = {};
-  extractStack(functions, endpoints, [], {});
+  extractStack(functionsModule, endpoints, [], {});
   // Use the SDK serializer: an absent/reset limit becomes null here. Looking
   // only at source text or truthiness of ResetValue would miss the regression.
   return stackToWire({ endpoints }).endpoints;
 }
 
 describe('reviewed Functions deployment configuration', () => {
+  it.each(['ski-school-staging', 'ski-school-8f3ca'])(
+    'selects the runtime identity for %s by trigger type',
+    async (project) => {
+      vi.stubEnv('GCLOUD_PROJECT', project);
+      vi.resetModules();
+      try {
+        const spec = deploymentSpec(await import('./index'));
+        const explicitIdentities = Object.fromEntries(
+          Object.entries(spec)
+            .filter(([, endpoint]) => endpoint.serviceAccountEmail !== null)
+            .map(([name, endpoint]) => [name, endpoint.serviceAccountEmail])
+        );
+        const expectedEndpoints = [
+          ...secretCallables,
+          ...Object.keys(eventDocuments),
+          ...maxOne,
+          'scheduledPurgeExpiredNotifications',
+          'bookingChatMedia',
+          'chatMessagesStream',
+          'optimizeImage',
+          'protectedImages',
+        ];
+        expect(explicitIdentities).toEqual(
+          project === 'ski-school-staging'
+            ? Object.fromEntries(
+                expectedEndpoints.map((name) => [
+                  name,
+                  'carve-functions-runtime@ski-school-staging.iam.gserviceaccount.com',
+                ])
+              )
+            : {}
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
   it('requires the exact scaling map and export inventory in the generated specification', () => {
     const spec = deploymentSpec();
     expect(Object.keys(spec)).toHaveLength(67);

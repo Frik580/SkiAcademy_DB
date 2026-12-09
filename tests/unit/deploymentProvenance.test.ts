@@ -11,6 +11,7 @@ import {
   DIRTY_RELEASE_MESSAGE,
   HOSTING_ENVIRONMENTS,
   RELEASE_COMMANDS,
+  RELEASE_TARGET_SPECS,
   createFunctionsBuildProvenance,
   createHostingBuildInfo,
   evaluateFunctionsComparison,
@@ -331,6 +332,7 @@ describe('deployment provenance', () => {
       scripts: Record<string, string>;
     };
     const hosting = JSON.parse(readFileSync('firebase.json', 'utf8')) as {
+      functions: Array<{ codebase: string; predeploy: string[] }>;
       hosting: {
         headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
       };
@@ -341,6 +343,12 @@ describe('deployment provenance', () => {
     );
     expect(pkg.scripts['deploy:functions:prod']).toBe(
       'node scripts/runReleaseCommand.mjs functions:prod'
+    );
+    expect(pkg.scripts['deploy:functions:staging']).toBe(
+      'node scripts/runReleaseCommand.mjs functions:staging'
+    );
+    expect(pkg.scripts['check:staging-functions-deploy']).toBe(
+      'node scripts/stagingFunctionsDeploy.cjs --check-predeploy'
     );
     expect(pkg.scripts['deploy:verify']).toBe('node --use-system-ca scripts/verifyDeployment.mjs');
     expect(pkg.scripts['deploy:verify']).not.toContain('NODE_TLS_REJECT_UNAUTHORIZED');
@@ -355,7 +363,16 @@ describe('deployment provenance', () => {
     expect(RELEASE_COMMANDS['hosting:prod']).toContain(
       'firebase deploy --project prod --only hosting'
     );
-    expect(RELEASE_COMMANDS['functions:staging']).toContain('--only functions');
+    expect(RELEASE_COMMANDS['functions:staging']).toBe(
+      'node --use-system-ca scripts/stagingFunctionsDeploy.cjs'
+    );
+    expect(RELEASE_TARGET_SPECS['functions:staging']).toMatchObject({
+      environment: 'staging',
+      scope: 'functions',
+    });
+    expect(hosting.functions.find(({ codebase }) => codebase === 'default')?.predeploy[0]).toBe(
+      'npm run check:staging-functions-deploy'
+    );
     const buildInfo = hosting.hosting.headers.find((entry) => entry.source === '/build-info.json');
     expect(buildInfo?.headers).toEqual([
       { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },

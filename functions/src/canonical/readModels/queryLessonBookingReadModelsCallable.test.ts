@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CallableRequest } from 'firebase-functions/v2/https';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
@@ -571,6 +571,15 @@ function accountHot(uid: string) {
 }
 
 describe('queryLessonBookingReadModelsCallable TestActor account_hot', () => {
+  beforeEach(() => {
+    // The callable uses the current date for account_hot. Freeze Date only.
+    vi.setSystemTime(new Date('2026-12-01T08:00:00.000Z'));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('lets a LIVE account read only LIVE bookings with the default request', async () => {
     const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore({}));
     const result = await handler(accountHot(liveAccountId));

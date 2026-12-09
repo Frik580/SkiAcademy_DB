@@ -25,6 +25,12 @@ const instructorId = InstructorIdSchema.parse('instructor_admin_course_emulator_
 const activeCourseId = CourseIdSchema.parse('course_admin_emulator_active_01');
 const archivedCourseId = CourseIdSchema.parse('course_admin_emulator_archived_01');
 const createdAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
+const hourMs = 60 * 60 * 1_000;
+const nextDayMs = Date.now() + 24 * hourMs;
+const futureDayInterval = {
+  startsAt: timestampFromDate(new Date(nextDayMs)),
+  endsAt: timestampFromDate(new Date(nextDayMs + 2 * hourMs)),
+};
 
 let app: App;
 let firestore: Firestore;
@@ -41,10 +47,10 @@ function course(
     price: 50_000,
     capacity: { totalSeats: 8, availableSeats: 8 },
     instructorRosterIds: [instructorId],
-    startAt: timestampFromDate(new Date('2026-12-01T05:00:00.000Z')),
+    startAt: futureDayInterval.startsAt,
     scheduleProjection: {
       courseDayCount: 1,
-      finalCourseDayEndsAt: timestampFromDate(new Date('2026-12-01T07:00:00.000Z')),
+      finalCourseDayEndsAt: futureDayInterval.endsAt,
       courseScheduleRevision: 1,
     },
     revision: 1,
@@ -172,10 +178,7 @@ describeEmulator('admin Course read models', () => {
       courseId: activeCourseId,
       courseDayId: dayId,
       dayOrder: 1,
-      interval: {
-        startsAt: timestampFromDate(new Date('2026-12-01T05:00:00.000Z')),
-        endsAt: timestampFromDate(new Date('2026-12-01T07:00:00.000Z')),
-      },
+      interval: futureDayInterval,
       actualInstructorIds: [instructorId],
     });
     await Promise.all([
@@ -268,10 +271,7 @@ describeEmulator('admin Course read models', () => {
       testSessionId,
       courseDayId: dayId,
       dayOrder: 1,
-      interval: {
-        startsAt: timestampFromDate(new Date('2026-12-01T05:00:00.000Z')),
-        endsAt: timestampFromDate(new Date('2026-12-01T07:00:00.000Z')),
-      },
+      interval: futureDayInterval,
       actualInstructorIds: [instructorId],
     });
     await Promise.all([
@@ -316,12 +316,14 @@ describeEmulator('admin Course read models', () => {
         }),
     ]);
 
-    const result = await queryAdminCourseReadModels(
-      firestore,
-      { kind: 'administrator', accountId: adminAccountId },
-      { scope: 'admin_course_detail', courseId: activeCourseId },
-      { readScope: testCanonicalReadScope(testSessionId) }
-    );
+    const readDetail = () =>
+      queryAdminCourseReadModels(
+        firestore,
+        { kind: 'administrator', accountId: adminAccountId },
+        { scope: 'admin_course_detail', courseId: activeCourseId },
+        { readScope: testCanonicalReadScope(testSessionId) }
+      );
+    const result = await readDetail();
 
     expect(result.scope).toBe('admin_course_detail');
     if (result.scope !== 'admin_course_detail') return;
@@ -329,5 +331,27 @@ describeEmulator('admin Course read models', () => {
     expect(result.item?.authorizedActions.map((action) => action.kind)).toContain(
       'remove_course_day'
     );
+
+    const attendance = firestore
+      .collection('attendance')
+      .doc('attendance_admin_course_emulator_same_session');
+    await attendance.set({
+      subject: { courseId: activeCourseId },
+      dataScope: 'test',
+      testSessionId,
+    });
+    try {
+      const withAttendance = await readDetail();
+      if (withAttendance.scope !== 'admin_course_detail') throw new Error('unexpected scope');
+      expect(withAttendance.item).toMatchObject({
+        activeEnrollmentCount: 0,
+        totalEnrollmentCount: 0,
+      });
+      expect(withAttendance.item?.authorizedActions.map((action) => action.kind)).not.toContain(
+        'remove_course_day'
+      );
+    } finally {
+      await attendance.delete();
+    }
   });
 });

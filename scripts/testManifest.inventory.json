@@ -659,6 +659,7 @@
   "tests/unit/sharedDomainBooking.test.ts": "app-unit",
   "tests/unit/skillScoreDisplay.test.tsx": "app-unit",
   "tests/unit/slotOverlap.test.ts": "app-unit",
+  "tests/unit/stagingFunctionsDeploy.test.ts": "app-unit",
   "tests/unit/starterCredit.test.ts": "app-unit",
   "tests/unit/studentCabinetAdminCancellationSync.test.ts": "app-unit",
   "tests/unit/studentCabinetCanonicalTimeBaseline.test.ts": "app-unit",

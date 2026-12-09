@@ -56,6 +56,16 @@ If none of the three sources is a full 40-character SHA, the build fails. It doe
 
 Hosting release commands verify Hosting only. Functions release commands verify Functions only, so a Functions deploy is not failed by Hosting that legitimately remains on another commit.
 
+### Staging Functions identity guard
+
+[CA-SEC-07F staging release acceptance](operations/ca-sec-07f-release-acceptance.md) records infrastructure approval, open functional checks, and the scope of the Cloud Build protection.
+
+The existing staging Functions release runs the pinned Firebase CLI through `scripts/stagingFunctionsDeploy.cjs`. Direct Functions deploys to staging from this Firebase configuration fail the predeploy hook. The guard checks the live Functions identities before Firebase prepares the release and checks the final Firebase plan before any Function write. Existing Functions must already use `carve-functions-build` and `carve-functions-runtime`. The guard blocks deletions, recreations, alternate Cloud Run deployment mode and mismatched identities. New Gen 2 Functions with the explicit staging runtime receive the build identity in their first CREATE. Source upload, trigger configuration and deployment remain in Firebase CLI.
+
+After a successful apply, the guard compares the changed Functions with the actual Cloud Build identities and the ready Cloud Run revisions holding 100% traffic. Skipped Functions are checked for configured identities. Verification can retry transient reads or propagation delay without replaying deployment. Existing provenance verification still runs after success.
+
+The CLI version is fail-closed and automated tests exercise its actual CREATE payload, PATCH mask and predeploy hook without network access. Review those boundaries before changing the Firebase CLI version. The guard launcher can narrow a release to one Function ID with `--function`. The fleet identity check still runs, and the final Firebase plan must contain exactly that Function. This is a local workflow guard. Firebase's normal API preparation, secret and Invoker handling remain part of the release. Project-wide enforcement and changes to IAM or default Cloud Build policy require separate approval.
+
 Production Hosting releases (`deploy:prod` and `deploy:prod:full`) build the frontend once, deploy the primary site, then verify it against HEAD and the local artifact timestamp before running `firebase hosting:clone ski-school-8f3ca:live carveacademy:live --project ski-school-8f3ca`. Both sites are verified afterward. The full command retains one Firebase deploy of all configured resources and also verifies Functions. The clone never builds or deploys backend resources. Firebase multisite targets are unchanged; staging never clones.
 
 A failed primary deploy or primary verification prevents cloning. Clone or final verification failures exit non-zero and report a partial production release. There is no automatic rollback; inspect the failure and rerun the release from the intended clean checkout after resolving it. Releases must be serialized: cloning the live channel cannot lock out a separate concurrent publisher, though final verification detects a changed artifact.

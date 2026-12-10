@@ -1,4 +1,5 @@
 import {
+  type AccountId,
   AggregateRevisionSchema,
   BookingSchema,
   CanonicalCommandError,
@@ -183,6 +184,7 @@ function requestAuthenticatedBookingCancellationHandler(
   let plannedIssue: AdminIssue | undefined;
   let issueMutationKind: 'create' | 'update' | undefined;
   let issueDocumentPath = '';
+  let notificationAccountId!: AccountId;
 
   const handler: AuthoritativeIdempotentCanonicalCommandHandler<'request_booking_cancellation'> = {
     read: async (session) => {
@@ -205,11 +207,12 @@ function requestAuthenticatedBookingCancellationHandler(
         });
       }
 
-      await loadAccountAndAssertBookingPartyCancellationAuthorization(
+      const authorizedAccount = await loadAccountAndAssertBookingPartyCancellationAuthorization(
         session,
         envelope,
         booking.party.participantIds
       );
+      notificationAccountId = authorizedAccount.accountId;
 
       const now = timestampFromDate(environment.clock.decidedAt());
       timing = evaluateClientCancellationTiming({
@@ -300,6 +303,7 @@ function requestAuthenticatedBookingCancellationHandler(
           paymentRevision: plannedFinance.paymentRevision,
           monetaryEventIds: plannedFinance.monetaryEvents.map((event) => event.eventId),
           reasonCode: accountOwnerCancellationReasonCode(),
+          notificationAccountId,
           walletRevision: plannedFinance.walletRevision,
           walletAccountId: plannedFinance.walletAccountId,
         });
@@ -308,6 +312,7 @@ function requestAuthenticatedBookingCancellationHandler(
         envelope,
         bookingId: envelope.intent.bookingId,
         bookingRevision: plannedBookingRevision,
+        notificationAccountId,
         issue:
           plannedIssue === undefined
             ? undefined
@@ -400,6 +405,7 @@ function withdrawBookingCancellationRequestHandler(
   let booking!: Booking;
   let plannedBookingRevision = AggregateRevisionSchema.parse(1);
   let plannedResolvedIssue: PlannedUnresolvedPendingCancellationResolution | undefined;
+  let notificationAccountId!: AccountId;
 
   const handler: AuthoritativeIdempotentCanonicalCommandHandler<'withdraw_booking_cancellation_request'> =
     {
@@ -415,11 +421,12 @@ function withdrawBookingCancellationRequestHandler(
         }
         booking = parsedBooking;
 
-        await loadAccountAndAssertBookingPartyCancellationAuthorization(
+        const authorizedAccount = await loadAccountAndAssertBookingPartyCancellationAuthorization(
           session,
           envelope,
           booking.party.participantIds
         );
+        notificationAccountId = authorizedAccount.accountId;
 
         plannedBookingRevision = nextAggregateRevision(booking.revision);
         session.plan.planMutation({
@@ -444,6 +451,7 @@ function withdrawBookingCancellationRequestHandler(
           envelope,
           bookingId: envelope.intent.bookingId,
           bookingRevision: plannedBookingRevision,
+          notificationAccountId,
           resolvedIssue:
             plannedResolvedIssue === undefined
               ? undefined

@@ -22,6 +22,8 @@ export function buildDirectClientCourseCancellationAuditPlan(input: {
   paymentRevision: number;
   monetaryEventIds: readonly MonetaryEventId[];
   reasonCode: CourseEnrollmentCancellationReasonCode;
+  /** Active managing Account verified by client cancellation authorization. */
+  notificationAccountId: AccountId;
   walletRevision?: number;
   walletAccountId?: AccountId;
 }): AuditOutboxStagingPlan {
@@ -86,13 +88,7 @@ export function buildDirectClientCourseCancellationAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.courseEnrollmentId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'course_enrollment_cancelled',
         templateVersion: 'v1',
@@ -107,6 +103,8 @@ export function buildPendingCourseCancellationRequestAuditPlan(input: {
   envelope: CommandEnvelope<'request_course_enrollment_cancellation'>;
   courseEnrollmentId: CourseEnrollmentId;
   enrollmentRevision: number;
+  /** Active managing Account verified by client cancellation authorization. */
+  notificationAccountId: AccountId;
   issue?: { readonly issueId: AdminIssueId; readonly revision: number; readonly effect: 'opened' | 'reused' };
 }): AuditOutboxStagingPlan {
   const enrollmentRef = canonicalReference('course_enrollment', input.courseEnrollmentId);
@@ -169,13 +167,7 @@ export function buildPendingCourseCancellationRequestAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.courseEnrollmentId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'course_enrollment_pending_cancellation',
         templateVersion: 'v1',
@@ -190,6 +182,8 @@ export function buildWithdrawCourseEnrollmentCancellationRequestAuditPlan(input:
   envelope: CommandEnvelope<'withdraw_course_enrollment'>;
   courseEnrollmentId: CourseEnrollmentId;
   enrollmentRevision: number;
+  /** Active managing Account verified by client cancellation authorization. */
+  notificationAccountId: AccountId;
   resolvedIssue?: { readonly issueId: AdminIssueId; readonly revision: number };
 }): AuditOutboxStagingPlan {
   const enrollmentRef = canonicalReference('course_enrollment', input.courseEnrollmentId);
@@ -251,13 +245,7 @@ export function buildWithdrawCourseEnrollmentCancellationRequestAuditPlan(input:
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.courseEnrollmentId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'course_enrollment_cancellation_withdrawn',
         templateVersion: 'v1',
@@ -415,6 +403,12 @@ export function buildTransferCourseEnrollmentAuditPlan(input: {
   monetaryEventIds: readonly MonetaryEventId[];
   walletRevision?: number;
   walletAccountId?: AccountId;
+  /**
+   * Current active managing Account of the enrolled Participant. The administrator actor is
+   * never the recipient; without a managing Account (unlinked guest) no in_app obligation is
+   * created.
+   */
+  notificationAccountId: AccountId | undefined;
 }): AuditOutboxStagingPlan {
   const enrollmentRef = canonicalReference('course_enrollment', input.courseEnrollmentId);
   const sourceCourseRef = canonicalReference('course', input.sourceCourseId);
@@ -513,27 +507,24 @@ export function buildTransferCourseEnrollmentAuditPlan(input: {
           : []),
       ],
     },
-    outboxObligations: [
-      {
-        deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.courseEnrollmentId,
-        },
-        channel: 'in_app',
-        templateId: 'course_enrollment_transferred',
-        templateVersion: 'v1',
-        renderInputs: {
-          courseEnrollmentId: input.courseEnrollmentId,
-          sourceCourseId: input.sourceCourseId,
-          targetCourseId: input.targetCourseId,
-        },
-        deliverySemantics: 'transactional',
-      },
-    ],
+    outboxObligations:
+      input.notificationAccountId === undefined
+        ? []
+        : [
+            {
+              deliveryEffectOrdinal: 0,
+              recipient: { kind: 'account', id: input.notificationAccountId },
+              channel: 'in_app',
+              templateId: 'course_enrollment_transferred',
+              templateVersion: 'v1',
+              renderInputs: {
+                courseEnrollmentId: input.courseEnrollmentId,
+                sourceCourseId: input.sourceCourseId,
+                targetCourseId: input.targetCourseId,
+              },
+              deliverySemantics: 'transactional',
+            },
+          ],
   };
 }
 

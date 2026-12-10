@@ -207,6 +207,22 @@ function forkExecutor(
   return createInMemoryCanonicalTransactionExecutor({ ...docs, ...extra });
 }
 
+function cancellationRecipients(
+  executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>
+) {
+  return [...executor.snapshot().docs.entries()]
+    .filter(([path]) => path.startsWith('domain_outbox/'))
+    .map(([, doc]) => doc.data as { templateId: string; recipient: { kind: string; id: string } })
+    .filter((doc) =>
+      [
+        'booking_cancelled',
+        'booking_pending_cancellation',
+        'booking_cancellation_withdrawn',
+      ].includes(doc.templateId)
+    )
+    .map((doc) => ({ templateId: doc.templateId, recipient: doc.recipient }));
+}
+
 function isoFromTimestamp(timestamp: { seconds: number; nanoseconds: number }) {
   return new Date(canonicalTimestampToEpochMs(timestamp)).toISOString();
 }
@@ -296,6 +312,9 @@ describe('booking cancellation commands', () => {
     );
     expect(claims).toHaveLength(3);
     expect(claims.every(([, doc]) => doc.data.lifecycle?.status === 'released')).toBe(true);
+    expect(cancellationRecipients(executor)).toEqual([
+      { templateId: 'booking_cancelled', recipient: { kind: 'account', id: accountId } },
+    ]);
   });
 
   it('cancels with full refund when >=24h before start', async () => {
@@ -471,6 +490,20 @@ describe('booking cancellation commands', () => {
     expect(result.status).toBe('success');
     expect(executor.snapshot().docs.get(`bookings/${bookingId}`)?.data.lifecycle.status).toBe(
       'confirmed'
+    );
+    const recipients = cancellationRecipients(executor);
+    expect(recipients).toHaveLength(2);
+    expect(recipients).toEqual(
+      expect.arrayContaining([
+        {
+          templateId: 'booking_pending_cancellation',
+          recipient: { kind: 'account', id: accountId },
+        },
+        {
+          templateId: 'booking_cancellation_withdrawn',
+          recipient: { kind: 'account', id: accountId },
+        },
+      ])
     );
   });
 
@@ -701,6 +734,12 @@ describe('booking cancellation commands', () => {
     expect(executor.snapshot().docs.get(`bookings/${bookingId}`)?.data.lifecycle.status).toBe(
       'cancelled'
     );
+    expect(cancellationRecipients(executor)).toEqual([
+      { templateId: 'booking_cancelled', recipient: { kind: 'account', id: accountId } },
+    ]);
+    const recipientIds = cancellationRecipients(executor).map((entry) => entry.recipient.id);
+    expect(recipientIds).not.toContain(childParticipantId);
+    expect(recipientIds).not.toContain(bookingId);
   });
 
   it('denies cancellation when exercisedCapability does not match party authorities', async () => {

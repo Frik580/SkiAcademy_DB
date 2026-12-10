@@ -22,6 +22,7 @@ import {
   sortedCourseDays,
   timestampFromDate,
   unresolvedCourseEnrollmentPendingCancellationIdentity,
+  type AccountId,
   type AdminIssue,
   type Course,
   type CourseDay,
@@ -31,9 +32,11 @@ import {
   type CommandResult,
   type CorrelationId,
   type KztMinorUnits,
+  type Participant,
   type Payment,
 } from '@ski-academy/shared-domain';
 import type { CommandHandlerMap } from '../commands/canonicalCommands';
+import type { CanonicalAtomicTransactionSession } from '../transactions';
 import {
   executeAuthoritativeIdempotentCanonicalCommand,
   type AuthoritativeIdempotentCanonicalCommandHandler,
@@ -187,6 +190,7 @@ function requestAuthenticatedCourseEnrollmentCancellationHandler(
   let plannedReleaseClaims: PlannedCourseEnrollmentClaimRelease | undefined;
   let plannedFinance: PlannedCourseEnrollmentCancellationFinance | undefined;
   let timing!: ReturnType<typeof evaluateClientCourseCancellationTiming>;
+  let notificationAccountId!: AccountId;
   let plannedIssue: AdminIssue | undefined;
   let issueMutationKind: 'create' | 'update' | undefined;
   let issueDocumentPath = '';
@@ -260,6 +264,7 @@ function requestAuthenticatedCourseEnrollmentCancellationHandler(
           management,
           participantId,
         });
+        notificationAccountId = management.accountId;
 
         const coursePathValue = coursePath(enrollment.courseId);
         const courseRead = await session.tx.get({ path: coursePathValue });
@@ -391,6 +396,7 @@ function requestAuthenticatedCourseEnrollmentCancellationHandler(
             paymentRevision: plannedFinance.paymentRevision,
             monetaryEventIds: plannedFinance.monetaryEvents.map((event) => event.eventId),
             reasonCode: accountOwnerCourseCancellationReasonCode(),
+            notificationAccountId,
             walletRevision: plannedFinance.wallet?.revision,
             walletAccountId: plannedFinance.payment.payerAccountId,
           });
@@ -399,6 +405,7 @@ function requestAuthenticatedCourseEnrollmentCancellationHandler(
           envelope,
           courseEnrollmentId: envelope.intent.courseEnrollmentId,
           enrollmentRevision: plannedEnrollmentRevision,
+          notificationAccountId,
           issue:
             plannedIssue === undefined
               ? undefined
@@ -511,6 +518,7 @@ function withdrawCourseEnrollmentCancellationRequestHandler(
   let plannedEnrollmentRevision = AggregateRevisionSchema.parse(1);
   let plannedResolvedIssue:
     PlannedUnresolvedCourseEnrollmentPendingCancellationResolution | undefined;
+  let notificationAccountId!: AccountId;
 
   const handler: AuthoritativeIdempotentCanonicalCommandHandler<'withdraw_course_enrollment'> = {
     read: async (session) => {
@@ -571,6 +579,7 @@ function withdrawCourseEnrollmentCancellationRequestHandler(
         management,
         participantId,
       });
+      notificationAccountId = management.accountId;
 
       plannedEnrollmentRevision = nextAggregateRevision(enrollment.revision);
       session.plan.planMutation({
@@ -596,6 +605,7 @@ function withdrawCourseEnrollmentCancellationRequestHandler(
         envelope,
         courseEnrollmentId: envelope.intent.courseEnrollmentId,
         enrollmentRevision: plannedEnrollmentRevision,
+        notificationAccountId,
         resolvedIssue:
           plannedResolvedIssue === undefined
             ? undefined
@@ -937,6 +947,39 @@ function resolveCourseEnrollmentCancellationHandler(
   });
 }
 
+/**
+ * Resolve the client notification recipient for an administrator-driven Enrollment change from
+ * the Participant's current active ParticipantManagement. Returns undefined when no managing
+ * Account exists (unlinked guest, ended management); the caller then creates no account in_app
+ * obligation instead of falling back to the actor or an aggregate id.
+ */
+async function readCurrentManagingAccountId(
+  session: CanonicalAtomicTransactionSession,
+  participantId: Participant['participantId']
+): Promise<AccountId | undefined> {
+  const participantDocumentPath = participantPath(participantId);
+  const participantRead = await session.tx.get({ path: participantDocumentPath });
+  session.plan.planRead({ path: participantDocumentPath, category: 'aggregate' });
+  const participant = parseParticipant(participantRead.exists ? participantRead.data : undefined);
+  if (participant?.management.kind !== 'managed') return undefined;
+
+  const managementId = participant.management.participantManagementId;
+  const managementDocumentPath = participantManagementPath(managementId);
+  const managementRead = await session.tx.get({ path: managementDocumentPath });
+  session.plan.planRead({ path: managementDocumentPath, category: 'aggregate' });
+  const management = parseParticipantManagement(
+    managementRead.exists ? managementRead.data : undefined
+  );
+  if (
+    management?.status !== 'active' ||
+    management.participantManagementId !== managementId ||
+    management.participantId !== participantId
+  ) {
+    return undefined;
+  }
+  return management.accountId;
+}
+
 function transferCourseEnrollmentHandler(
   envelope: CommandEnvelope<'transfer_course_enrollment'>,
   environment: CommandExecutionEnvironment,
@@ -959,6 +1002,7 @@ function transferCourseEnrollmentHandler(
   let plannedReleaseClaims!: PlannedCourseEnrollmentClaimRelease;
   let plannedAcquireClaims!: Awaited<ReturnType<typeof planAcquireCourseEnrollmentClaims>>;
   let plannedTransferFinance: PlannedCourseEnrollmentTransferFinance | undefined;
+  let notificationAccountId: AccountId | undefined;
 
   const handler: AuthoritativeIdempotentCanonicalCommandHandler<'transfer_course_enrollment'> = {
     read: async (session) => {
@@ -1083,6 +1127,8 @@ function transferCourseEnrollmentHandler(
       payment = parsedPayment;
       assertCourseEnrollmentPaymentIdentity(envelope.context.correlationId, enrollment, payment);
 
+      notificationAccountId = await readCurrentManagingAccountId(session, enrollment.participantId);
+
       const claimMetadata = { ...metadata, decidedAt: environment.clock.decidedAt() };
       plannedReleaseClaims = await planReleaseCourseEnrollmentClaims(session, {
         metadata: claimMetadata,
@@ -1177,6 +1223,7 @@ function transferCourseEnrollmentHandler(
           plannedTransferFinance?.monetaryEvents.map((event) => event.eventId) ?? [],
         walletRevision: plannedTransferFinance?.wallet?.revision,
         walletAccountId: plannedTransferFinance?.payment.payerAccountId,
+        notificationAccountId,
       }),
     execute: async (session, context) => {
       const decidedAt = timestampFromDate(context.decidedAt);

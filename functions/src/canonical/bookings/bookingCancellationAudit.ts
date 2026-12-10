@@ -21,6 +21,8 @@ export function buildDirectClientCancellationAuditPlan(input: {
   paymentRevision: number;
   monetaryEventIds: readonly MonetaryEventId[];
   reasonCode: BookingCancellationReasonCode;
+  /** Account verified as the active manager of every Booking party Participant. */
+  notificationAccountId: AccountId;
   walletRevision?: number;
   walletAccountId?: AccountId;
 }): AuditOutboxStagingPlan {
@@ -85,13 +87,7 @@ export function buildDirectClientCancellationAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.bookingId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'booking_cancelled',
         templateVersion: 'v1',
@@ -106,6 +102,8 @@ export function buildPendingCancellationRequestAuditPlan(input: {
   envelope: CommandEnvelope<'request_booking_cancellation'>;
   bookingId: BookingId;
   bookingRevision: number;
+  /** Account verified as the active manager of every Booking party Participant. */
+  notificationAccountId: AccountId;
   issue?: { readonly issueId: AdminIssueId; readonly revision: number; readonly effect: 'opened' | 'reused' };
 }): AuditOutboxStagingPlan {
   const bookingRef = canonicalReference('booking', input.bookingId);
@@ -169,13 +167,7 @@ export function buildPendingCancellationRequestAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.bookingId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'booking_pending_cancellation',
         templateVersion: 'v1',
@@ -190,6 +182,8 @@ export function buildWithdrawCancellationRequestAuditPlan(input: {
   envelope: CommandEnvelope<'withdraw_booking_cancellation_request'>;
   bookingId: BookingId;
   bookingRevision: number;
+  /** Account verified as the active manager of every Booking party Participant. */
+  notificationAccountId: AccountId;
   resolvedIssue?: { readonly issueId: AdminIssueId; readonly revision: number };
 }): AuditOutboxStagingPlan {
   const bookingRef = canonicalReference('booking', input.bookingId);
@@ -251,13 +245,7 @@ export function buildWithdrawCancellationRequestAuditPlan(input: {
     outboxObligations: [
       {
         deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: 'account',
-          id:
-            input.envelope.context.actor.kind === 'account'
-              ? input.envelope.context.actor.accountId
-              : input.bookingId,
-        },
+        recipient: { kind: 'account', id: input.notificationAccountId },
         channel: 'in_app',
         templateId: 'booking_cancellation_withdrawn',
         templateVersion: 'v1',

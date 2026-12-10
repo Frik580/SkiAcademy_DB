@@ -1008,3 +1008,157 @@ describe('link_guest_course_enrollment_to_account_as_administrator', () => {
     ).toBe(dependentParticipantId);
   });
 });
+
+describe('guest course enrollment transfer notification recipients', () => {
+  const courseIdB = CourseIdSchema.parse('course_admin_guest_enroll_link_02');
+  const courseDayBId = CourseDayIdSchema.parse('course_day_admin_guest_enroll_link_b01');
+  const dayBStart = timestampFromDate(new Date('2026-02-03T03:00:00.000Z'));
+  const dayBEnd = timestampFromDate(new Date('2026-02-03T05:00:00.000Z'));
+
+  type OutboxDoc = { recipient: { kind: string; id: string }; channel: string; templateId: string };
+
+  function courseBDocs() {
+    const audit = {
+      createdByCommandId: 'command_seed_course_b',
+      lastChangedByCommandId: 'command_seed_course_b',
+      correlationId,
+    };
+    return {
+      [`courses/${courseIdB}`]: {
+        courseId: courseIdB,
+        title: 'Admin Enrollment Link Course B',
+        price: COURSE_PRICE_KZT,
+        capacity: { totalSeats: 8, availableSeats: 8 },
+        instructorRosterIds: [instructorId],
+        startAt: dayBStart,
+        scheduleProjection: {
+          courseDayCount: 1,
+          finalCourseDayEndsAt: dayBEnd,
+          courseScheduleRevision: 1,
+        },
+        revision: 1,
+        createdAt: decidedAt,
+        updatedAt: decidedAt,
+        audit,
+      },
+      [`courses/${courseIdB}/days/${courseDayBId}`]: {
+        courseId: courseIdB,
+        courseDayId: courseDayBId,
+        dayOrder: 1,
+        interval: { startsAt: dayBStart, endsAt: dayBEnd },
+        timeZone: 'Asia/Almaty',
+        actualInstructorIds: [instructorId],
+        revision: 1,
+        createdAt: decidedAt,
+        updatedAt: decidedAt,
+        audit,
+      },
+    };
+  }
+
+  function revisionOf(
+    executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>,
+    path: string
+  ) {
+    return AggregateRevisionSchema.parse(executor.snapshot().docs.get(path)?.data.revision);
+  }
+
+  async function payInFull(
+    executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>,
+    enrollmentId: ReturnType<typeof courseEnrollmentIdFromCommandParticipant>
+  ) {
+    const paymentId = paymentIdFromCourseEnrollmentId(enrollmentId);
+    const result = await runCommands(executor).execute({
+      kind: 'record_provider_payment_event',
+      context: {
+        actor: accountCommandActor(adminAccountId),
+        exercisedCapability: 'administrator',
+        idempotencyKey: `guest-transfer-pay-${enrollmentId}`,
+        correlationId,
+        source: 'admin_callable',
+        expectedRevision: revisionOf(executor, `payments/${paymentId}`),
+      },
+      intent: {
+        paymentId,
+        amount: COURSE_PRICE_KZT,
+        sourceKind: 'manual_external',
+        manualReference: `guest-transfer-pay-ref-${enrollmentId}`,
+      },
+    });
+    expect(result.status, JSON.stringify(result)).toBe('success');
+    expect(
+      executor.snapshot().docs.get(`course_enrollments/${enrollmentId}`)?.data.lifecycle.status
+    ).toBe('confirmed');
+  }
+
+  async function transfer(
+    executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>,
+    enrollmentId: ReturnType<typeof courseEnrollmentIdFromCommandParticipant>
+  ) {
+    const result = await runCommands(executor, '2026-01-25T00:00:00.000Z').execute({
+      kind: 'transfer_course_enrollment',
+      context: {
+        actor: accountCommandActor(adminAccountId),
+        exercisedCapability: 'administrator',
+        idempotencyKey: `guest-transfer-${enrollmentId}`,
+        correlationId,
+        source: 'admin_callable',
+        expectedRevision: revisionOf(executor, `course_enrollments/${enrollmentId}`),
+      },
+      intent: {
+        courseEnrollmentId: enrollmentId,
+        targetCourseId: courseIdB,
+        reasonExplanation: 'Guest transfer recipient regression',
+      },
+    });
+    expect(result.status, JSON.stringify(result)).toBe('success');
+    expect(executor.snapshot().docs.get(`course_enrollments/${enrollmentId}`)?.data.courseId).toBe(
+      courseIdB
+    );
+  }
+
+  function transferObligations(
+    executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>
+  ) {
+    return [...executor.snapshot().docs.entries()]
+      .filter(([path]) => path.startsWith('domain_outbox/'))
+      .map(([, doc]) => doc.data as OutboxDoc)
+      .filter((doc) => doc.templateId === 'course_enrollment_transferred');
+  }
+
+  it('does not address an unlinked guest transfer to the administrator or an aggregate id', async () => {
+    const { executor, enrollmentId } = await createGuestEnrollment(courseBDocs());
+    await payInFull(executor, enrollmentId);
+
+    await transfer(executor, enrollmentId);
+
+    expect(transferObligations(executor)).toEqual([]);
+    const inAppNonAccount = [...executor.snapshot().docs.entries()]
+      .filter(([path]) => path.startsWith('domain_outbox/'))
+      .map(([, doc]) => doc.data as OutboxDoc)
+      .filter((doc) => doc.channel === 'in_app' && doc.recipient.kind !== 'account');
+    expect(inAppNonAccount).toEqual([]);
+  });
+
+  it('addresses a linked guest dependent transfer to the current managing account', async () => {
+    const { executor, enrollmentId } = await createGuestEnrollment(courseBDocs());
+    const link = await runCommands(executor).execute(
+      adminLinkEnvelope(enrollmentId, {
+        intent: {
+          enrollmentId,
+          targetAccountId,
+          targetParticipantId: dependentParticipantId,
+          reasonExplanation: 'Guest is the existing dependent',
+        },
+      })
+    );
+    expect(link.status, JSON.stringify(link)).toBe('success');
+    await payInFull(executor, enrollmentId);
+
+    await transfer(executor, enrollmentId);
+
+    expect(transferObligations(executor).map((doc) => doc.recipient)).toEqual([
+      { kind: 'account', id: targetAccountId },
+    ]);
+  });
+});

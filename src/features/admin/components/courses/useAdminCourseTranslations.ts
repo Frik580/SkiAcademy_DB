@@ -1,4 +1,4 @@
-import { useLanguage } from '../../../../app/providers/LanguageContext';
+import { getGroupScheduleLabel, useLanguage } from '../../../../app/providers/LanguageContext';
 import type { CommandErrorCode, CommandKind } from '@ski-academy/shared-domain';
 
 const ACTION_LABELS: Partial<Record<CommandKind, { readonly en: string; readonly ru: string }>> = {
@@ -126,6 +126,7 @@ export function useAdminCourseTranslations() {
         : 'The Course will leave the active list; enrollments, attendance, and payment history remain.',
       manageEnrollments: ru ? 'Открыть записи и посещаемость' : 'Open enrollments and attendance',
       noSchedule: ru ? 'Операционные дни курса отсутствуют.' : 'No operational CourseDays.',
+      groupSchedule: getGroupScheduleLabel(language),
       capacityRange: ru
         ? 'Допустимая вместимость: от 1 до 64.'
         : 'Capacity must be between 1 and 64.',

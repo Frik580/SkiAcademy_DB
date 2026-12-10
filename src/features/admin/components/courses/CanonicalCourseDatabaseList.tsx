@@ -27,6 +27,8 @@ interface CanonicalCourseDatabaseListProps {
   instructors: Instructor[];
   language: Language;
   t: (key: TranslationKey) => string;
+  /** Prepared operational CourseDay time line for a course id (interval / group / none). */
+  scheduleTimeLabel?: (courseId: string) => string | undefined;
   selectedCourseId?: string | null;
   lifecycle: 'active' | 'archived';
   onToggleVisibility: (course: Course) => void;
@@ -57,6 +59,7 @@ export const CanonicalCourseDatabaseList: React.FC<CanonicalCourseDatabaseListPr
   instructors,
   language,
   t,
+  scheduleTimeLabel,
   selectedCourseId,
   lifecycle,
   onToggleVisibility,
@@ -99,7 +102,9 @@ export const CanonicalCourseDatabaseList: React.FC<CanonicalCourseDatabaseListPr
         const selected = selectedCourseId === course.id;
         const occupied = Math.max(0, course.totalSeats - course.availableSeats);
         const full = course.availableSeats <= 0;
-        const secondary = [translated.dates, lead].filter(Boolean).join(' · ');
+        const secondary = [translated.dates, scheduleTimeLabel?.(course.id), lead]
+          .filter(Boolean)
+          .join(' · ');
         const archiveLabel = archiveInsteadOfDelete ? t('archiveCourse') : t('deleteCourse');
         return (
           <article

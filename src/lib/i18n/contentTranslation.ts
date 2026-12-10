@@ -407,7 +407,11 @@ export function translateCourse(course: Course, language: Language): Course {
     dates = dMap[language];
   } else if (course.dates) {
     const parsed = parseCourseDates(course.dates);
-    dates = formatCourseDates(parsed.start, parsed.end, parsed.startTime, parsed.endTime, language);
+    // Only render an interval that the source string actually carries. Admin rows
+    // hold date-only CourseDay summaries; parser placeholder times are not real.
+    dates = parsed.hasExplicitTime
+      ? formatCourseDates(parsed.start, parsed.end, parsed.startTime, parsed.endTime, language)
+      : formatCourseDates(parsed.start, parsed.end, '', '', language);
   }
 
   if (language === 'ru') {

@@ -47,7 +47,9 @@ import { CourseBackgroundImageField } from './CourseBackgroundImageField';
 import {
   catalogContentInputFromCourse,
   formatAdminCourseDaysScheduleDates,
+  formatAdminCourseScheduleTimeLabel,
   mapAdminCourseToTableCourse,
+  resolveAdminCourseScheduleTime,
 } from './adminCourseTableMapping';
 import {
   buildArchiveCourseCommandFromListItem,
@@ -704,6 +706,20 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
     };
   }, [availabilityRefreshToken, createForm.timeZone, selectedCourseDayDates, showCreate]);
   const tableCourses = useMemo(() => courses.map(mapAdminCourseToTableCourse), [courses]);
+  // Card time line from operational CourseDays only (DEF-07G-02); never parser defaults.
+  const scheduleTimeLabelByCourseId = useMemo(
+    () =>
+      new Map(
+        courses.map((course) => [
+          course.courseId as string,
+          formatAdminCourseScheduleTimeLabel(resolveAdminCourseScheduleTime(course), {
+            groupSchedule: text.groupSchedule,
+            noSchedule: text.noSchedule,
+          }),
+        ])
+      ),
+    [courses, text.groupSchedule, text.noSchedule]
+  );
   const visibleTableCourses = useMemo(() => {
     const query = listQuery.trim().toLowerCase();
     if (!query) return tableCourses;
@@ -2324,6 +2340,7 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
             ) : (
               <CanonicalCourseDatabaseList
                 courses={visibleTableCourses}
+                scheduleTimeLabel={(courseId) => scheduleTimeLabelByCourseId.get(courseId)}
                 selectedCourseId={selectedCourseId}
                 lifecycle={lifecycleScope}
                 actionsLabel={language === 'ru' ? 'Действия курса' : 'Course actions'}

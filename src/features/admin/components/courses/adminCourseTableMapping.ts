@@ -77,6 +77,66 @@ export function formatAdminCourseScheduleSummaryDates(
   return first === last ? first : `${first} – ${last}`;
 }
 
+/**
+ * Admin catalogue card time line derived only from operational CourseDays.
+ * - `interval`: every known CourseDay has the same local start/end time.
+ * - `group`: days differ, or uniformity cannot be proven from compact data.
+ * - `none`: no operational CourseDays are available for this row.
+ */
+export type AdminCourseScheduleTime =
+  | { readonly kind: 'interval'; readonly startTime: string; readonly endTime: string }
+  | { readonly kind: 'group' }
+  | { readonly kind: 'none' };
+
+function localInterval(
+  startsAtSeconds: number,
+  endsAtSeconds: number,
+  timeZone: string
+): { readonly startTime: string; readonly endTime: string } {
+  return {
+    startTime: localDateTimeFromTimestamp(startsAtSeconds, timeZone).time,
+    endTime: localDateTimeFromTimestamp(endsAtSeconds, timeZone).time,
+  };
+}
+
+/**
+ * Full CourseDays (detail / compatibility envelope) apply the approved uniform-vs-group
+ * rule across every day. Compact v2 rows carry only the first/last day (R.2E), so a
+ * multi-day compact row is `group`: equal first/last times do not prove middle days.
+ */
+export function resolveAdminCourseScheduleTime(
+  course: AdminCourseCatalogRow
+): AdminCourseScheduleTime {
+  const courseDays: readonly AdminCourseDayLike[] = course.courseDays ?? [];
+  if (courseDays.length > 0) {
+    const intervals = courseDays.map((day) =>
+      localInterval(day.interval.startsAt.seconds, day.interval.endsAt.seconds, day.timeZone)
+    );
+    const first = intervals[0]!;
+    const uniform = intervals.every(
+      (interval) => interval.startTime === first.startTime && interval.endTime === first.endTime
+    );
+    return uniform ? { kind: 'interval', ...first } : { kind: 'group' };
+  }
+  const summary = course.scheduleSummary;
+  if (!summary) return { kind: 'none' };
+  if (summary.courseDayCount !== 1) return { kind: 'group' };
+  return {
+    kind: 'interval',
+    ...localInterval(summary.startsAt.seconds, summary.firstDayEndsAt.seconds, summary.timeZone),
+  };
+}
+
+export function formatAdminCourseScheduleTimeLabel(
+  scheduleTime: AdminCourseScheduleTime,
+  labels: { readonly groupSchedule: string; readonly noSchedule: string }
+): string {
+  if (scheduleTime.kind === 'interval') {
+    return `${scheduleTime.startTime}–${scheduleTime.endTime}`;
+  }
+  return scheduleTime.kind === 'group' ? labels.groupSchedule : labels.noSchedule;
+}
+
 export function mapAdminCourseToTableCourse(course: AdminCourseCatalogRow): Course {
   const content = course.catalogContent.content;
   const scheduleSummary = course.scheduleSummary;

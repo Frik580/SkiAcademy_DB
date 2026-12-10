@@ -8,9 +8,12 @@ export function parseCourseDates(datesStr: string) {
   let startTime = '09:00';
   let endTime = '13:00';
   let isValid = false;
+  // Default times above are form/schedule placeholders; callers that render the
+  // source string must not present them as a real interval (DEF-07G-02).
+  let hasExplicitTime = false;
 
   if (!datesStr) {
-    return { start, end, startTime, endTime, isValid: false };
+    return { start, end, startTime, endTime, isValid: false, hasExplicitTime };
   }
 
   try {
@@ -18,6 +21,7 @@ export function parseCourseDates(datesStr: string) {
     if (timeMatch) {
       startTime = timeMatch[1];
       endTime = timeMatch[2];
+      hasExplicitTime = true;
     }
 
     let cleanDatesStr = datesStr.replace(/,?\s*\d{2}:\d{2}\s*-\s*\d{2}:\d{2}/, '').trim();
@@ -34,7 +38,7 @@ export function parseCourseDates(datesStr: string) {
         start = d;
         end = d;
         isValid = true;
-        return { start, end, startTime, endTime, isValid };
+        return { start, end, startTime, endTime, isValid, hasExplicitTime };
       }
     }
 
@@ -48,7 +52,7 @@ export function parseCourseDates(datesStr: string) {
         start = d1;
         end = d2;
         isValid = true;
-        return { start, end, startTime, endTime, isValid };
+        return { start, end, startTime, endTime, isValid, hasExplicitTime };
       }
     }
 
@@ -130,7 +134,7 @@ export function parseCourseDates(datesStr: string) {
     logger.warn('Failed to parse course dates:', e);
   }
 
-  return { start, end, startTime, endTime, isValid };
+  return { start, end, startTime, endTime, isValid, hasExplicitTime };
 }
 
 export function parseCourseEndDateTime(datesStr: string): Date | null {

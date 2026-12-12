@@ -48,8 +48,9 @@ CA-SEC-07G E11 (12 декабря) — решения владельца и pre-
 - **AUTOMATED EVIDENCE ACCEPTED / WAIVER ACCEPTED:** EV-01–EV-03 (funded-pending recovery) и EV-08 (Payment после completion), по 37 unit и 113 emulator тестам E10. Это не LIVE SMOKE PASS.
 - **NOT APPLICABLE:** AP-08, private TEST-ветка `protectedImages`.
 - **AWAITING DEPLOY:** EV-04 / DEF-07G-01 (#241), course transfer recipient (#242), DEF-07G-02 (#243), regression smoke и финальное окно.
-- **AWAITING OWNER LOGIN:** AP-01 (UI-изоляция Instructor), AP-03 (клиентский Progress).
-- **OPEN OBSERVATIONS:** OBS-01 (P2), OBS-07G-04 (HTTP 503, причина не установлена), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-03 (UX backlog).
+- **AP-03 — LIVE PASS:** под `staging-parent` у Alex Level 1, 0 XP, без оценок (без Progress-документа по контракту). Урок 11 декабря «Завершено», 1 ₸ оплачено. У Mia данных Alex нет, `/admin` перенаправляет в `/cabinet`.
+- **AP-01 — LIVE PASS:** под `staging-instructor` workspace показывает 1 завершённое занятие («Присутствует»), курс и Revenue 1 ₸. `/admin` без админских панелей, итог `/instructor`, так как роль Account не `admin`. `/cabinet` — собственный клиентский кабинет без чужих данных. В меню только «Кабинет ученика» и «Панель инструктора». OBS-07G-06 (P3): подпись роли кратко показывает сноуборд до загрузки профиля.
+- **OPEN OBSERVATIONS:** OBS-01 (P2), OBS-07G-04 (HTTP 503, причина не установлена), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-06 (P3 UI), OBS-07G-03 (UX backlog).
 - **Deployment scope подтверждён:** 9 Functions по runtime import-графу (type-only imports исключены), по одной через guarded `--function`. Hosting через `npm run deploy:staging` (`--only hosting`) из чистого `b55ed27f`. Rollback уточнён: точный путь — перевод трафика на записанные ревизии, redeploy из `4ea932cc`/`e25d072a` логически эквивалентен, Hosting clone version `81536d057fa724b4`.
 
 Production rollout NOT AUTHORIZED.

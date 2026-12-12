@@ -438,8 +438,39 @@ Security coverage не ослаблена: перечисленные исклю
 | **WAIVER ACCEPTED** | Те же EV-01–EV-03 и EV-08, только в части перечисленных live-ограничений |
 | **NOT APPLICABLE** | AP-08: private TEST-ветка `protectedImages` |
 | **AWAITING DEPLOY** | EV-04 / DEF-07G-01 (#241), course transfer recipient (#242), DEF-07G-02 (#243). Regression smoke и финальное 30-минутное окно после deployment |
-| **AWAITING OWNER LOGIN** | AP-01: UI-изоляция роли под `staging-instructor`. AP-03: клиентский Progress под `staging-parent`. Результаты будут добавлены после входа владельца |
-| **OPEN OBSERVATIONS** | OBS-01 (P2 monitoring), OBS-07G-04 (HTTP 503), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-03 (UX backlog) |
+| **LIVE PASS · UI 12 декабря** | AP-01: Instructor UI и role isolation. AP-03: клиентский Progress. Подробности ниже |
+| **OPEN OBSERVATIONS** | OBS-01 (P2 monitoring), OBS-07G-04 (HTTP 503), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-06 (UI-метка роли при загрузке, P3), OBS-07G-03 (UX backlog) |
+
+### AP-03 · клиентский Progress · LIVE PASS
+
+Владелец вошёл под `staging-parent` около `11:10Z`. Проверка в штатном кабинете, только чтение: оценки, Progress records и другие записи не создавались.
+
+| Проверка | Наблюдение | Результат |
+| --- | --- | --- |
+| Уровень Alex Staging | «Главная» и «Обучение → Развитие»: Level 1 «Начинающий», 0 XP, «До следующего уровня осталось 80 XP». Все 15 упражнений «Нет оценки», кольца навыков 0% | PASS. Соответствует контракту: `participant_progress` создаётся только явной оценкой уровня, без неё документ отсутствует (E9) |
+| История урока 11 декабря | «Мои занятия → Прошедшие» для Alex: «CA-SEC-07G Staging Instructor», «Лыжи · 1 час», Alex Staging, 2026-12-11 12:00, «1 ₸ · Оплачено», статус «Завершено». В деталях: «Пока нет рекомендаций по этому занятию», доступен «Оставить отзыв» | PASS |
+| Фактическая посещаемость | Клиентская карточка и детали показывают lifecycle «Завершено». Отдельной метки Attendance в клиентских компонентах занятий нет: в `src/features/student-cabinet` Attendance упоминается только в комментарии `studentHistory.ts`. Canonical `present` подтверждён в E9 | PASS по контракту. Явная метка посещаемости интерфейсом ученика не предусмотрена |
+| Переключение Alex / Mia | `aria-pressed` подтверждает активного участника. У Mia: Level 1, 0 XP, в «Прошедших» — «У вас пока нет запланированных тренировок», без Alex и даты 2026-12-11 | PASS |
+| Смешивание данных | Урок и данные Alex не видны у Mia и Staging Parent. Заголовки разделов подписаны выбранным участником | PASS |
+| Несанкционированный доступ | Прямой `/admin` под `staging-parent` перенаправил в `/cabinet` без админских панелей. Ранее PASS: `/instructor` → `/cabinet` (9 декабря), backend-отказ для чужого Participant | PASS |
+
+После полной перезагрузки страницы активным участником снова становится Staging Parent. Это поведение выбора по умолчанию, данные не смешиваются.
+
+### AP-01 · Instructor UI и role isolation · LIVE PASS
+
+Владелец вошёл под `staging-instructor` (Account role `user`, связан с Instructor `699714d5…b6f0`). Проверка только на чтение, Attendance и уровни не менялись.
+
+**Role access contract по коду.** `RouteGate`: для `/admin` требуется `userProfile.role === 'admin'`, иначе redirect на fallback `/`. `/instructor` требует `isInstructorWorkspaceUser`, иначе ведёт на `/cabinet`. `/cabinet` открыт любому авторизованному пользователю. Navbar показывает Instructor workspace user «Кабинет ученика» и «Панель инструктора». [RouteGate](../../src/features/shell/RouteGate.tsx) · [Routes](../../src/app/routes/AppRoutes.tsx) · [Navbar](../../src/app/components/Navbar.tsx)
+
+| Проверка | Наблюдение | Результат |
+| --- | --- | --- |
+| Instructor workspace `/instructor` | «Лыжный инструктор». Всего занятий 1, завершено 1, неявка 0. «Выручка за проведённые занятия 1 ₸». Назначенный курс 2026-12-11 10:00–11:00 Asia/Almaty. Урок 2026-12-11 12:00 «Завершено», Alex Staging, «Посещаемость: Присутствует». «Ученики и их уровни (1)»: Alex Staging, 1 занятие, Ур. 1 | PASS. Revenue и Attendance совпадают с authority E9 и контролем 12 декабря |
+| `/admin` | Админские панели не отрисованы, маркеров «Операции», «Финансы», «Система», «Email-уведомления», «Пользователи» нет. Итоговый маршрут `/instructor` через fallback `/` | PASS. Account role не `admin`, доступ запрещён |
+| `/cabinet` | Собственный клиентский кабинет Account: «Добрый день, CA-SEC-07G», Level 1, 0 XP. Переключателя участников нет, данных Alex, Mia, Staging Parent и `ca-sec-07g-isolation` нет | PASS. Доступ предусмотрен контрактом для любого авторизованного Account и ограничен собственными данными |
+| Навигация | Пункты «Кабинет ученика» и «Панель инструктора», ссылок на Admin нет | PASS |
+| Административные данные | Ранее backend: `queryEmailDeliverySettingsReadModel` HTTP 403 для обычной роли, чужой scope HTTP 403 (E5/E7) | PASS |
+
+**OBS-07G-06 · P3 UI.** При полной загрузке `/instructor` подпись роли около секунды показывала «Инструктор по сноуборду». После загрузки профиля она сменилась на корректную «Лыжный инструктор». Данные не затронуты, это кратковременное значение по умолчанию. Код не изменялся.
 
 ### Контроль 12 декабря · read-only · PASS
 
@@ -529,16 +560,16 @@ Email provider staging в состоянии «НЕ НАСТРОЕН» (E1–E9,
 - **OBS-07G-04 · HTTP 503 — OPEN.** Причина не установлена. Связь с `/api/img` не подтверждена, повторов в доступных журналах нет. С конца окна E9 до `2026-12-12T10:55Z` по проекту 0 записей HTTP ≥ 500. Конфигурация не изменялась.
 - **OBS-07G-05 · `MaxListenersExceededWarning` — P3.** `optimizeimage-00054-seb`, insertIds `6b1bcb520006b9811b24cf16` и `6b1bcb520006bd3778c9fe11`. Без ошибок ответа. В рамках CA-SEC-07G не исправляется.
 - **OBS-07G-03 · историческая посещаемость завершённого Course Day — future UX improvement.** Отдельный backlog item. Код не изменялся.
+- **OBS-07G-06 · P3 UI.** Подпись роли Instructor при загрузке (см. AP-01). Код не изменялся.
 - **OBS-01 · P2 monitoring** — без изменений.
 
 ## Итог и следующие действия
 
-**Состояние на 12 декабря (E11):** CA-SEC-07G **OPEN · AWAITING DEPLOY**, не DONE. Решения владельца приняты: WAIVER для EV-01–EV-03 и EV-08 с AUTOMATED EVIDENCE, NOT APPLICABLE для AP-08. Контроль 12 декабря — LIVE PASS. Deployment scope подтверждён: 9 Functions и Hosting, без Rules, indexes и migration. Rollback и regression fixtures подготовлены, но не выполнялись. Блокеры закрытия:
+**Состояние на 12 декабря (E11):** CA-SEC-07G **OPEN · AWAITING DEPLOY**, не DONE. Решения владельца приняты: WAIVER для EV-01–EV-03 и EV-08 с AUTOMATED EVIDENCE, NOT APPLICABLE для AP-08. Контроль 12 декабря — LIVE PASS. Deployment scope подтверждён: 9 Functions и Hosting, без Rules, indexes и migration. AP-01 и AP-03 — LIVE PASS. Rollback и regression fixtures подготовлены, но не выполнялись. Блокеры закрытия:
 
-1. AP-01 и AP-03 ожидают входа владельца (AUTHENTICATED WORKFLOW: NOT VERIFIED).
-2. Staging deployment #241–#243 по отдельному разрешению.
-3. Regression smoke R0–R3 после deployment. Fixtures создаются по отдельному разрешению.
-4. Финальное 30-минутное наблюдение после последней записи regression smoke (BLK-03).
+1. Staging deployment #241–#243 по отдельному разрешению.
+2. Regression smoke R0–R3 после deployment. Fixtures создаются по отдельному разрешению.
+3. Финальное 30-минутное наблюдение после последней записи regression smoke (BLK-03).
 
 Нижеследующие абзацы — история до E11.
 

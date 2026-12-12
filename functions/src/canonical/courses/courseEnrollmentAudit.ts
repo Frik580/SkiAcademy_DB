@@ -92,6 +92,11 @@ export function buildCreateCourseEnrollmentsAuditPlan(input: {
     };
   }
 
+  // `course_enrollment_created` is an account-only in_app notification. An unlinked guest has
+  // no Account, and no guest email template exists for enrollment creation; the guest is
+  // notified by email on payment-driven confirmation (`guest_course_enrollment_confirmed`).
+  const notifiesAccount = input.mode !== 'guest';
+
   const effects: AuditOutboxStagingPlan['activityLog']['effects'] = [
     {
       kind: 'course_enrollment_lifecycle_changed',
@@ -117,11 +122,15 @@ export function buildCreateCourseEnrollmentsAuditPlan(input: {
       subjectRef: primaryEnrollmentRef,
       summary: 'Course enrollment resource claims acquired',
     },
-    {
-      kind: 'outbox_obligation_created',
-      subjectRef: primaryEnrollmentRef,
-      summary: 'Course enrollment notification queued',
-    },
+    ...(notifiesAccount
+      ? [
+          {
+            kind: 'outbox_obligation_created' as const,
+            subjectRef: primaryEnrollmentRef,
+            summary: 'Course enrollment notification queued',
+          },
+        ]
+      : []),
   ];
 
   const resultingRevisions: AuditOutboxStagingPlan['activityLog']['resultingRevisions'] = [
@@ -165,32 +174,18 @@ export function buildCreateCourseEnrollmentsAuditPlan(input: {
       adminIssueIds: [],
       resultingRevisions,
     },
-    outboxObligations: [
-      {
-        deliveryEffectOrdinal: 0,
-        recipient: {
-          kind: input.mode === 'guest' ? 'guest' : 'account',
-          id:
-            input.mode === 'guest'
-              ? (envelopeGuestSubjectId(input.envelope) as string)
-              : (input.notificationAccountId as string),
-        },
-        channel: 'in_app',
-        templateId: 'course_enrollment_created',
-        templateVersion: 'v1',
-        renderInputs: { courseId: input.courseId, enrollmentId: primaryEnrollmentId },
-        deliverySemantics: 'transactional',
-      },
-    ],
+    outboxObligations: notifiesAccount
+      ? [
+          {
+            deliveryEffectOrdinal: 0,
+            recipient: { kind: 'account', id: input.notificationAccountId as string },
+            channel: 'in_app',
+            templateId: 'course_enrollment_created',
+            templateVersion: 'v1',
+            renderInputs: { courseId: input.courseId, enrollmentId: primaryEnrollmentId },
+            deliverySemantics: 'transactional',
+          },
+        ]
+      : [],
   };
-}
-
-function envelopeGuestSubjectId(
-  envelope: CommandEnvelope<'create_course_enrollments'>
-): import('@ski-academy/shared-domain').GuestSubjectId {
-  const actor = envelope.context.actor;
-  if (actor.kind !== 'guest') {
-    throw new Error('Expected guest actor');
-  }
-  return actor.guestSubjectId;
 }

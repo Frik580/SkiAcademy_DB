@@ -1971,6 +1971,16 @@ describe('link_guest_booking_to_account command', () => {
     expect(booking?.payerAccountId).toBe(linkAccountId);
     expect(payment?.payerAccountId).toBe(linkAccountId);
     expect(booking?.payerAccountId).toBe(payment?.payerAccountId);
+    const linkOutbox = [...snapshot.docs.entries()]
+      .filter(([path]) => path.startsWith('domain_outbox/'))
+      .map(([, doc]) => doc.data)
+      .filter((doc) => doc.templateId === 'guest_booking_linked');
+    expect(linkOutbox).toEqual([
+      expect.objectContaining({
+        recipient: { kind: 'account', id: linkAccountId },
+        channel: 'in_app',
+      }),
+    ]);
     expect(await commands.execute(create)).toMatchObject({
       status: 'error',
       error: { code: 'unauthorized' },

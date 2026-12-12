@@ -314,6 +314,28 @@ describe('outbox delivery worker', () => {
     expect(email.customerSends).toBe(0);
   });
 
+  it('still dead-letters a guest recipient on the account-only in_app channel', async () => {
+    const store = new MemoryOutboxDeliveryStore();
+    const email = new FakeEmailAdapter();
+    const job = obligation({
+      commandKey: 'command_delivery_guest_in_app_01',
+      templateId: 'course_enrollment_created',
+      recipient: { kind: 'guest', id: 'guest_subject_delivery_01' },
+      renderInputs: { courseId: 'course_delivery_01', enrollmentId: 'course_enrollment_delivery_01' },
+    });
+    store.put(job);
+    expect(await deliverOutboxObligation({ store, email, outboxId: job.outboxId, now: NOW })).toBe(
+      'dead_letter'
+    );
+    const delivery = store.docs.get(job.outboxId)?.delivery;
+    expect(delivery?.status).toBe('dead_letter');
+    expect(delivery?.status === 'dead_letter' ? delivery.lastErrorCode : undefined).toBe(
+      'INVALID_RECIPIENT'
+    );
+    expect(store.notifications.size).toBe(0);
+    expect(email.sendCalls).toBe(0);
+  });
+
   it('schedules a retryable provider failure and skips it until it is due', async () => {
     const store = new MemoryOutboxDeliveryStore();
     const email = new FakeEmailAdapter();

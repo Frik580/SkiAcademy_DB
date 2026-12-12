@@ -1090,6 +1090,7 @@ function linkGuestBookingToAccountHandler(
       buildLinkGuestBookingAuditPlan({
         bookingId: envelope.intent.bookingId,
         participantId: envelope.intent.participantId,
+        linkedAccountId: actor.accountId,
         bookingRevision: plannedBookingRevision,
         participantRevision: plannedParticipantRevision,
         managementRevision: plannedManagementRevision,

@@ -1099,6 +1099,17 @@ describe.sequential.runIf(runsOnFirestoreEmulator)(
       expect(enrollment?.lifecycle.status).toBe('confirmed');
       expect(sourceCourse?.capacity?.availableSeats).toBe(8);
       expect(targetCourse?.capacity?.availableSeats).toBe(7);
+
+      const transferObligations = (
+        await firestore
+          .collection('domain_outbox')
+          .where('templateId', '==', 'course_enrollment_transferred')
+          .get()
+      ).docs.map((doc) => doc.data());
+      expect(transferObligations.map((obligation) => obligation.recipient)).toEqual([
+        { kind: 'account', id: accountId },
+      ]);
+      expect(transferObligations[0]?.channel).toBe('in_app');
     }, 30_000);
 
     it('J. transfer fails on booking conflict and leaves source enrollment unchanged', async () => {

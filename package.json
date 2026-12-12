@@ -45,7 +45,7 @@
     "deploy:prod": "node scripts/runReleaseCommand.mjs hosting:prod",
     "deploy:verify": "node --use-system-ca scripts/verifyDeployment.mjs",
     "deploy:rules:staging": "firebase deploy --project staging --only firestore:rules",
-    "deploy:rules:prod": "firebase deploy --project prod --only firestore:rules",
+    "deploy:rules:prod": "node scripts/runReleaseCommand.mjs rules:prod",
     "deploy:functions:staging": "node scripts/runReleaseCommand.mjs functions:staging",
     "check:staging-functions-deploy": "node scripts/stagingFunctionsDeploy.cjs --check-predeploy",
     "deploy:functions:prod": "node scripts/runReleaseCommand.mjs functions:prod",

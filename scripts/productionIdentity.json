@@ -1,0 +1,499 @@
+{
+  "environment": "production",
+  "project": "ski-school-8f3ca",
+  "number": "782358732601",
+  "region": "us-central1",
+  "eventRegion": "eur3",
+  "runtime": "carve-functions-runtime@ski-school-8f3ca.iam.gserviceaccount.com",
+  "builder": "projects/ski-school-8f3ca/serviceAccounts/carve-functions-build@ski-school-8f3ca.iam.gserviceaccount.com",
+  "node": "nodejs22",
+  "secret": {
+    "key": "GUEST_ACTION_TOKEN_SECRET",
+    "projectId": "ski-school-8f3ca",
+    "secret": "GUEST_ACTION_TOKEN_SECRET",
+    "version": "1"
+  },
+  "role": {
+    "name": "projects/ski-school-8f3ca/roles/CarveRuntimeAuth",
+    "permissions": ["firebaseauth.users.get", "firebaseauth.users.update"]
+  },
+  "bindings": {
+    "runtime": {
+      "project": [
+        "roles/datastore.user",
+        "roles/eventarc.eventReceiver",
+        "projects/ski-school-8f3ca/roles/CarveRuntimeAuth"
+      ],
+      "ski-school-8f3ca.firebasestorage.app": "roles/storage.objectUser",
+      "GUEST_ACTION_TOKEN_SECRET": "roles/secretmanager.secretAccessor",
+      "eventarcAndSchedulerServices": "roles/run.invoker"
+    },
+    "builder": {
+      "project": ["roles/logging.logWriter"],
+      "gcf-v2-sources-782358732601-us-central1": "roles/storage.objectViewer",
+      "us-central1/gcf-artifacts": "roles/artifactregistry.writer"
+    },
+    "deployer": {
+      "runtimeAndBuilder": "roles/iam.serviceAccountUser"
+    }
+  },
+  "exceptions": [],
+  "initialCreates": [
+    "chatMessagesStream",
+    "mutateChatMessage",
+    "protectedImages",
+    "queryChatMessages",
+    "queryScopedClientDocuments",
+    "revokeOwnAdministratorSessions",
+    "syncClientActivitySignal",
+    "syncClientCourseContentSignal",
+    "syncClientCourseSignal",
+    "syncClientInstructorSignal",
+    "syncClientNotificationSignal",
+    "syncClientUserSignal"
+  ],
+  "profiles": [
+    {
+      "timeoutSeconds": 120,
+      "maxInstanceCount": 10,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "512Mi",
+      "maxInstanceRequestConcurrency": 1,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 120,
+      "maxInstanceCount": 20,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "256Mi",
+      "maxInstanceRequestConcurrency": 40,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 60,
+      "maxInstanceCount": 20,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "256Mi",
+      "maxInstanceRequestConcurrency": 80,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 120,
+      "maxInstanceCount": 20,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "256Mi",
+      "maxInstanceRequestConcurrency": 80,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 60,
+      "maxInstanceCount": 10,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "256Mi",
+      "maxInstanceRequestConcurrency": 80,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 60,
+      "maxInstanceCount": 10,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "512Mi",
+      "maxInstanceRequestConcurrency": 4,
+      "availableCpu": "1"
+    },
+    {
+      "timeoutSeconds": 60,
+      "maxInstanceCount": 1,
+      "ingressSettings": "ALLOW_ALL",
+      "availableMemory": "256Mi",
+      "maxInstanceRequestConcurrency": 1,
+      "availableCpu": "0.1666"
+    }
+  ],
+  "functions": {
+    "bookingChatMedia": {
+      "profile": 0,
+      "secret": false,
+      "type": "http"
+    },
+    "chatMessagesStream": {
+      "profile": 1,
+      "secret": false,
+      "type": "http"
+    },
+    "claimGuestProfile": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "clearErrorLogs": {
+      "profile": 3,
+      "secret": true,
+      "type": "http"
+    },
+    "deleteErrorLog": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "deliverDomainOutboxOnCreate": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.created",
+      "document": "domain_outbox/{outboxId}"
+    },
+    "executeCanonicalCommand": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "executeGuestCanonicalCommand": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "executeTestSessionLifecycle": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "mutateChatMessage": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "optimizeImage": {
+      "profile": 5,
+      "secret": false,
+      "type": "http"
+    },
+    "protectedImages": {
+      "profile": 4,
+      "secret": false,
+      "type": "http"
+    },
+    "queryAccountWalletHistory": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminCourseEnrollmentReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminCourseReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminFinanceReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminIdentityReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminIssueReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryAdminPlannerReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryBookingChangeRequestReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryBookingInstructorCatalogueReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryBookingProposalReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryChatMessages": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryCourseAttendanceReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryCourseCatalogReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryCourseEnrollmentReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryEmailDeliverySettingsReadModel": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryInstructorCourseAssignmentReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryInstructorOccupancyReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryInstructorParticipantRecommendationHistoryReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryInstructorReviewReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryKaspiPayments": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryLessonBookingReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryLessonPricingSettingsReadModel": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryManagedParticipantPickerReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryOutboxDeadLetterReadModel": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantAchievementsReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantInstructorAccessReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantLessonFeedbackReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantOccupancyReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantProgressHistoryReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryParticipantProgressReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryScopedClientDocuments": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "queryTestSessionReadModels": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "reportClientErrors": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "resolveInstructorLessonRevenue": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "revokeOwnAdministratorSessions": {
+      "profile": 2,
+      "secret": true,
+      "type": "http"
+    },
+    "scheduledDeliverDomainOutbox": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 30 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduleddeliverdomainoutbox-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledExpireGuestCourseReservations": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 5 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledexpireguestcoursereservations-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledExpireGuestLessonReservations": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 5 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledexpireguestlessonreservations-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledPurgeExpiredNotifications": {
+      "profile": 2,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 24 hours",
+      "timeZone": "Asia/Almaty",
+      "uri": "https://scheduledpurgeexpirednotifications-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledReconcileGuestConfirmationMismatches": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 5 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledreconcileguestconfirmationmismatches-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledResolveCourseEnrollmentOutcomes": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 5 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledresolvecourseenrollmentoutcomes-sl4d74zvka-uc.a.run.app/"
+    },
+    "scheduledResolveLessonBookingAttendanceOutcomes": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 5 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledresolvelessonbookingattendanceoutcomes-sl4d74zvka-uc.a.run.app/"
+    },
+    "syncClientActivitySignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "activity_logs/{id}"
+    },
+    "syncClientCourseContentSignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "course_catalog_content/{id}"
+    },
+    "syncClientCourseSignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "courses/{id}"
+    },
+    "syncClientInstructorSignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "instructors/{id}"
+    },
+    "syncClientNotificationSignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "notifications/{id}"
+    },
+    "syncClientUserSignal": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "users/{id}"
+    },
+    "syncCourseEnrollmentOutcomeWork": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "course_enrollments/{enrollmentId}"
+    },
+    "syncGuestBookingConfirmationWork": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "bookings/{bookingId}"
+    },
+    "syncGuestEnrollmentConfirmationWork": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "course_enrollments/{enrollmentId}"
+    },
+    "syncGuestPaymentConfirmationWork": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "payments/{paymentId}"
+    },
+    "syncInstructorLessonRevenueBooking": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "bookings/{bookingId}"
+    },
+    "syncInstructorLessonRevenuePayment": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "payments/{paymentId}"
+    },
+    "syncLessonBookingAttendanceOutcomeWork": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "bookings/{bookingId}"
+    }
+  }
+}

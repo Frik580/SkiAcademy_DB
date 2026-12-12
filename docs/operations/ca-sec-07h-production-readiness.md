@@ -168,7 +168,13 @@ Scheduler — scheduledExpireGuestLessonReservations 11.12 06:42:12Z без HTTP
 
 ## 15. Deploy Guard readiness
 
-**BLOCKER.** scripts/deploymentProvenance.mjs задаёт functions:prod как обычный firebase deploy с --only functions. full:prod шире и запрещён. scripts/stagingFunctionsDeploy.cjs:211–215 требует marker только при GCLOUD_PROJECT=ski-school-staging. Пин CLI 15.34.1, project number, регион, source bucket, проверка плана, запрет delete/recreate, подстановка builder и post-check успешной сборки/serving работают для S. stagingHttpCanaryRuntime возвращает {} вне S. Обычная проверка labels/dirty и сравнение build-info с локальным SHA после выпуска не гарантируют согласованный scope, правильные identities или отсутствие побочных IAM writes.
+**CA-SEC-07H-01 · LOCAL IMPLEMENTATION READY_TO_COMMIT · PRODUCTION LIVE READINESS BLOCKED.** [Guard, manifest и будущие prerequisites](ca-sec-07h-01-production-deploy-guard.md) подключены к существующему release runner. Full больше не выполняет общий deploy, Functions и Firestore Rules проходят preflight, оба Hosting синхронизируются после проверки primary. Для текущих 55 Compute deployment заблокирован. Проверки с mocks не подтверждают live IAM, новые revisions или допустимость порядка перехода. Production readiness BLOCKED, rollout NOT AUTHORIZED.
+
+Local Completion Review подтвердил на firebase-tools 15.34.1 с подменой API, что две onRequest и четыре onCall после CREATE запрашивают запись Run IAM для allUsers. Для шести новых Firestore signals Fabricator не назначает invoker. До перехода нужны отдельное решение о допустимом IAM diff, подготовка R/B и proof для project permissions, а после появления каждого сервиса — проверка фактической политики и доставки. Все 12 initialCreates закрыты для CREATE через normal, включая частично переведённый fleet. Initial остаётся заблокированным. Порядок волн не утверждён. См. [матрицу и условия будущей проверки](ca-sec-07h-01-production-deploy-guard.md#local-completion-review).
+
+Обязательные live-критерии включают сверку Cloud Build source generation и digest, ревизий, трафика и IAM delta. Локально сверяются утверждённый SHA, чистота checkout, сгенерированный и скомпилированный provenance, метки и доступные сведения Build/Run. Независимой криптографической аттестации нет. Статусы §20 и §23 по Production остаются в силе.
+
+**На момент исходного аудита.** scripts/deploymentProvenance.mjs задаёт functions:prod как обычный firebase deploy с --only functions. full:prod шире и запрещён. scripts/stagingFunctionsDeploy.cjs:211–215 требует marker только при GCLOUD_PROJECT=ski-school-staging. Пин CLI 15.34.1, project number, регион, source bucket, проверка плана, запрет delete/recreate, подстановка builder и post-check успешной сборки/serving работают для S. stagingHttpCanaryRuntime возвращает {} вне S. Обычная проверка labels/dirty и сравнение build-info с локальным SHA после выпуска не гарантируют согласованный scope, правильные identities или отсутствие побочных IAM writes.
 
 Предложение в существующем release path, отдельный ticket без реализации здесь.
 
@@ -270,7 +276,7 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 | Приоритет и факт | Evidence и влияние | Решение | Код / infra | Блокирует |
 |---|---|---|---|---|
 | P0 не подтверждён | нет доказанного инцидента потери данных/денег в проверках | при сигнале §19 | по инциденту | при обнаружении |
-| P1 подтверждён | §15 prod bypass, возможны неверные SA и scope | production guard, wire tests и повторная приёмка | да / затем да | да |
+| P1 подтверждён | §15 локальный guard добавлен, live-контракт не доказан | production guard, wire tests и повторная приёмка | да / затем да | да |
 | P1 подтверждён + UNKNOWN | §10 нет R/B, Editor, effective IAM не доказан | scoped plan и независимый recovery, сверить потребителей | конфигурация / да | да |
 | P1 подтверждён | §12 нет LIVE индекса, homework query может отказать | один READY | нет / да | да |
 | P1 недостаток доказательств | §12,16,17 смешанные версии, Eventarc replacement, isolation и rollback новых целей | репетиция, проверка сохранения revisions и ограничений SDK | UNKNOWN / вероятно | да |
@@ -281,8 +287,8 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 
 ## 22. Owner decisions required
 
-Сейчас — разрешить отдельный локальный ticket на Production guard, manifest и тестирование переходов без облачных изменений. До подготовки — назначить deploy/recovery principals и согласовать точные IAM delta и один индекс. До окна — принять либо закрыть исключения §20, определить обслуживаемые домены, допустимый режим ограничения доступа и пороги. При необходимости исправить данные — отдельное решение после доказательства влияния. Сам rollout и аварийные полномочия требуют нового явного разрешения.
+Локальная работа по Production guard разрешена в рамках 07H-01. Следующие разрешения остаются отдельными. До подготовки — назначить deploy/recovery principals и согласовать точные IAM delta и один индекс. До окна — принять либо закрыть исключения §20, определить обслуживаемые домены, допустимый режим ограничения доступа и пороги. При необходимости исправить данные — отдельное решение после доказательства влияния. Сам rollout и аварийные полномочия требуют нового явного разрешения.
 
 ## 23. Final readiness verdict
 
-**PARTIAL / BLOCKED.** Снимок и план подготовлены. Effective IAM, классификация legacy и pending, обратимость и функциональная готовность P не доказаны. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных изменений, секретных payload, финансовых операций, runtime edits, commit, push и PR не было. Следующий минимальный этап — локальный guard и проверяемый production manifest. Инфраструктурную подготовку не начинать.
+**PARTIAL / BLOCKED.** Снимок и план подготовлены. Effective IAM, классификация legacy и pending, обратимость и функциональная готовность P не доказаны. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных изменений, секретных payload, финансовых операций, runtime edits, commit, push и PR не было. После локальной проверки 07H-01 следующий этап — CA-SEC-07H-02, оценка совместимости данных и pending work. Инфраструктурную подготовку не начинать.

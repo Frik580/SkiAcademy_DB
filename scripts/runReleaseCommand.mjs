@@ -1,11 +1,17 @@
+import { pathToFileURL } from 'node:url';
 import { runRelease } from './deploymentRelease.mjs';
 
-const releaseKey = process.argv[2];
-const outcome = await runRelease(releaseKey);
-if (outcome.error === 'invalid-release-key') {
-  console.error(
-    'Expected hosting:staging, hosting:prod, full:prod, functions:staging, or functions:prod'
-  );
-  process.exit(2);
+export function runReleaseCommand(argv, options) {
+  return runRelease(argv.length === 3 ? argv[2] : null, options);
 }
-process.exit(outcome.exitCode ?? 1);
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const outcome = await runReleaseCommand(process.argv);
+  if (outcome.error === 'invalid-release-key') {
+    console.error(
+      'Expected hosting:staging, hosting:prod, full:prod, rules:prod, functions:staging, or functions:prod'
+    );
+  }
+  if (outcome.report) console.error(JSON.stringify(outcome.report));
+  process.exitCode = outcome.exitCode ?? 1;
+}

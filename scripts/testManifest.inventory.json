@@ -732,5 +732,6 @@
   "functions/src/security/administratorSession.test.ts": "functions-unit",
   "tests/unit/administratorStepUp.test.tsx": "app-unit",
   "e2e/starter-credit-retirement.spec.ts": "playwright",
-  "tests/unit/adminCourseCardSchedule.timezone.test.tsx": "app-unit"
+  "tests/unit/adminCourseCardSchedule.timezone.test.tsx": "app-unit",
+  "tests/unit/deploymentProduction.test.ts": "app-unit"
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { onTestFinished, describe, expect, it, vi } from 'vitest';
 import { evaluateFunctionsComparison } from '../../scripts/deploymentProvenance.mjs';
 import {
   parseFunctionTargetsFromDeployCommand,
@@ -11,6 +11,7 @@ import {
   buildVerifyNodeCommand,
   releaseKeyToVerificationArgv,
   runRelease,
+  runVerifiedPhase,
 } from '../../scripts/deploymentRelease.mjs';
 
 const SHA_A = 'a'.repeat(40);
@@ -205,7 +206,7 @@ describe('deployment release and verification CLI', () => {
 
   it('does not run verification when deploy fails', async () => {
     const runPostVerify = vi.fn();
-    const outcome = await runRelease('hosting:prod', {
+    const outcome = await runVerifiedPhase('hosting:prod', {
       spawnDeploy: () => ({ status: 1 }),
       runPostVerify,
     });
@@ -215,6 +216,8 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('fails the release when verification mismatches', async () => {
+    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
+    onTestFinished(() => vi.unstubAllEnvs());
     const outcome = await runRelease('hosting:staging', {
       spawnDeploy: () => ({ status: 0 }),
       runPostVerify: async () => ({ exitCode: 1 }),
@@ -225,7 +228,7 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('returns exit 0 when verification succeeds', async () => {
-    const outcome = await runRelease('functions:prod', {
+    const outcome = await runVerifiedPhase('functions:prod', {
       spawnDeploy: () => ({ status: 0 }),
       runPostVerify: async () => ({ exitCode: 0 }),
     });
@@ -234,6 +237,8 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('invokes functions-only verification for functions releases', async () => {
+    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
+    onTestFinished(() => vi.unstubAllEnvs());
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     const spawnDeploy = vi.fn(() => ({ status: 0 }));
     await runRelease('functions:staging', {
@@ -252,6 +257,8 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('invokes hosting-only verification for hosting releases', async () => {
+    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
+    onTestFinished(() => vi.unstubAllEnvs());
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     await runRelease('hosting:staging', {
       spawnDeploy: () => ({ status: 0 }),

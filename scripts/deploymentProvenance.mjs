@@ -356,7 +356,12 @@ export const RELEASE_TARGET_SPECS = {
   'full:prod': {
     environment: 'production',
     scope: 'full',
-    deploy: 'npm run build:prod && firebase deploy --project prod',
+    deploy: null, // Ordered phases only, never a bare Firebase deploy.
+  },
+  'rules:prod': {
+    environment: 'production',
+    scope: 'rules',
+    deploy: 'firebase deploy --project prod --only firestore:rules',
   },
   'hosting:staging': {
     environment: 'staging',
@@ -366,7 +371,7 @@ export const RELEASE_TARGET_SPECS = {
   'hosting:prod': {
     environment: 'production',
     scope: 'hosting',
-    deploy: 'npm run build:prod && firebase deploy --project prod --only hosting',
+    deploy: 'firebase deploy --project prod --only hosting',
   },
   'functions:staging': {
     environment: 'staging',
@@ -376,7 +381,7 @@ export const RELEASE_TARGET_SPECS = {
   'functions:prod': {
     environment: 'production',
     scope: 'functions',
-    deploy: 'firebase deploy --project prod --only functions',
+    deploy: 'node --use-system-ca scripts/productionFunctions.cjs',
   },
 };
 

@@ -1,0 +1,526 @@
+import { dirname, join } from 'node:path';
+import { loadEnv } from 'vite';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { isDeepStrictEqual as equal } from 'node:util';
+import {
+  COMMIT_SHA_PATTERN,
+  renderFunctionsProvenanceModule,
+  readGitProvenanceInputs,
+  runGit,
+  parseHostingBuildInfo,
+} from './deploymentProvenance.mjs';
+import guard from './productionFunctions.cjs';
+import manifest from './productionIdentity.json' with { type: 'json' };
+
+const require = createRequire(import.meta.url);
+const { check, nameOf, checkJob } = guard;
+const { project, number, functions, region, runtime, builder } = manifest;
+const ids = Object.keys(functions);
+const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+const exactKeys = (obj, keys) => equal(Object.keys(obj ?? {}).sort(), [...keys].sort());
+const sites = [project, 'carveacademy'];
+const rules = {
+  firestore: 'cloud.firestore',
+  storage: 'firebase.storage/ski-school-8f3ca.firebasestorage.app',
+};
+const resources = {
+  hosting: ['hosting'],
+  functions: ['functions'],
+  rules: ['firestore'],
+  full: ['functions', 'firestore', 'storage', 'hosting'],
+};
+
+export function readApproval(env) {
+  check(
+    env.CARVE_PRODUCTION_APPROVAL && env.CARVE_APPROVAL_SHA256,
+    'missing external approval or digest'
+  );
+  const bytes = readFileSync(env.CARVE_PRODUCTION_APPROVAL);
+  check(hash(bytes) === env.CARVE_APPROVAL_SHA256, 'approval digest mismatch');
+  const approval = JSON.parse(bytes);
+  // The owner supplies the digest separately. Require the referenced evidence on disk too.
+  const keys = ['compatibility', 'rollback', 'candidateReview', 'transitionOrder'];
+  if (approval.phases?.includes('functions')) keys.push('iam');
+  if (Object.values(approval.operations ?? {}).includes('CREATE'))
+    keys.push('newFunctionsRollback');
+  for (const key of keys) {
+    const proof = approval.evidence?.[key];
+    const file = readFileSync(join(dirname(env.CARVE_PRODUCTION_APPROVAL), key + '.json'));
+    check(hash(file) === proof?.digest, 'wrong evidence digest ' + key);
+    const record = JSON.parse(file);
+    check(
+      record.project === project &&
+        record.sha === approval.sha &&
+        record.scope === approval.scope &&
+        record.status === 'PASS' &&
+        record.kind === key &&
+        equal(record.phases, approval.phases) &&
+        record.baselineHash === hash(JSON.stringify(approval.baseline)),
+      'unbound evidence ' + key
+    );
+    if (key === 'iam')
+      check(
+        record.manifestHash === approval.manifestHash &&
+          record.principal === proof.principal &&
+          record.method === proof.method &&
+          record.bindings === 'PASS' &&
+          record.effective === 'PASS',
+        'incomplete IAM evidence'
+      );
+  }
+  return approval;
+}
+
+export function checkout(env) {
+  const cwd = process.cwd();
+  return {
+    ...readGitProvenanceInputs(cwd),
+    origin: runGit(cwd, ['remote', 'get-url', 'origin']),
+    vite: loadEnv('production', cwd, 'VITE_'),
+    rc: json('.firebaserc'),
+    config: json('firebase.json'),
+    env,
+  };
+}
+
+export function validateCheckout(a, scope, env, local = checkout(env)) {
+  const { rc, config, gitHead, gitStatus, origin } = local;
+  check(
+    a.project === project &&
+      a.environment === 'production' &&
+      a.scope === scope &&
+      Object.hasOwn(resources, scope) &&
+      a.mode === 'normal',
+    'wrong target, scope or blocked initial transition'
+  );
+  check(
+    COMMIT_SHA_PATTERN.test(a.sha) &&
+      gitHead === a.sha &&
+      gitStatus === '' &&
+      /^(https:\/\/github\.com\/|git@github\.com:)Frik580\/SkiAcademy_DB(?:\.git)?$/.test(origin),
+    'wrong repository, SHA or dirty checkout'
+  );
+  check(
+    require('firebase-tools/package.json').version === '15.34.1' &&
+      rc.projects.prod === project &&
+      rc.projects.staging === 'ski-school-staging' &&
+      equal(rc.targets[project]?.hosting, { primary: [project] }) &&
+      !Array.isArray(config.hosting) &&
+      config.hosting.public === 'dist' &&
+      !('site' in config.hosting) &&
+      !('target' in config.hosting) &&
+      config.firestore.rules === 'firestore.rules' &&
+      config.storage.rules === 'storage.rules' &&
+      config.functions.length === 1 &&
+      config.functions[0].source === 'functions' &&
+      config.functions[0].codebase === 'default' &&
+      equal(config.functions[0].predeploy, [
+        'npm run check:staging-functions-deploy',
+        'npm --prefix "$RESOURCE_DIR" run build',
+      ]) &&
+      !config.functions[0].postdeploy &&
+      [config.hosting, config.firestore, config.storage].every(
+        (x) => !x.predeploy && !x.postdeploy
+      ) &&
+      !config.storage.bucket &&
+      !config.storage.target &&
+      !config.firestore.database,
+    'Firebase alias, targets or configuration'
+  );
+  if (resources[scope].includes('hosting')) {
+    const v = local.vite;
+    check(
+      v.VITE_FIREBASE_PROJECT_ID === project &&
+        v.VITE_FIREBASE_MESSAGING_SENDER_ID === number &&
+        v.VITE_FIREBASE_APP_ID?.startsWith('1:' + number + ':web:') &&
+        v.VITE_FIREBASE_STORAGE_BUCKET === project + '.firebasestorage.app' &&
+        (!v.VITE_FIREBASE_FUNCTIONS_REGION || v.VITE_FIREBASE_FUNCTIONS_REGION === region) &&
+        !Object.values(v).some((x) => x.includes('ski-school-staging')) &&
+        v.VITE_USE_FIREBASE_EMULATORS !== 'true',
+      'Hosting environment'
+    );
+  }
+  for (const key of [
+    'GCLOUD_PROJECT',
+    'GOOGLE_CLOUD_PROJECT',
+    'FIREBASE_PROJECT',
+    'VITE_FIREBASE_PROJECT_ID',
+  ]) {
+    check(!env[key] || env[key] === project, 'ambiguous project ' + key);
+  }
+  check(
+    !env.FIREBASE_CONFIG &&
+      !env.FIREBASE_CLI_EXPERIMENTS &&
+      !env.FIREBASE_EMULATOR_HUB &&
+      !env.CARVE_STAGING_FUNCTIONS_GUARD &&
+      env.VITE_USE_FIREBASE_EMULATORS !== 'true' &&
+      env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
+    'unsafe release environment'
+  );
+}
+
+export function validatePlan(a, now = Date.now()) {
+  const { phases, baseline, operations, evidence, scope } = a;
+  check(
+    Array.isArray(phases) &&
+      equal([...phases].sort(), [...resources[scope]].sort()) &&
+      (!phases.includes('hosting') || phases.at(-1) === 'hosting') &&
+      equal(a.sites, phases.includes('hosting') ? sites : []) &&
+      equal(a.indexDelta, []),
+    'unapproved phases, Hosting or index delta'
+  );
+  // The SDK preview runs inside Functions prepare. No other phase may write before it.
+  check(
+    scope !== 'full' || phases[0] === 'functions',
+    'cannot preview the Firebase Functions plan before earlier writes'
+  );
+  check(
+    Date.parse(a.issuedAt) <= now &&
+      Date.parse(a.expiresAt) > now &&
+      Date.parse(a.expiresAt) - Date.parse(a.issuedAt) <= 3600000,
+    'missing or expired approval'
+  );
+  for (const key of ['compatibility', 'rollback', 'candidateReview', 'transitionOrder']) {
+    check(
+      evidence?.[key]?.status === 'PASS' && /^[a-f0-9]{64}$/.test(evidence[key].digest),
+      'missing evidence ' + key
+    );
+  }
+  check(
+    baseline &&
+      exactKeys(baseline.hosting, sites) &&
+      sites.every((site) => /^[0-9a-f]{16}$/.test(baseline.hosting[site])) &&
+      exactKeys(baseline.rules, Object.keys(rules)) &&
+      Object.values(baseline.rules).every((x) =>
+        x?.startsWith('projects/' + project + '/rulesets/')
+      ),
+    'missing Hosting/Rules rollback versions'
+  );
+  check(
+    exactKeys(
+      a.ruleHashes,
+      phases.filter((p) => Object.hasOwn(rules, p))
+    ) && Object.entries(a.ruleHashes).every(([p, h]) => h === hash(readFileSync(p + '.rules'))),
+    'unapproved rules'
+  );
+  if (!phases.includes('functions'))
+    return check(equal(operations, {}) && equal(a.managed, {}), 'Functions scope expansion');
+  check(
+    a.manifestHash === hash(JSON.stringify(manifest)) &&
+      evidence.iam?.status === 'PASS' &&
+      ['troubleshooter', 'owner-approved-alternative'].includes(evidence.iam.method) &&
+      /^[a-f0-9]{64}$/.test(evidence.iam.digest) &&
+      evidence.iam.principal &&
+      evidence.iam.bindings === 'PASS' &&
+      evidence.iam.effective === 'PASS',
+    'IAM UNKNOWN or manifest mismatch'
+  );
+  check(
+    exactKeys(operations, ids) &&
+      exactKeys(
+        baseline.functions,
+        ids.filter((id) => operations[id] !== 'CREATE')
+      ) &&
+      exactKeys(
+        a.managed,
+        ids.filter((id) => functions[id].type !== 'http' && operations[id] !== 'SKIP')
+      ),
+    'unexpected inventory'
+  );
+  for (const id of ids) {
+    const op = operations[id],
+      old = baseline.functions[id];
+    check(
+      ['PATCH', 'CREATE', 'SKIP'].includes(op) &&
+        (op === 'CREATE'
+          ? evidence.newFunctionsRollback?.status === 'PASS' &&
+            /^[a-f0-9]{64}$/.test(evidence.newFunctionsRollback.digest)
+          : old?.revision?.startsWith(id.toLowerCase() + '-') &&
+            COMMIT_SHA_PATTERN.test(old.sha) &&
+            (op !== 'SKIP' || old.sha === a.sha)),
+      'operation/rollback ' + id
+    );
+    if (Object.hasOwn(a.managed, id))
+      check(a.managed[id] === functions[id].type + ':' + op, 'unexpected managed change ' + id);
+  }
+}
+
+export async function productionReader() {
+  const { Client } = require('firebase-tools/lib/apiv2');
+  const account = require('firebase-tools/lib/auth').selectAccount(undefined, process.cwd());
+  check(account?.user?.email && !process.env.FIREBASE_TOKEN, 'explicit Firebase user required');
+  await require('firebase-tools/lib/requireAuth').requireAuth({ ...account, project });
+  const get = async (service, path, latestOnly = false) => {
+    try {
+      const client = new Client({
+        urlPrefix: 'https://' + service + '.googleapis.com',
+        auth: true,
+      });
+      const { body } = await client.get('/' + path);
+      check(
+        (latestOnly || !body.nextPageToken) && !body.unreachable?.length,
+        'incomplete response'
+      );
+      return body;
+    } catch {
+      throw new Error('Missing or incomplete evidence ' + service + ' ' + path.split('?')[0]);
+    }
+  };
+  return { get, principal: account.user.email };
+}
+
+async function hostingVersions(get) {
+  const versions = {};
+  for (const site of sites) {
+    const path = 'sites/' + site;
+    const result = await get('firebasehosting', 'v1beta1/' + path + '/releases?pageSize=1', true);
+    const version = result.releases?.[0]?.version;
+    check(
+      version?.name?.startsWith(path + '/versions/') && version.status === 'FINALIZED',
+      'missing live version ' + site
+    );
+    versions[site] = version.name.split('/').at(-1);
+  }
+  return versions;
+}
+
+async function ruleVersions(get) {
+  const versions = {};
+  for (const [key, id] of Object.entries(rules)) {
+    const release = await get('firebaserules', 'v1/projects/' + project + '/releases/' + id);
+    check(
+      release.rulesetName?.startsWith('projects/' + project + '/rulesets/'),
+      'missing ruleset ' + key
+    );
+    versions[key] = release.rulesetName;
+  }
+  return versions;
+}
+
+async function infrastructure(get, a, after) {
+  const prefix = 'projects/' + project;
+  const accounts = [runtime, builder.split('/').at(-1)];
+  for (const email of accounts) {
+    const sa = await get('iam', 'v1/' + prefix + '/serviceAccounts/' + email);
+    check(sa.email === email && !sa.disabled, 'missing identity ' + email);
+  }
+  const role = await get('iam', 'v1/' + manifest.role.name);
+  check(
+    !role.deleted && equal(role.includedPermissions?.sort(), [...manifest.role.permissions].sort()),
+    'CarveRuntimeAuth'
+  );
+  const version = await get(
+    'secretmanager',
+    'v1/' + prefix + '/secrets/' + manifest.secret.secret + '/versions/' + manifest.secret.version
+  );
+  check(version.state === 'ENABLED', 'missing secret version');
+  const indexes = await get(
+    'firestore',
+    'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes?pageSize=100'
+  );
+  const indexNames = indexes.indexes.map((x) => x.name).sort();
+  check(
+    equal(indexNames, a.baseline.indexes) &&
+      indexes.indexes.every((x) => x.state === 'READY') &&
+      indexes.indexes.some(
+        (x) =>
+          x.name.includes('/verified_chat_messages/') &&
+          x.queryScope === 'COLLECTION' &&
+          equal(
+            x.fields.map((f) => [f.fieldPath, f.order]),
+            [
+              ['isHomework', 'ASCENDING'],
+              ['timestamp', 'DESCENDING'],
+              ['__name__', 'DESCENDING'],
+            ]
+          )
+      ),
+    'LIVE index not READY or unexpected index delta'
+  );
+  const active = ids.filter((id) => after || a.operations[id] !== 'CREATE');
+  const jobs =
+    (await get('cloudscheduler', 'v1/' + prefix + '/locations/' + region + '/jobs?pageSize=100'))
+      .jobs ?? [];
+  const events =
+    (await get('eventarc', 'v1/' + prefix + '/locations/-/triggers?pageSize=100')).triggers ?? [];
+  check(
+    jobs.length === active.filter((id) => functions[id].type === 'scheduler').length &&
+      events.length === active.filter((id) => functions[id].type === 'eventarc').length,
+    'managed inventory drift'
+  );
+  for (const id of active) {
+    const spec = functions[id];
+    if (spec.type === 'scheduler') {
+      const job = jobs.find((j) => j.name.endsWith('/firebase-schedule-' + id + '-' + region));
+      check(job?.state === 'ENABLED', 'inactive Scheduler ' + id);
+      checkJob(job, id);
+    }
+    if (spec.type === 'eventarc') {
+      const event = events.find((x) => x.destination?.cloudFunction === nameOf(id));
+      check(
+        event?.name?.startsWith(prefix + '/locations/' + manifest.eventRegion + '/triggers/') &&
+          event.serviceAccount === runtime &&
+          event.transport?.pubsub?.topic?.startsWith(prefix + '/topics/') &&
+          event.eventFilters.length === 4 &&
+          event.eventFilters.every(
+            (f) => f.attribute !== 'document' || f.operator === 'match-path-pattern'
+          ) &&
+          equal(Object.fromEntries(event.eventFilters.map((f) => [f.attribute, f.value])), {
+            database: '(default)',
+            namespace: '(default)',
+            document: spec.document,
+            type: spec.eventType,
+          }),
+        'Eventarc drift ' + id
+      );
+    }
+  }
+}
+
+export async function liveGate(a, reader, phase, report) {
+  const { get, principal } = reader;
+  if (!phase || phase === 'child') {
+    const target = await get('cloudresourcemanager', 'v1/projects/' + project);
+    check(target.projectId === project && target.projectNumber === number, 'wrong live project');
+  }
+  const hosting = await hostingVersions(get);
+  const versions = await ruleVersions(get);
+  const expected = report.hosting ?? a.baseline.hosting;
+  const expectedRules = report.rules ?? a.baseline.rules;
+  report.hosting = hosting;
+  report.rules = versions;
+  for (const site of sites) {
+    const changed = phase === (site === project ? 'hosting' : 'clone');
+    check((hosting[site] !== expected[site]) === changed, 'Hosting version drift ' + site);
+  }
+  for (const key of Object.keys(rules)) {
+    if (
+      phase !== key &&
+      !(
+        phase === 'child' &&
+        a.phases.indexOf(key) >= 0 &&
+        a.phases.indexOf(key) < a.phases.indexOf('functions')
+      )
+    )
+      check(versions[key] === expectedRules[key], 'Rules drift ' + key);
+    else {
+      const set = await get('firebaserules', 'v1/' + versions[key]);
+      check(
+        set.source?.files?.length === 1 && hash(set.source.files[0].content) === a.ruleHashes[key],
+        'Rules mismatch ' + key
+      );
+    }
+  }
+  if (phase === 'child') phase = null;
+  if (phase && phase !== 'functions' && phase !== 'clone') return;
+  const includesFunctions = a.phases.includes('functions');
+  if (!includesFunctions && phase) return;
+  if (includesFunctions) check(principal === a.evidence.iam.principal, 'wrong IAM principal');
+
+  const inventory = await get(
+    'cloudfunctions',
+    'v2/projects/' + project + '/locations/-/functions?pageSize=100'
+  );
+  const current = new Map(inventory.functions.map((fn) => [fn.name, fn]));
+  check(current.size === inventory.functions.length, 'duplicate Function');
+  if (!phase) {
+    // No normal release can substitute for the initial change of identities.
+    check(
+      current.size > 0 &&
+        inventory.functions.every(
+          (fn) =>
+            fn.buildConfig?.serviceAccount === builder &&
+            fn.serviceConfig?.serviceAccountEmail === runtime
+        ),
+      'initial identity transition required'
+    );
+    if (!includesFunctions) {
+      check(
+        current.size === ids.length && ids.every((id) => current.has(nameOf(id))),
+        'initial fleet transition required'
+      );
+      return;
+    }
+    // The pinned CLI attempts an IAM write *after* creating HTTP/callable or scheduled services.
+    check(
+      !ids.some((id) => a.operations[id] === 'CREATE' && functions[id].type !== 'eventarc'),
+      'CREATE requires a separately approved post-create invoker transition'
+    );
+    // A partly converted fleet cannot use normal mode to deploy the remaining signals.
+    check(
+      !manifest.initialCreates.some((id) => a.operations[id] === 'CREATE'),
+      'initial managed service transition required'
+    );
+  }
+  if (phase)
+    report.changed = ids.filter(
+      (id) =>
+        current.has(nameOf(id)) &&
+        current.get(nameOf(id)).serviceConfig.revision !== a.baseline.functions[id]?.revision
+    );
+  await infrastructure(get, a, !!phase);
+  const policy = guard.makePolicy(a, (name) => get('run', 'v2/' + name));
+  if (!phase) {
+    policy.baseline(current);
+    for (const fn of current.values()) {
+      const id = fn.name.split('/').at(-1);
+      guard.checkConfig(fn, id, a.baseline.functions[id].sha);
+    }
+  } else {
+    const { createGuard } = require('./stagingFunctionsDeploy.cjs');
+    await createGuard(policy).verifyDeployment(
+      new Map(ids.map((id) => [nameOf(id), 'update'])),
+      { ...inventory, unreachable: [] },
+      {
+        readBuild: (name) => get('cloudbuild', 'v1/' + name),
+        readRun: (name) => get('run', 'v2/' + name),
+      }
+    );
+  }
+}
+
+export function verifyCompiledProvenance(source, compiled, sha) {
+  const buildTimestamp = source.match(/buildTimestamp: '([^']+)'/)?.[1];
+  const expected = renderFunctionsProvenanceModule({
+    commitSha: sha,
+    buildTimestamp,
+    dirty: false,
+  });
+  check(source.replaceAll('\r\n', '\n') === expected, 'Functions source provenance');
+  const ts = require('typescript');
+  const result = ts.transpileModule(expected, {
+    fileName: 'deploymentProvenance.ts',
+    compilerOptions: {
+      target: ts.ScriptTarget.ES2022,
+      module: ts.ModuleKind.CommonJS,
+      sourceMap: true,
+    },
+  });
+  check(
+    compiled.replaceAll('\r\n', '\n') === result.outputText.replaceAll('\r\n', '\n'),
+    'Functions artifact'
+  );
+}
+
+export function checkArtifact(phase, sha) {
+  if (phase === 'hosting') {
+    const info = parseHostingBuildInfo(json('dist/build-info.json'));
+    check(
+      info.environment === 'production' &&
+        info.commitSha === sha &&
+        !info.dirty &&
+        info.firebaseProjectId === project,
+      'Hosting artifact'
+    );
+  } else {
+    const compiled = readFileSync('functions/lib/generated/deploymentProvenance.js', 'utf8');
+    verifyCompiledProvenance(
+      readFileSync('functions/src/generated/deploymentProvenance.ts', 'utf8'),
+      compiled,
+      sha
+    );
+  }
+}

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it, vi } from 'vitest';
-import { runRelease } from '../../scripts/deploymentRelease.mjs';
+import { onTestFinished, describe, expect, it, vi } from 'vitest';
+import { runRelease, runVerifiedPhase } from '../../scripts/deploymentRelease.mjs';
 import {
   HOSTING_ENVIRONMENTS,
   prepareHostingBuildInfo,
@@ -35,7 +35,7 @@ const options = {
 
 describe('dual production Hosting release', () => {
   it.each(['hosting:prod', 'full:prod'])(
-    'orders %s build/deploy, primary verification, clone, and sync verification',
+    'orders %s primary deploy, primary verification, clone, and sync verification',
     async (key) => {
       const calls: string[] = [];
       const spawnDeploy = vi.fn((command: string) => {
@@ -46,21 +46,21 @@ describe('dual production Hosting release', () => {
         calls.push(verifyArgv.join(' '));
         return { exitCode: 0 };
       });
-      const result = await runRelease(key, { spawnDeploy, runPostVerify });
+      const result = await runVerifiedPhase('hosting:prod', {
+        spawnDeploy,
+        runPostVerify,
+        full: key === 'full:prod',
+      });
       expect(result.exitCode).toBe(0);
       expect(calls).toHaveLength(4);
-      expect(calls[0]).toBe(
-        key === 'full:prod'
-          ? 'npm run build:prod && firebase deploy --project prod'
-          : 'npm run build:prod && firebase deploy --project prod --only hosting'
-      );
+      expect(calls[0]).toBe('firebase deploy --project prod --only hosting');
       expect(calls[1]).toContain('--primary-only');
       expect(calls[2]).toBe(
         'firebase hosting:clone ski-school-8f3ca:live carveacademy:live --project ski-school-8f3ca'
       );
       expect(calls[3]).not.toContain('--primary-only');
       expect(calls[3].includes('--functions')).toBe(key === 'full:prod');
-      expect(calls.filter((call) => call.includes('build:prod'))).toHaveLength(1);
+      // Builds are checked by the production orchestration integration test.
       expect(calls.filter((call) => call.includes('firebase deploy'))).toHaveLength(1);
     }
   );
@@ -68,7 +68,7 @@ describe('dual production Hosting release', () => {
   it.each([1, 2])('stops after build/primary deploy failure %s without cloning', async (status) => {
     const spawnDeploy = vi.fn(() => ({ status }));
     const runPostVerify = vi.fn();
-    const result = await runRelease('hosting:prod', { spawnDeploy, runPostVerify });
+    const result = await runVerifiedPhase('hosting:prod', { spawnDeploy, runPostVerify });
     expect(result.exitCode).toBe(status);
     expect(spawnDeploy).toHaveBeenCalledTimes(1);
     expect(runPostVerify).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe('dual production Hosting release', () => {
 
   it('does not clone when primary verification fails', async () => {
     const spawnDeploy = vi.fn(() => ({ status: 0 }));
-    const result = await runRelease('hosting:prod', {
+    const result = await runVerifiedPhase('hosting:prod', {
       spawnDeploy,
       runPostVerify: async () => ({ exitCode: 1 }),
     });
@@ -94,7 +94,7 @@ describe('dual production Hosting release', () => {
           [field]: field === 'commitSha' ? 'b'.repeat(40) : 'ski-school-staging',
         })
       );
-      const result = await runRelease('hosting:prod', {
+      const result = await runVerifiedPhase('hosting:prod', {
         spawnDeploy,
         runPostVerify: async ({ verifyArgv }: { verifyArgv: string[] }) => {
           const parsed = parseVerifyArgv(verifyArgv);
@@ -117,7 +117,7 @@ describe('dual production Hosting release', () => {
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const result = await runRelease('hosting:prod', { spawnDeploy, runPostVerify });
+      const result = await runVerifiedPhase('hosting:prod', { spawnDeploy, runPostVerify });
       expect(result).toMatchObject({ exitCode: 1, deployed: true, verified: false });
       expect(runPostVerify).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalledWith(expect.stringContaining('Partial production release'));
@@ -131,7 +131,7 @@ describe('dual production Hosting release', () => {
       .fn()
       .mockResolvedValueOnce({ exitCode: 0 })
       .mockResolvedValueOnce({ exitCode: 2 });
-    const result = await runRelease('hosting:prod', {
+    const result = await runVerifiedPhase('hosting:prod', {
       spawnDeploy: () => ({ status: 0 }),
       runPostVerify,
     });
@@ -139,6 +139,8 @@ describe('dual production Hosting release', () => {
   });
 
   it('leaves staging independent and performs no clone', async () => {
+    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
+    onTestFinished(() => vi.unstubAllEnvs());
     const spawnDeploy = vi.fn(() => ({ status: 0 }));
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     await runRelease('hosting:staging', { spawnDeploy, runPostVerify });

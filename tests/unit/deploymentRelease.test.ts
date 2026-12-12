@@ -1,4 +1,4 @@
-import { onTestFinished, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { evaluateFunctionsComparison } from '../../scripts/deploymentProvenance.mjs';
 import {
   parseFunctionTargetsFromDeployCommand,
@@ -13,6 +13,12 @@ import {
   runRelease,
   runVerifiedPhase,
 } from '../../scripts/deploymentRelease.mjs';
+
+const stagingEnv = {
+  GCLOUD_PROJECT: 'ski-school-staging',
+  GOOGLE_CLOUD_PROJECT: 'ski-school-staging',
+  VITE_FIREBASE_PROJECT_ID: 'ski-school-staging',
+};
 
 const SHA_A = 'a'.repeat(40);
 const SHA_B = 'b'.repeat(40);
@@ -216,9 +222,8 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('fails the release when verification mismatches', async () => {
-    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
-    onTestFinished(() => vi.unstubAllEnvs());
     const outcome = await runRelease('hosting:staging', {
+      env: stagingEnv,
       spawnDeploy: () => ({ status: 0 }),
       runPostVerify: async () => ({ exitCode: 1 }),
     });
@@ -237,38 +242,53 @@ describe('deployment release and verification CLI', () => {
   });
 
   it('invokes functions-only verification for functions releases', async () => {
-    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
-    onTestFinished(() => vi.unstubAllEnvs());
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     const spawnDeploy = vi.fn(() => ({ status: 0 }));
     await runRelease('functions:staging', {
+      env: stagingEnv,
       spawnDeploy,
       runPostVerify,
     });
     expect(spawnDeploy).toHaveBeenCalledWith(
       'node --use-system-ca scripts/stagingFunctionsDeploy.cjs',
-      process.env
+      stagingEnv
     );
     expect(runPostVerify).toHaveBeenCalledWith({
       verifyArgv: ['--environment', 'staging', '--functions-only'],
       spec: expect.objectContaining({ scope: 'functions', environment: 'staging' }),
-      env: process.env,
+      env: stagingEnv,
     });
   });
 
   it('invokes hosting-only verification for hosting releases', async () => {
-    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
-    onTestFinished(() => vi.unstubAllEnvs());
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
     await runRelease('hosting:staging', {
+      env: stagingEnv,
       spawnDeploy: () => ({ status: 0 }),
       runPostVerify,
     });
     expect(runPostVerify).toHaveBeenCalledWith({
       verifyArgv: ['--environment', 'staging'],
       spec: expect.objectContaining({ scope: 'hosting', environment: 'staging' }),
-      env: process.env,
+      env: stagingEnv,
     });
+  });
+
+  it.each([
+    ['GCLOUD_PROJECT', 'demo-ski-school-e2e'],
+    ['GOOGLE_CLOUD_PROJECT', 'demo-ski-school-e2e'],
+    ['VITE_FIREBASE_PROJECT_ID', 'ci-placeholder-project'],
+  ])('rejects a conflicting %s before starting deployment', async (key, project) => {
+    const spawnDeploy = vi.fn();
+    const runPostVerify = vi.fn();
+    const outcome = await runRelease('hosting:staging', {
+      env: { ...stagingEnv, [key]: project },
+      spawnDeploy,
+      runPostVerify,
+    });
+    expect(outcome).toEqual({ exitCode: 2, error: 'invalid-staging-target' });
+    expect(spawnDeploy).not.toHaveBeenCalled();
+    expect(runPostVerify).not.toHaveBeenCalled();
   });
 
   it('retries only propagation-shaped failures and stops after bounded attempts', async () => {

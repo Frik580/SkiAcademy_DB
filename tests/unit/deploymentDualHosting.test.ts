@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { onTestFinished, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { runRelease, runVerifiedPhase } from '../../scripts/deploymentRelease.mjs';
 import {
   HOSTING_ENVIRONMENTS,
@@ -10,6 +10,12 @@ import {
   runVerification,
   runVerificationWithPostDeployRetry,
 } from '../../scripts/deploymentVerification.mjs';
+
+const stagingEnv = {
+  GCLOUD_PROJECT: 'ski-school-staging',
+  GOOGLE_CLOUD_PROJECT: 'ski-school-staging',
+  VITE_FIREBASE_PROJECT_ID: 'ski-school-staging',
+};
 
 const SHA = 'a'.repeat(40);
 const manifest = {
@@ -139,14 +145,12 @@ describe('dual production Hosting release', () => {
   });
 
   it('leaves staging independent and performs no clone', async () => {
-    vi.stubEnv('VITE_FIREBASE_PROJECT_ID', 'ski-school-staging');
-    onTestFinished(() => vi.unstubAllEnvs());
     const spawnDeploy = vi.fn(() => ({ status: 0 }));
     const runPostVerify = vi.fn(async () => ({ exitCode: 0 }));
-    await runRelease('hosting:staging', { spawnDeploy, runPostVerify });
+    await runRelease('hosting:staging', { env: stagingEnv, spawnDeploy, runPostVerify });
     expect(spawnDeploy).toHaveBeenCalledExactlyOnceWith(
       'npm run build:staging && firebase deploy --project staging --only hosting',
-      process.env
+      stagingEnv
     );
     expect(runPostVerify).toHaveBeenCalledTimes(1);
     expect(HOSTING_ENVIRONMENTS.staging).not.toHaveProperty('secondaryOrigin');

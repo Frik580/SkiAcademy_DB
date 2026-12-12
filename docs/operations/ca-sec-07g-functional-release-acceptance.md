@@ -1,8 +1,10 @@
 # CA-SEC-07G — функциональная приёмка staging
 
-**CA-SEC-07G: BLOCKED · Staging release acceptance: BLOCKED · Production rollout: NOT AUTHORIZED**
+**CA-SEC-07G: OPEN · AWAITING DEPLOY · Staging release acceptance: NOT DONE · Production rollout: NOT AUTHORIZED**
 
-Eventarc HTTP delivery подтверждена для восьми принятых ревизий. Бизнес-результаты остаются открытыми. Гостевой course outbox дал INVALID_RECIPIENT, а завершённые Wallet и backend isolation checks сохранены ниже. Полное 30-минутное наблюдение после оставшихся сценариев открыто.
+Актуальный статус — раздел [E11](#e11--12-декабря--финальная-pre-deployment-приёмка). Более ранние статусы ниже сохранены как история evidence.
+
+Eventarc HTTP delivery подтверждена для восьми принятых ревизий. 11 декабря (E9) подтверждены Course и Lesson Attendance, оба outcome и Instructor Revenue 1 KZT. Остальные бизнес-результаты остаются открытыми. Гостевой course outbox дал INVALID_RECIPIENT, а завершённые Wallet и backend isolation checks сохранены ниже. Полное 30-минутное наблюдение после оставшихся сценариев открыто.
 
 ## Объём и baseline
 
@@ -277,8 +279,8 @@ Read-only equality query `templateId=course_enrollment_created` с предел�
 | --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | EV-01–EV-03           | Обычные guest flow и оба Payment подтверждены. Отсутствие reconciliation work после атомарного confirmed ожидаемо. Ветка восстановления отдельно возникшего funded-pending состояния открыта. Безопасный штатный способ создать именно это расхождение не установлен.                                                                                                                                                                                       |
 | EV-04                 | FAIL, DEF-07G-01. Два link notification успешны. Требуются согласованное исправление routing гостевого create и доказательство через новый штатный flow.                                                                                                                                                                                                                                                                                                    |
-| EV-05 / EV-06         | Оба outcome work созданы и пока pending, до дедлайнов. Проверить фактический Attendance, terminal lifecycle и состояние work.                                                                                                                                                                                                                                                                                                                               |
-| EV-07 / EV-08         | Вклад Booking до завершения 0 KZT. После completion проверить 1 KZT в contribution и scoped summary. Payment-trigger delivery уже принята. Специфическое изменение Payment после completion остаётся открытым, если штатная операция не меняет Payment. Дополнительную финансовую мутацию ради проверки не создавать.                                                                                                                                       |
+| EV-05 / EV-06         | **PASS 11 декабря (E9).** Attendance `present`, Booking и Enrollment `completed` rev 4, оба work `complete` / `lifecycle_ineligible`. Исторический текст: оба outcome work созданы и были pending до дедлайнов.                                                                                                                                                                                                                                            |
+| EV-07 / EV-08         | **EV-07 PASS 11 декабря (E9):** вклад 1 KZT, summary 1 KZT rev 2, `unavailableCount 0`. EV-08 для изменения Payment после completion остаётся открытым. Исторический текст: вклад Booking до завершения 0 KZT. После completion проверить 1 KZT в contribution и scoped summary. Payment-trigger delivery уже принята. Специфическое изменение Payment после completion остаётся открытым, если штатная операция не меняет Payment. Дополнительную финансовую мутацию ради проверки не создавать.                                                                                                                                       |
 | AP-01 / AP-03 / AP-04 | Отдельный Instructor backend scope подтверждён. Остались UI выделенного Instructor, итоговая Revenue и история Progress по фактической Attendance. Для расписания остаётся DEF-07G-02 с расхождением карточки Course.                                                                                                                                                                                                                                       |
 | AP-02 / AP-05–AP-07   | PASS. Paid isolation Wallet дополнительно вернул только `event:55c540d97c183353c6bea87f641c384875566947d0e196243f7a9aab9c1f2b46` (−1 KZT course payment) и `event:795e463177b7b7c260976e8466ecf23edf1ede76629abd7c9d1722a44bbcd9a3` (+1 KZT top-up), HTTP 200. Межаккаунтный Wallet denial и Participant isolation доказаны backend-проверками. Аватар, Chat attachment, Course cover и Instructor photo имеют подтверждённые upload/read и scoped denials. |
 | AP-08                 | PARTIAL. Публичный LIVE-контракт и приватный Chat attachment подтверждены. Позитивный приватный GET отдельного `protectedImages` требует TEST membership. Никаких новых TEST Sessions в этом smoke.                                                                                                                                                                                                                                                         |
@@ -302,6 +304,246 @@ Read-only equality query `templateId=course_enrollment_created` с предел�
 
 Instructor window продолжается до 12 декабря 11:00 для курса и 13:00 для урока. Даже при просрочке использовать штатное действие и свежую ревизию, если оно разрешено. Не менять часы, интервалы, work или lifecycle guards. [Course attendance policy](../../packages/shared-domain/src/canonical/courseEnrollmentAttendancePolicy.ts) · [Lesson attendance policy](../../packages/shared-domain/src/canonical/bookingAttendancePolicy.ts) · [Revenue projection](../../functions/src/canonical/readModels/instructorLessonRevenueProjection.ts)
 
+## E9 · 11 декабря · Attendance, outcomes и Instructor Revenue
+
+Старт `2026-12-11T10:02:43Z`. Git: ветка `test/ca-sec-07g-functional-acceptance`, HEAD `25105c06`, дерево чистое, без merge/rebase. Все восемь Eventarc destinations обслуживаются теми же ревизиями из таблицы выше со 100% трафика. Повторная проверка delivery 8/8 не выполнялась. `executeCanonicalCommand` — `executecanonicalcommand-00059-hog`. Hosting `build-info.json` по-прежнему `891652566419358803fd49bdf649d3b5f6766ed3` от 29 ноября. В `origin/main` слиты #241, #242 и #243 (`b55ed27ffc4ffe8a0fb0f03a0648deb6400a6b22`, 10 декабря 15:00Z). В staging они не развёрнуты.
+
+**Baseline до операций.** Read-only срез в `10:05Z` совпал со снимком 10 декабря. Booking и Enrollment в статусе confirmed rev 3. Обе Attendance отсутствуют (404, по bookingId и enrollmentId 0). Оба Payment paid, retained 1 KZT, outstanding 0, rev 3. Оба Wallet: баланс 0 KZT, event rev 2 (rev 13 и 2). `monetary_events` по 2 на Wallet. Revenue contribution 0 KZT (`paymentRevision 0`), summary 0 KZT rev 1. Outbox в bounded срезе: 14 pending, 0 leased, 3 dead_letter. AdminIssues по Booking, Enrollment, Course и occurrence: 0.
+
+**Автоматическая обработка урока до Attendance.** Штатный sweep `scheduledresolvelessonbookingattendanceoutcomes-00053-jic` в `08:03:01Z` вернул HTTP 200 (insertId `6b1bae3a000377f82295034a`). Итог обработчика (`6b1bae3a0003747a9c4a917a`): `outcomeDeadlineCandidates=1`, `resolved=0`, `issuesOpened=0`. Без Attendance Booking остался confirmed, статус посещения неизвестен. Work перешёл на `deadlineId=instructor_window`, `workRevision 3`, due `2026-12-12T08:00:00Z`. Это соответствует политике: missing не превращается в `absent`.
+
+Обе операции выполнил владелец под `staging-instructor` в штатном Instructor workspace, фактический статус `present` подтверждён владельцем для synthetic fixtures. Каждая команда выполнена один раз, admin-путь не использовался.
+
+| ID | Timestamp UTC | Fixture | Function / revision · evidence | Correlation | Expected | Actual | Verdict |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| CA-01 | `10:22:58.664Z` | `attendance/7bfeb679…4375`, Enrollment `enrollment_e214be1014904a25915978a33dc1a240`, Participant `5ec166b7…2eff` | `record_course_day_attendance` · `executecanonicalcommand-00059-hog` HTTP 200, insertId `6b1bcf04000bb90921bda2fc`, command `c4c333f6…bab35`, activity `416b2370…44ee` | `correlation_1ffc81c33bc24789853f7de72885ec3a` | Один `present` по Course Day, один день → Enrollment `completed` | Attendance `present` rev 1, `recordedBy` Instructor `699714d5…b6f0`. Enrollment `completed` rev 4, `attendanceSummary` 1/1 present, 0 absent | PASS |
+| CA-02 | `10:23:06.745Z` | `course_enrollment_outcome_work/enrollment_e214…a240` | EV-06 `synccourseenrollmentoutcomework-00055-wis` HTTP 204, insertId `6b1bcf0b00038035fff65d43`. EV-02 `…-00039-suj` HTTP 204, `6b1bcf0d0007ca823884f2e6` | та же | Work закрывается после terminal lifecycle без ускорения | `complete`, `completedReason=lifecycle_ineligible`, workRevision 2. Срок 12 декабря 11:00 больше не нужен | PASS |
+| LA-01 | `10:23:24.616Z` | `attendance/23751c49…c6c7`, Booking `booking_c4f5c5a35e4b412d9d07b687e7541539`, Participant `staging-participant-alex` | `record_booking_attendance` · `executecanonicalcommand-00059-hog` HTTP 200, insertId `6b1bcf1e0004b521fbff3b11`, command `b6498d41…fdc53`, activity `2b99a944…46eb` | `correlation_39b29b48512947d7bd9062e732a75089` | `present` для frozen service party → Booking `completed` | Attendance `present` rev 1. Booking `completed` rev 4, frozen party без изменений, UI «Завершено» | PASS |
+| LA-02 | `10:23:32.219Z` | `booking_attendance_outcome_work/booking_c4f5…1539` | EV-05 `…-00053-qet` HTTP 204, `6b1bcf250006c092751aa50e`. EV-01 `…-00039-woy` HTTP 204, `6b1bcf2500093dc9f9fe7a25` | та же | Work закрыт после terminal lifecycle, без AdminIssue | `complete`, `lifecycle_ineligible`, workRevision 4, source rev 4. AdminIssues 0 | PASS |
+| RV-01 | `10:23:35.476Z` | `instructor_lesson_revenue_contributions/booking_c4f5…1539` и summary Instructor `699714d5…b6f0` | EV-07 `syncinstructorlessonrevenuebooking-00032-kux` HTTP 204, `6b1bcf2700089587680eaec4` | — | Один вклад 1 KZT, aggregate +1 | Contribution retained 1, `bookingRevision 4`, `paymentRevision 3`, `unavailableCount 0`. Summary retained 1, rev 2. UI Instructor: «Выручка за проведённые занятия 1 ₸», 1 завершено | PASS |
+
+**Идемпотентность и отсутствие дублей.** На каждый trigger пришёл ровно один POST HTTP 204 после соответствующей записи. У `staging-instructor` за 11 декабря ровно две activity logs (bounded запрос, предел 50), у обеих `outboxIds`, `monetaryEventIds` и `adminIssueIds` пусты. По commandId обеих команд в `domain_outbox` 0 записей. Bounded outbox не изменился: 14 / 0 / 3. EV-03 и EV-08 не вызывались, так как Payment не менялся. Это ожидаемо.
+
+**Финансовая согласованность.** После операций оба Payment остались без изменений: rev 3, event rev 1, paid, retained 1, refunded/outstanding/written-off 0, payer и subject прежние. Wallet `staging-parent` rev 13 и `ca-sec-07g-isolation` rev 2 — баланс 0, event rev 2. `monetary_events` по-прежнему по 2 на Wallet (credit и один charge), новых debit/refund нет. Course Payment не увеличил lesson revenue. Учёт выручки курса в canonical contract Instructor Lesson Revenue не предусмотрен, Course Payment сохраняет retained 1 KZT. Финансовые данные вручную не изменялись.
+
+**Progress.** `participant_progress` и `participant_progress_events` для обоих Participants отсутствуют до и после операций. По коду projection меняется только явными командами уровня/оценки, Attendance его не записывает. Оценка, рекомендации, homework и achievements не выполнялись. Instructor UI показывает Alex Staging с «1 занятий», Ур. 1. Смешения Participants нет: курс записан на `5ec166b7…`, урок на `staging-participant-alex`. Браузерная проверка истории Progress в кабинете родителя и изолированной учётки не выполнялась. **AUTHENTICATED WORKFLOW: NOT VERIFIED** для клиентского Progress.
+
+**OBS-07G-03 · Instructor roster после completion.** После CA-01 карточка Course Day у Instructor показывает «Участников: 0, Присутствует: 0» и «Редактирование посещаемости недоступно». Причина: `isInstructorActiveRosterEnrollment` включает только `confirmed` и `pending_cancellation`. Canonical Attendance сохранена, данные корректны. Это наблюдение UX для владельца продукта, а не дефект данных. Код не изменялся.
+
+### E9 · 30 минут после последней записи · PASS для E9
+
+Последняя фактическая запись — revenue projection, Firestore `updateTime` `2026-12-11T10:23:35.475687Z`. Окно `10:23:36Z`–`10:53:36Z`, **30 минут**, проверено после завершения в `10:54:11Z`. Cloud Logging по всем ресурсам staging: 0 записей с severity ERROR+, HTTP ≥ 400, `PERMISSION_DENIED`, protoPayload code 7, retry/dead_letter/failed. Pub/Sub, Eventarc и Scheduler WARNING+: 0. В восьми Eventarc destinations новых POST нет, повторной обработки нет. Плановый outbox `scheduleddeliverdomainoutbox-00049-lom` HTTP 200 (insertId `6b1bd1a6000b2ecc98cbcde2`), итог `scanned=claimed=sent=retryScheduled=deadLetter=failed=0` (`6b1bd1a6000a75b80f27a284`). Холодный старт на 10:34 прошёл штатно. Lesson и Course sweeps — по 6 запусков HTTP 200 с 0 кандидатами. Последние итоги: `6b1bd60f0001a848a08a5869` и `6b1bd52000011c91e5e7afd9`. После окна повторный read-only срез подтвердил: Booking и Enrollment `completed` rev 4, summary 1 KZT rev 2, оба Payment rev 3 retained 1, оба Wallet 0 KZT, outbox 14 / 0 / 3. Дублирования revenue и outcome work нет. Ожидаемых negative-test denials в окне не было. Транзиентный HTTP 503 `/api/img` при загрузке главной страницы до операций (повтор 200) в окно не входит, повторов не обнаружено.
+
+## E10 · 11 декабря · оставшиеся критерии и подготовка релиза
+
+### Сводка статусов
+
+Принятые результаты E1–E9 сохранены и повторно не проверялись: delivery 8/8, обе Attendance, оба outcome, Revenue 1 KZT, финансовая согласованность, окно `10:23:36Z`–`10:53:36Z`. Предложения ниже не являются решением. Перевод в PASS/WAIVED выполняет владелец.
+
+| Статус | Критерии |
+| --- | --- |
+| **PASS** | Eventarc delivery 8/8 (33 HTTP 204). EV-05, EV-06, EV-07 по business outcome. AP-02, AP-05, AP-06, AP-07. Финансовая согласованность E9. Наблюдения: Wallet, E7 и E9 |
+| **FAIL** | EV-04 / DEF-07G-01 в работающем staging. Исправление #241 слито в main, но не развёрнуто |
+| **OPEN** | DEF-07G-02 (#243 слит, не развёрнут). AP-01: UI-изоляция роли Instructor. AP-03: клиентский Progress в UI. Regression smoke и финальное окно после деплоя |
+| **PENDING** | Read-only проверка 12 декабря после штатных sweeps около 06:00Z и 08:00Z |
+| **NOT APPLICABLE — proposed** | AP-08, позитивная private-ветка `protectedImages` в TEST: вне LIVE scope этой приёмки, новые TEST Sessions запрещены |
+| **WAIVER — proposed** | EV-01–EV-03: funded-pending recovery. EV-08: изменение Payment после completion. Альтернативное доказательство — automated tests ниже |
+| **Observation** | OBS-01 (P2), OBS-07G-03, OBS-07G-04 (HTTP 503) |
+
+### UI acceptance AP-01 и AP-03
+
+- **AP-01 · PARTIAL.** Под `staging-instructor` в E9 штатный workspace показал 1 занятие «Завершено» с посещаемостью «Присутствует», назначенный курс 2026-12-11 10:00 и «Выручка за проведённые занятия 1 ₸». Backend scope проверен ранее (403 для чужой учётки). Осталась UI-изоляция роли: штатные `/admin` и `/cabinet` под `staging-instructor`. Сессия Instructor в браузерной панели к началу E10 завершена (кнопка «Войти»). Пароли агент не вводит.
+- **AP-03 · OPEN.** По контракту `participant_progress` создаётся только явными командами уровня и оценки. Attendance не пишет Progress, поэтому отсутствие документа у обоих Participants — **не дефект**. Искусственные оценки не создавались. Для PASS требуется вход владельца под `staging-parent`. Затем в кабинете проверить для Alex Staging: уровень, историю занятий с завершённым уроком 11 декабря, пустое или ожидаемое состояние achievements. При переключении на Mia Staging не должно быть данных Alex. До этого действует **AUTHENTICATED WORKFLOW: NOT VERIFIED**. Backend-запрос эту проверку не заменяет.
+
+### Альтернативное automated evidence
+
+Запуск 11 декабря, локально на ветке `test/ca-sec-07g-functional-acceptance` (`25105c06`), `functions/src` логически совпадает с обслуживаемым кодом (см. release scope ниже). Unit: `node scripts/runVitest.mjs --config functions/vitest.config.ts` для трёх файлов — **3/3 files, 37/37 PASS**, Firestore egress 0. Emulator: `npx firebase emulators:exec --project demo-ski-school-e2e --only auth,firestore,storage` для четырёх файлов — **4/4 files, 113/113 PASS**, egress 0.
+
+| Критерий | Файл и тесты | Проверяемые invariants | Ограничения и что не подтверждено без live |
+| --- | --- | --- | --- |
+| EV-01–EV-03 funded-pending recovery | `functions/src/canonical/guestConfirmation/guestConfirmationWork.emulator.test.ts`: «queues new full funding and cancelled paid bookings; completion stays out of the due query», «keeps a funded pending subject scheduled until a factual time boundary», «recovers expired leases after a crash following command commit without duplicate financial effects», «coalesces concurrent and duplicate events without resetting completed work», «allows only one concurrent worker to claim a payment», «keeps TEST scoped financial state out of the LIVE reconciliation queue». `guestConfirmationReconciliationSweep.emulator.test.ts`: «selects and reconciles a funded guest lesson mismatch and stays idempotent», «selects and reconciles a funded guest course-enrollment mismatch», «records a funded pending guest course enrollment past reservation expiry as a lifecycle mismatch», «does not reconcile an already consistent confirmed guest Payment». Плюс unit: `guestConfirmationWork.test.ts`, `guestConfirmationReconciliationSweep.test.ts` | Funded pending ставится в очередь и восстанавливается штатной командой. Единственный claim и lease recovery. Без повторного финансового эффекта. Consistent confirmed не трогается. Bounded discovery. LIVE/TEST изоляция | Emulator, а не staging IAM/Eventarc/Scheduler. Состояние сидируется напрямую — именно этого нельзя делать в staging. Не подтверждены: реальная гонка оплаты и confirm на deployed ревизии, Scheduler-цикл reconciliation с ненулевыми кандидатами, наблюдаемость AdminIssue в UI |
+| EV-08 Payment после completion | `functions/src/canonical/readModels/instructorLessonRevenue.emulator.test.ts`: «uses latest Payment revision for refund/correction even when an older event arrives later», «withholds incomplete money and recovers after Payment restoration; ignores courses», «sums unique bookings, survives concurrent duplicate hot/history events and reordered keys», «moves one contribution atomically on reassignment, status correction, and deletion», «isolates live and product_test, each session, and scope-mismatched Payments». Unit `instructorLessonRevenueProjection.test.ts` (3) | Вклад пересчитывается по последней ревизии Payment. Устаревшее событие не откатывает вклад. Один вклад на Booking. Курсы исключены. Scope-изоляция | Payment-trigger delivery на staging уже принята (EV-08, 5 × HTTP 204), а revenue после completion подтверждён (RV-01). Не подтверждены: живой refund или correction после completion и его доставка на `…-00032-pev`. Создавать финансовую мутацию ради этого запрещено |
+| AP-08 private TEST `protectedImages` | `functions/src/chat/chatMedia.emulator.test.ts`: «enforces active TEST session, membership, scope and namespace for canonical Bookings». Тест проверяет `handleProtectedImages` на `test-sessions/<id>/misc/private-image.jpg`: POST 201 / GET 200 для члена сессии, 403 для GET и POST чужого актёра, отказ admin в чужом scope, отказ после `status: locked` | Позитивное чтение только при активной сессии и membership. Namespace совпадает с сессией. Блокировка сессии закрывает доступ | Не подтверждены deployed `protectedImages` (`5ddf1eea`) в TEST scope и реальный Storage bucket staging. Новые TEST Sessions запрещены |
+
+### OBS-07G-04 · HTTP 503 при загрузке страницы
+
+Браузер записал в консоль одну ошибку `503 (Service Unavailable)` около `10:07Z` при загрузке `/instructor`. URL ресурса в сообщении консоли отсутствует, а сетевой журнал панели после перезагрузки не сохранился. Единственный запрос `/api/img` за `09:30Z`–`10:30Z`, дошедший до Cloud Run (`optimizeimage-00054-seb`, SHA `5ddf1eea…`), вернул **HTTP 200** за 10.46 с. Запрос: `beginners.jpg`, `w=960`, insertId `6b1bcb520007a9a3d61fcfca`, trace `fa1eea6320308b134f3aab3a01977c95`. Это был холодный старт: instance в `10:07:03.73Z`, startup probe в `10:07:13.74Z`. В момент первого чтения журнала запрос ещё был в ожидании. С 4 декабря у `optimizeimage` нет записей 5xx и ERROR. Глобальный поиск 503 за `10:00Z`–`10:30Z` дал 0 записей. Журналы Hosting edge в Cloud Logging не экспортируются. **Связь 503 с `/api/img` не подтверждена, причина не установлена, повторов нет.** Отдельно отмечен `MaxListenersExceededWarning` (11 listeners на PassThrough) в том же instance, insertIds `6b1bcb520006b9811b24cf16` и `6b1bcb520006bd3778c9fe11`. Это P3-наблюдение без ошибок ответа. Конфигурация не изменялась: `maxScale=10`, min instances не заданы, timeout 60 с, concurrency 4.
+
+### OBS-07G-03 · Instructor roster завершённого курса
+
+После completion активный roster не включает completed enrollments: `isInstructorActiveRosterEnrollment` пропускает только `confirmed` и `pending_cancellation`. Поэтому карточка Course Day у Instructor показывает «Участников: 0, Присутствует: 0, Не отмечено: 0» и «Редактирование посещаемости недоступно». Canonical Attendance и Enrollment корректны. **Предлагаемое будущее UX-улучшение:** показывать историческую посещаемость завершённого Course Day в режиме чтения. В текущей приёмке код не изменялся. Решение принимает владелец продукта, это отдельный backlog item.
+
+### Release scope следующего staging deployment
+
+**Provenance.** Обслуживаемые SHA — коммиты PR-веток до squash-merge, они не являются предками `main`. Формулировка Preflight «предок текущего HEAD» уточняется: предком является **логически эквивалентный** squash-merge. В Functions сейчас 41 на `4ea932cc`, 21 на `e25d072a` и 5 на `5ddf1eea`, все `dirty=false`. Сравнение runtime-исходников (`functions/src`, `packages/shared-domain/src` без тестов, `functions/package*.json`) с `19f31a6b`:
+
+- `e25d072a` — без различий;
+- `4ea932cc` — только `...stagingHttpCanaryRuntime` в `index.ts`;
+- `5ddf1eea` — `chatMessagesStream.ts` и runtime options в `index.ts`. Эти 5 Functions (`protectedImages`, `queryLessonPricingSettingsReadModel`, `bookingChatMedia`, `revokeOwnAdministratorSessions`, `optimizeImage`) вне scope #241–#243.
+
+Актуальный `origin/main` — `b55ed27ffc4ffe8a0fb0f03a0648deb6400a6b22`. Rules, indexes, `functions/package*.json` и rewrites Hosting с `19f31a6b` не менялись.
+
+- **Functions — YES, 9.** Изменённые runtime-модули #241/#242: `bookingCancellationAudit`, `bookingCancellationCommands`, `guestBookingAudit`, `guestBookingCommands`, `courseEnrollmentAudit`, `courseEnrollmentLifecycleAudit`, `courseEnrollmentLifecycleCommands`. Транзитивно от экспортов `functions/src/index.ts` их достигают: `executeCanonicalCommand`, `executeGuestCanonicalCommand`, `queryKaspiPayments`, `queryLessonBookingReadModels`, `queryCourseEnrollmentReadModels`, `scheduledExpireGuestLessonReservations`, `scheduledExpireGuestCourseReservations`, `scheduledResolveLessonBookingAttendanceOutcomes`, `scheduledResolveCourseEnrollmentOutcomes`. Восемь Eventarc destinations не затронуты.
+- **Hosting — YES.** Текущий `891652566…` → `b55ed27f`. Фронтенд-дельта ограничена #243: четыре файла `src/features/admin/components/courses/*`, `src/lib/i18n/contentTranslation.ts` и `courseDates.ts`. `firebase.json` и `package.json` изменились только добавлением predeploy guard.
+- **Firestore Rules / Indexes / Storage Rules — NO. Migration — NO.** Три исторических guest/in-app dead letters остаются историей, backfill не планируется. **Settings — NO. Schedulers — NO** (расписание не меняется, перевыкладывается код четырёх scheduled Functions).
+
+**Deploy Guard.** Запуск из отдельного чистого checkout `origin/main` (`b55ed27f`), не из этой ветки: она без #241–#243 и с незакоммиченными отчётами, а `CARVE_RELEASE=1` блокирует dirty tree. Functions: по одной на запуск, `node --use-system-ca scripts/stagingFunctionsDeploy.cjs --function <Id>` для каждой из 9. Guard проверяет identities всего fleet, итоговый план должен содержать ровно одну Function, удаление и пересоздание заблокированы. После каждой: `npm run deploy:verify -- --environment staging --functions-only --function <Id>`. Hosting: `npm run deploy:staging` (build staging и deploy hosting), затем `npm run deploy:verify -- --environment staging`. Порядок: Functions, затем Hosting. Hosting #243 от backend не зависит.
+
+**Rollback (уточнён в E11, см. «Rollback plan»).** До деплоя записать текущие serving revisions 9 Functions и текущую Hosting release/version ID staging. Functions: повторный guarded deploy тех же 9 Function IDs из чистого checkout `19f31a6b`, логически эквивалентного текущему. Аварийный перевод трафика Cloud Run на прежнюю ревизию — изменение конфигурации, только по отдельному разрешению и с последующим guarded redeploy. Hosting: штатный rollback на записанную предыдущую версию в Firebase Hosting (console или `hosting:clone` предыдущей версии в `live`) по отдельному разрешению. Повторная проверка `deploy:verify`.
+
+### Regression smoke plan после деплоя
+
+1. **Provenance:** 9 Functions с `commit_sha=b55ed27f…`, `dirty=false`. Новые serving revisions на 100% трафика, identities `carve-functions-build` и `carve-functions-runtime`. Остальные 58 и 8 Eventarc ревизий без изменений. Hosting `build-info.json` = `b55ed27f…`, `dirty=false`.
+2. **DEF-07G-02:** в admin catalogue карточка `course_e94a1461837b4abd8f0fe6cbf014c1c6` показывает 10:00–11:00 Asia/Almaty, совпадая с Course Day и планером.
+3. **DEF-07G-01 (#241):** новая guest-запись на будущий курс не создаёт `course_enrollment_created` с `recipient.kind=guest`. Ожидается 0 таких obligations и 0 новых dead letter. После внутренней оплаты — `guest_course_enrollment_confirmed` / `guest` / `email`, pending без attempts при отключённом provider. Внешняя отправка не выполняется. **Предусловие:** Course Day fixture уже прошёл, поэтому нужен будущий синтетический Course Day или Course. Это создание fixture и отдельное решение владельца.
+4. **#242 course transfer recipient:** покрыт автоматическими тестами `courseEnrollmentLifecycleCommands.test.ts` и `adminGuestCourseEnrollmentLinkCommands.test.ts`. Live-проверка требует второго синтетического курса для transfer — по решению владельца.
+5. **Отсутствие регрессий:** штатные sweeps (lesson, course, guest expiry) с HTTP 200 и 0 ошибок. Fixtures E9 остаются `completed` rev 4, Revenue 1 KZT, финансы без изменений.
+6. **Eventarc:** операции шага 3 должны дать HTTP 204 на `syncGuestEnrollmentConfirmationWork`, `syncCourseEnrollmentOutcomeWork`, `syncGuestPaymentConfirmationWork`, `syncInstructorLessonRevenuePayment` и `deliverDomainOutboxOnCreate` (если создаётся obligation) на неизменённых ревизиях. Записать insertId и trace.
+7. **Финальное наблюдение:** 30 минут от серверного времени последней записи smoke. Критерии те же, что в E9, плюс отсутствие 5xx и ошибок Cloud Build/deploy на 9 новых ревизиях.
+
+### Проверки 12 декабря · read-only
+
+После `06:05Z` (11:05 Алматы) и после `08:05Z` (13:05 Алматы) прочитать точечно, sweeps вручную не запускать:
+
+- `bookings/booking_c4f5c5a35e4b412d9d07b687e7541539` — `completed` rev 4;
+- `course_enrollments/enrollment_e214be1014904a25915978a33dc1a240` — `completed` rev 4;
+- оба outcome work — `complete`, workRevision 4 и 2;
+- AdminIssues по `subjectRef.bookingId`, `subjectRef.enrollmentId` и occurrence — 0;
+- contribution и summary — 1 KZT, rev 2;
+- оба Payment — rev 3, retained 1;
+- оба Wallet — 0 KZT, event rev 2;
+- `monetary_events` — по 2 на Wallet;
+- итоги `scheduledresolve*` — `resolved=0`, `issuesOpened=0`, `processed=0`.
+
+## E11 · 12 декабря · финальная pre-deployment приёмка
+
+Старт `2026-12-12T10:55Z`. Ветка `test/ca-sec-07g-functional-acceptance`, HEAD `25105c06`. `origin/main` = `b55ed27ffc4ffe8a0fb0f03a0648deb6400a6b22`. Все облачные действия E11 только read-only в `ski-school-staging`. Не выполнялись: deployment, IAM, финансовые операции, Test Sessions, seed/reset, ручные sweeps и изменения кода.
+
+### Решения владельца по критериям
+
+| Критерий | Решение владельца 12 декабря | Evidence и ограничения |
+| --- | --- | --- |
+| EV-01–EV-03 · funded-pending recovery | **WAIVER ACCEPTED · AUTOMATED EVIDENCE ACCEPTED** | Тесты и результаты из таблицы E10 «Альтернативное automated evidence»: unit 3 files 37/37 PASS, emulator 4 files 113/113 PASS, Firestore egress 0, коммит `25105c06`. Live-доставка и обычные guest flows EV-01–EV-03 подтверждены в E5/E6/E9. Live не подтверждены: гонка оплаты и confirm на deployed ревизии, цикл reconciliation с ненулевыми кандидатами, AdminIssue в UI. **Не LIVE SMOKE PASS.** |
+| EV-08 · изменение Payment после completion | **WAIVER ACCEPTED · AUTOMATED EVIDENCE ACCEPTED** | Те же запуски E10: `instructorLessonRevenue.emulator.test.ts` (5 тестов) и `instructorLessonRevenueProjection.test.ts` (3 теста). В live подтверждены Payment-trigger delivery 5 × HTTP 204 и вклад после completion (RV-01). Refund/correction после completion на `syncinstructorlessonrevenuepayment-00032-pev` в live не выполнялись. **Не LIVE SMOKE PASS.** |
+| AP-08 · позитивная private TEST-ветка `protectedImages` | **NOT APPLICABLE TO LIVE ACCEPTANCE** | LIVE-контракт, private Chat attachment и scoped denials — PASS (E5/E7). TEST-ветка покрыта `chatMedia.emulator.test.ts` и в staging не проверялась. Новые TEST Sessions не создавались. |
+
+Security coverage не ослаблена: перечисленные исключения не меняют guards, rules и тесты.
+
+### Классификация статусов
+
+| Класс | Критерии |
+| --- | --- |
+| **LIVE PASS** | Eventarc configuration 8/8 и delivery 8/8 (33 HTTP 204). EV-05, EV-06, EV-07 по business outcome (CA-01, CA-02, LA-01, LA-02, RV-01). AP-02, AP-05, AP-06, AP-07. Финансовая согласованность E9. Окна наблюдения Wallet, E7, E9. Контроль 12 декабря (ниже). Route guards родителя, backend role и scope checks |
+| **AUTOMATED EVIDENCE ACCEPTED** | EV-01–EV-03 funded-pending recovery. EV-08 Payment после completion |
+| **WAIVER ACCEPTED** | Те же EV-01–EV-03 и EV-08, только в части перечисленных live-ограничений |
+| **NOT APPLICABLE** | AP-08: private TEST-ветка `protectedImages` |
+| **AWAITING DEPLOY** | EV-04 / DEF-07G-01 (#241), course transfer recipient (#242), DEF-07G-02 (#243). Regression smoke и финальное 30-минутное окно после deployment |
+| **AWAITING OWNER LOGIN** | AP-01: UI-изоляция роли под `staging-instructor`. AP-03: клиентский Progress под `staging-parent`. Результаты будут добавлены после входа владельца |
+| **OPEN OBSERVATIONS** | OBS-01 (P2 monitoring), OBS-07G-04 (HTTP 503), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-03 (UX backlog) |
+
+### Контроль 12 декабря · read-only · PASS
+
+Проверено в `10:55Z`–`11:06Z`, после обоих штатных сроков 06:00Z (11:00 Алматы) и 08:00Z (13:00 Алматы). Sweeps вручную не запускались.
+
+| Проверка | Результат |
+| --- | --- |
+| Booking `booking_c4f5…1539` | `lifecycle.status=completed`, revision 4, `updateTime 2026-12-11T10:23:26.245983Z` |
+| Enrollment `enrollment_e214…a240` | `completed`, revision 4, `updateTime 2026-12-11T10:23:00.704975Z`, `attendanceSummary.projectionRevision 1` |
+| Outcome work | Lesson `complete` / `lifecycle_ineligible`, workRevision 4, source rev 4. Course `complete` / `lifecycle_ineligible`, workRevision 2. Последние записи 11 декабря |
+| AdminIssue | 0 по `subjectRef.bookingId` и 0 по `subjectRef.enrollmentId` |
+| Instructor Revenue | Contribution retained 1, bookingRevision 4, paymentRevision 3, `unavailableCount 0`. Summary retained 1 KZT, revision 2. Без изменений с `10:23:35.475687Z` 11 декабря |
+| Payment | Оба paid, revision 3, eventRevision 1, price/paid/settled/retained 1 KZT, refunded/outstanding/written-off 0. Последние записи 9 декабря |
+| Wallet | `staging-parent`: 0 KZT, rev 13, event rev 2. `ca-sec-07g-isolation`: 0 KZT, rev 2, event rev 2. Без изменений с 9 декабря |
+| Monetary Events | По 2 на каждый Wallet, все от 9 декабря. Новых и дубликатов нет |
+| Sweeps | С `2026-12-11T10:53:36Z` по `2026-12-12T10:50Z`: course 288 и lesson 287 запусков. Все счётчики, кроме `pages=1`, равны 0. В том числе `resolved`, `issuesOpened`, `processed`, `candidateDocsRead`. Около 06:00Z: insertIds `6b1ce399000034eab8647bc7` (lesson) и `6b1ce3d30007705639c6d2f8` (course). Около 08:00Z: `6b1cffbd000a12caff6d5551` и `6b1cfff9000c0353bfe7326d`. HTTP 200 у всех 54 запросов в окне `05:55Z`–`08:10Z` |
+| Повторная обработка | 0 POST на восемь Eventarc destinations с конца окна E9 до `10:55Z` |
+| Ошибки | 0 записей с severity ERROR+ или HTTP ≥ 500 и 0 `PERMISSION_DENIED` по проекту за тот же период |
+
+Повторная обработка завершённых объектов отсутствует. **Контроль 12 декабря — LIVE PASS.**
+
+### Уточнённый deployment scope
+
+**Live inventory (read-only).** 67 Gen 2 Functions, все `dirty=false`: 41 на `4ea932cc`, 21 на `e25d072a`, 5 на `5ddf1eea`. Hosting live release `1795974109165000`, version `81536d057fa724b4` (FINALIZED, 90 files) от 29 ноября 17:41:49Z. `build-info.json`: `891652566419358803fd49bdf649d3b5f6766ed3`, `dirty=false`.
+
+**Полный runtime diff до `b55ed27f`.** Учтены `functions/src` и `packages/shared-domain/src` без тестов, `functions/package*.json`, `functions/tsconfig.json`, `packages/shared-domain/package.json`.
+
+| Из обслуживаемого SHA | Различия runtime-кода |
+| --- | --- |
+| `e25d072a` | 7 модулей #241/#242: `bookingCancellationAudit`, `bookingCancellationCommands`, `guestBookingAudit`, `guestBookingCommands`, `courseEnrollmentAudit`, `courseEnrollmentLifecycleAudit`, `courseEnrollmentLifecycleCommands`. `index.ts` без различий |
+| `4ea932cc` | Те же 7 модулей. В `index.ts` добавлен `...stagingHttpCanaryRuntime` в опции Eventarc, scheduled и `clientSignal` Functions. Сами Functions на `4ea932cc` — callables, у них `CANONICAL_CALLABLE_OPTIONS` уже содержит этот spread |
+| `5ddf1eea` | Те же 7 модулей, `chatMessagesStream.ts` и runtime options в `index.ts`. Пять Functions на этом SHA не входят в scope |
+| `19f31a6b` (HEAD-база) | Только те же 7 модулей |
+
+`shared-domain`, зависимости и `stagingHttpCanaryRuntime.ts` идентичны во всех четырёх SHA. Secrets: у `GUEST_ACTION_TOKEN_SECRET` единственная версия 1 (enabled), которая и закреплена в ревизиях. Functions `.env.*` отсутствуют.
+
+**Достаточность 9 Functions — подтверждена.** Обратный обход runtime import-графа на дереве `b55ed27f` от 7 изменённых модулей до экспортов `index.ts` дал ровно 9 Functions плана E10. Type-only imports стираются при компиляции, поэтому в граф не входят. При ошибочном учёте type-only imports через `import type { CommandHandlerMap }` в `financeCorrectionCommands.ts` в список попали бы ещё `syncGuest*ConfirmationWork` (3) и `scheduledReconcileGuestConfirmationMismatches`. Runtime-зависимости у них нет, поэтому перевыкладка не требуется. Каждый контейнер загружает весь `lib/index.js`, но изменённый код исполняют только handlers этих 9 Functions.
+
+| Function | Сейчас: SHA · serving revision · image digest | Runtime options (live = source `b55ed27f`) |
+| --- | --- | --- |
+| `executeCanonicalCommand` | `4ea932cc` · `executecanonicalcommand-00059-hog` · `sha256:3edf896a6b74…` | 256Mi, CPU 1, timeout 60 s, max 20, concurrency 80, `GUEST_ACTION_TOKEN_SECRET:1` |
+| `executeGuestCanonicalCommand` | `4ea932cc` · `executeguestcanonicalcommand-00061-wis` · `sha256:dcc3acf53235…` | как выше |
+| `queryKaspiPayments` | `4ea932cc` · `querykaspipayments-00027-luh` · `sha256:67c15764ecee…` | как выше |
+| `queryLessonBookingReadModels` | `4ea932cc` · `querylessonbookingreadmodels-00058-sox` · `sha256:debf6a8ee8a6…` | как выше |
+| `queryCourseEnrollmentReadModels` | `4ea932cc` · `querycourseenrollmentreadmodels-00056-vak` · `sha256:5ad21a2d1efb…` | как выше |
+| `scheduledExpireGuestLessonReservations` | `e25d072a` · `…-00053-zuj` · `sha256:9ea99337d5d8…` | 256Mi, `gcf_gen1` (0.1666 CPU), timeout 60 s, max 1, concurrency 1, без secrets. Scheduler every 5 minutes UTC |
+| `scheduledExpireGuestCourseReservations` | `e25d072a` · `…-00053-fit` · `sha256:6a9059345035…` | как выше |
+| `scheduledResolveLessonBookingAttendanceOutcomes` | `e25d072a` · `…-00053-jic` · `sha256:38d77b197074…` | как выше |
+| `scheduledResolveCourseEnrollmentOutcomes` | `e25d072a` · `…-00053-how` · `sha256:8ae264b9dd7e…` | как выше |
+
+У всех 9 runtime `carve-functions-runtime`, 100% трафика на serving revision, ingress ALLOW_ALL. Опции в source `b55ed27f` совпадают с live. Изменятся label `commit_sha`, build, image и номер ревизии. Cloud Scheduler jobs четырёх scheduled Functions будут переприменены с тем же расписанием.
+
+**Остальные 58 Functions обновлять не нужно.** У них нет runtime-различий в достижимом коде. Отличия `index.ts` на `4ea932cc`/`5ddf1eea` касаются только spread `serviceAccount`, а effective runtime уже `carve-functions-runtime` (CA-SEC-07F 67/67). `chatMessagesStream` вне #241–#243.
+
+**Deploy Guard и partial deployment.** `scripts/stagingFunctionsDeploy.cjs --function <Id>` принимает ровно один Function ID и запускает `firebase deploy --project ski-school-staging --only functions:<Id>`. Guard проверяет полноту live inventory и build/runtime identity каждой затронутой Function. План должен содержать ровно выбранную Function, иначе отказ `Firebase plan exceeds the selected Function`. Delete и delete-and-recreate блокируются, CREATE существующей Function запрещён. Predeploy `check:staging-functions-deploy` отклоняет запуск без guarded env. `npm run deploy:functions:staging` без `--function` выкладывает весь codebase и в этом релизе не используется. Для 9 Functions — 9 последовательных guarded запусков, после каждого `deploy:verify --functions-only --function <Id>`.
+
+**Hosting-only mechanism.** `npm run deploy:staging` → `runReleaseCommand.mjs hosting:staging` → `npm run build:staging && firebase deploy --project staging --only hosting` с `CARVE_RELEASE=1`. После этого выполняется verification только Hosting (`--environment staging`, без Functions mode). `firebase.json` не содержит predeploy для Hosting. Functions predeploy, Firestore/Storage rules и indexes при `--only hosting` не выполняются и не выкладываются. Rewrite `/api/img` ссылается на существующую `optimizeImage` (`5ddf1eea`) и не меняет её. **Незапланированного обновления Functions, Rules или других компонентов `npm run deploy:staging` не запускает.** Дельта Hosting `891652566 → b55ed27f`: шесть frontend-файлов #243, а также по строке в `firebase.json` (functions predeploy guard) и `package.json`. Предусловия: чистый checkout `b55ed27f` и gitignored `.env.staging`, скопированный в этот checkout. `CARVE_RELEASE=1` отклоняет dirty tree, а ignored-файл чистоту дерева не нарушает.
+
+**Server impact (план).** Functions — 9 перечисленных выше. Hosting — YES. Firestore Rules, Indexes, Storage Rules — NO. Migration — NO. Settings — NO. Schedulers — расписание без изменений, переприменяются 4 jobs (`firebase-schedule-scheduledExpireGuestLessonReservations`, `…ExpireGuestCourseReservations`, `…ResolveLessonBookingAttendanceOutcomes`, `…ResolveCourseEnrollmentOutcomes`, все `us-central1`).
+
+### Rollback plan
+
+Уточняет rollback E10. Перед deployment повторно зафиксировать таблицу выше (revision, image digest, runtime options, labels) и Hosting version.
+
+1. **Functions, точное восстановление.** Для каждой выложенной Function перевести 100% трафика Cloud Run service на записанную прежнюю ревизию (`gcloud run services update-traffic <service> --to-revisions=<revision>=100 --region us-central1 --project ski-school-staging`). Ревизия неизменяема: тот же image digest, env, secret version 1, service account и лимиты. Это изменение конфигурации Cloud Run, выполняется только по отдельному разрешению. Cloud Functions продолжит показывать новую ревизию и `commit_sha=b55ed27f`, поэтому `deploy:verify` вернёт расхождение provenance. Состояние временное, его закрывает шаг 2.
+2. **Functions, устойчивое восстановление.** Guarded redeploy тех же Function IDs из чистого checkout. Для 5 callables прежний источник `4ea932cc`, для 4 scheduled — `e25d072a`. Runtime-код обоих совпадает с `19f31a6b`. Runtime options из source совпадают с live (таблица выше). **Это логически эквивалентное, но не побайтовое восстановление:** меняются build, image digest, номер ревизии и label `commit_sha`. Redeploy из `19f31a6b` не считать точным восстановлением без сверки опций после выкладки. Каждая Function восстанавливается своим `--function`.
+3. **Hosting.** `firebase hosting:clone ski-school-staging:@81536d057fa724b4 ski-school-staging:live --project ski-school-staging` или Rollback в Firebase console на version `81536d057fa724b4`. Это точное восстановление файлов и конфигурации Hosting. Затем `deploy:verify -- --environment staging`, ожидается `build-info.json` с `891652566…`.
+4. **Данные.** Миграции и backfill нет. Записи, созданные новым кодом до rollback, остаются каноническими и не удаляются.
+
+Каждый шаг выполняется только по отдельному разрешению владельца.
+
+### Regression fixtures · предложение, не создавались
+
+Email provider staging в состоянии «НЕ НАСТРОЕН» (E1–E9, `email_delivery_settings/email` 404). Перед стартом это повторно подтверждается read-only. Guest email obligations остаются pending без внешней отправки. Реальные платежи и провайдеры исключены.
+
+| Шаг | Проверка | Fixtures | Штатные команды | Деньги и cleanup |
+| --- | --- | --- | --- | --- |
+| R0 · #243 | Admin course card `course_e94a1461837b4abd8f0fe6cbf014c1c6` показывает 10:00–11:00 Asia/Almaty, как Course Day и планер | Переиспользовать существующий курс, read-only в UI | — | Нет |
+| R1 · #241 lesson link | Новый guest lesson Booking. После self-service link родителем obligation `guest_booking_linked` имеет `account / in_app` с recipient `staging-parent` и статус delivered | 1 guest Booking на будущий свободный слот synthetic Instructor `699714d5…`. Переиспользовать synthetic GuestContact E5 и Participant Alex | `create_guest_booking_request` через `executeGuestCanonicalCommand`, затем `link_guest_booking_to_account` от `staging-parent` | Без оплаты. Неоплаченная pending reservation истекает штатным `scheduledExpireGuestLessonReservations`, что заодно проверяет его новую ревизию |
+| R2 · #241 course create | Guest `create_course_enrollments` не создаёт `course_enrollment_created` с `recipient.kind=guest`. Ожидается 0 таких obligations и 0 новых dead letter | Новый Course B: 1 будущий Course Day, capacity 2, 1 KZT, тот же synthetic Instructor | `provision_canonical_course`, `create_course_day`, при необходимости `add_course_roster_instructor`. Guest `create_course_enrollments`, затем `link_guest_course_enrollment_to_account` от `ca-sec-07g-isolation` | На этом шаге без оплаты |
+| R3 · #242 transfer | `transfer_course_enrollment` от `staging-admin` создаёт `course_enrollment_transferred` с recipient — управляющий Account (`ca-sec-07g-isolation`), а не admin | Course C с 1 будущим Course Day. Transfer требует confirmed Enrollment и оба курса до старта. Существующий курс e94a не подходит: старт 11 декабря прошёл | `provision_canonical_course`, `create_course_day`, `record_manual_wallet_funding` (+1 KZT synthetic), `pay_service_from_wallet_as_administrator`, `transfer_course_enrollment` | Одна внутренняя пара credit/charge 1 KZT на synthetic Wallet, без провайдеров. Финансовая история сохраняется. После smoke Course B/C архивируются `archive_course` по отдельному согласованию |
+
+Минимальный новый состав: 1 guest Booking и 2 Course с 1 Course Day каждый, 1 guest Enrollment. При оплате добавляются 1 Wallet credit и 1 charge по 1 KZT. Если владелец не разрешает финансовую пару, R3 закрывается automated evidence: `courseEnrollmentLifecycleCommands.test.ts` и `adminGuestCourseEnrollmentLinkCommands.test.ts`. Все IDs нового набора исключаются из config promotion. Ни один fixture не создан.
+
+### Operational observations
+
+- **OBS-07G-04 · HTTP 503 — OPEN.** Причина не установлена. Связь с `/api/img` не подтверждена, повторов в доступных журналах нет. С конца окна E9 до `2026-12-12T10:55Z` по проекту 0 записей HTTP ≥ 500. Конфигурация не изменялась.
+- **OBS-07G-05 · `MaxListenersExceededWarning` — P3.** `optimizeimage-00054-seb`, insertIds `6b1bcb520006b9811b24cf16` и `6b1bcb520006bd3778c9fe11`. Без ошибок ответа. В рамках CA-SEC-07G не исправляется.
+- **OBS-07G-03 · историческая посещаемость завершённого Course Day — future UX improvement.** Отдельный backlog item. Код не изменялся.
+- **OBS-01 · P2 monitoring** — без изменений.
+
 ## Итог и следующие действия
+
+**Состояние на 12 декабря (E11):** CA-SEC-07G **OPEN · AWAITING DEPLOY**, не DONE. Решения владельца приняты: WAIVER для EV-01–EV-03 и EV-08 с AUTOMATED EVIDENCE, NOT APPLICABLE для AP-08. Контроль 12 декабря — LIVE PASS. Deployment scope подтверждён: 9 Functions и Hosting, без Rules, indexes и migration. Rollback и regression fixtures подготовлены, но не выполнялись. Блокеры закрытия:
+
+1. AP-01 и AP-03 ожидают входа владельца (AUTHENTICATED WORKFLOW: NOT VERIFIED).
+2. Staging deployment #241–#243 по отдельному разрешению.
+3. Regression smoke R0–R3 после deployment. Fixtures создаются по отдельному разрешению.
+4. Финальное 30-минутное наблюдение после последней записи regression smoke (BLK-03).
+
+Нижеследующие абзацы — история до E11.
+
+**Состояние на 11 декабря (E9):** CA-01, CA-02, LA-01, LA-02 и RV-01 — PASS. EV-05, EV-06 и EV-07 подтверждены по business outcome. 30-минутное наблюдение после E9 — PASS. Остаются: EV-04 / DEF-07G-01 (исправление в main, не развёрнуто), DEF-07G-02 (исправление #243 в main, не развёрнуто), funded-pending recovery EV-01–EV-03, изменение Payment после completion EV-08, private TEST ветка AP-08, клиентский Progress AP-03. Статус ниже относится к состоянию до E9.
+
+**12 декабря.** Для fixtures больше нет pending outcome work: прежние сроки 11:00 (курс) и 13:00 (урок) сняты штатным закрытием work. Проверить read-only, что sweeps около `06:00Z` и `08:00Z` не меняют закрытые Booking/Enrollment, не создают AdminIssue и повторный revenue. Финальное 30-минутное окно открывать после следующего штатного действия: staging deployment #241–#243 по отдельному разрешению и regression smoke guest routing и карточки курса.
 
 Функциональная приёмка **BLOCKED**. Eventarc configuration **8/8 PASS**, delivery **8/8 PASS · 33 HTTP 204**, business outcomes **0/8 PASS**, EV-04 имеет подтверждённый FAIL, application smoke **4/8 PASS** и 4 PARTIAL. Git delivery **NOT_READY_TO_COMMIT** для закрытия CA-SEC-07G. Production rollout **NOT AUTHORIZED**. Phase 2 завершила повторное чтение Cloud Logging и локальные regression checks. Admin Wallet, email read model и положительный доступ в Instructor cabinet подтверждены. Клиентская история Wallet и route guards родителя подтверждены. Подготовлены изолированный LIVE Instructor Account и отдельный Account для security checks. Instructor, Course, Lesson Booking и Chat созданы. Курс оплачен из синтетического Wallet. Chat, SSE и unread подтверждены в UI получателя. Для полного smoke остаются Attendance/revenue по времени занятия, отдельная private ветка protectedImages и финальное наблюдение после этих операций. После A–G требуется полное post-smoke окно. CA-SEC-07H не начат.

@@ -1,6 +1,8 @@
 # CA-SEC-07F — приёмка релиза
 
-Инфраструктурная приёмка в `ski-school-staging` утверждена 9 декабря 2026 года. Функциональная приёмка релиза открыта.
+**CA-SEC-07F: DONE · CA-SEC-07G: DONE · Staging release `b55ed27f`: ACCEPTED · Production rollout: NOT AUTHORIZED** (решение владельца 12 декабря 2026, итог — CA-SEC-07G E14).
+
+Инфраструктурная приёмка в `ski-school-staging` утверждена 9 декабря 2026 года. Функциональная приёмка завершена 12 декабря 2026 года.
 
 ## Инфраструктура — DONE
 
@@ -52,5 +54,26 @@ CA-SEC-07G E11 (12 декабря) — решения владельца и pre-
 - **AP-01 — LIVE PASS:** под `staging-instructor` workspace показывает 1 завершённое занятие («Присутствует»), курс и Revenue 1 ₸. `/admin` без админских панелей, итог `/instructor`, так как роль Account не `admin`. `/cabinet` — собственный клиентский кабинет без чужих данных. В меню только «Кабинет ученика» и «Панель инструктора». OBS-07G-06 (P3): подпись роли кратко показывает сноуборд до загрузки профиля.
 - **OPEN OBSERVATIONS:** OBS-01 (P2), OBS-07G-04 (HTTP 503, причина не установлена), OBS-07G-05 (`MaxListenersExceededWarning`, P3), OBS-07G-06 (P3 UI), OBS-07G-03 (UX backlog).
 - **Deployment scope подтверждён:** 9 Functions по runtime import-графу (type-only imports исключены), по одной через guarded `--function`. Hosting через `npm run deploy:staging` (`--only hosting`) из чистого `b55ed27f`. Rollback уточнён: точный путь — перевод трафика на записанные ревизии, redeploy из `4ea932cc`/`e25d072a` логически эквивалентен, Hosting clone version `81536d057fa724b4`.
+
+CA-SEC-07G E12 (12 декабря) — controlled staging deployment `b55ed27f`:
+- **Functions 9/9 DEPLOYED_AND_VERIFIED** через guarded `--function`, по одной, `deploy:verify` MATCH после каждой. Ревизии: `executecanonicalcommand-00060-mop`, `executeguestcanonicalcommand-00062-jel`, `querykaspipayments-00028-yaj`, `querylessonbookingreadmodels-00059-xoc`, `querycourseenrollmentreadmodels-00057-paf`, `scheduledexpireguestlessonreservations-00054-pej`, `scheduledexpireguestcoursereservations-00054-kug`, `scheduledresolvelessonbookingattendanceoutcomes-00054-yah`, `scheduledresolvecourseenrollmentoutcomes-00054-vej`. Остальные 58 Functions и 8 Eventarc ревизий без изменений, identities 67/67.
+- **Hosting PASS:** version `81536d057fa724b4` → `222464ba454053b5`, `build-info.json` `b55ed27f`, `dirty=false`. Только `--only hosting`.
+- **IAM, Rules, Indexes, Scheduler, Production — без изменений.** 0 ERROR и 5xx после deployment. Fixtures E9 без изменений.
+- **R0 — LIVE PASS:** admin card курса показывает «11 Декабря 2026 · 10:00–11:00», DEF-07G-02 закрыт.
+- **Открыто:** R1–R2 (fixtures по разрешению), R3 (automated evidence 192 unit и 23 emulator PASS ждёт решения владельца), финальное окно. Новое наблюдение OBS-07G-07 (P3): SPA-маршруты кешируются 1 час.
+
+CA-SEC-07G E13 (12 декабря) — final regression smoke, **READY_TO_CLOSE**:
+- **R1 — LIVE PASS:** guest Booking `booking_fbdf2ebe…` без оплаты, затем admin link к `staging-parent` / Alex. `guest_booking_linked` → `account / staging-parent`, `in_app`, delivered, не actor `staging-admin`.
+- **R2 — LIVE PASS · DEF-07G-01 CLOSED:** Course B `course_cded2c0a…` с одним Course Day 27.12 и guest Enrollment `enrollment_eaa7…`. Obligations не созданы, новых dead letter и `INVALID_RECIPIENT` нет.
+- **R3 — WAIVER + AUTOMATED EVIDENCE:** 192 unit, 23 emulator, 31 authorization и 1 worker regression PASS. Course C и финансовые операции не выполнялись.
+- **Целостность E9–E12, deployment consistency, IAM, Rules, Indexes, Scheduler, Production — без изменений.** Новых финансовых эффектов нет.
+- **Финальное окно `13:21:54Z`–`13:51:54Z` — PASS:** 0 ERROR, 0 5xx, 0 4xx, 0 PERMISSION_DENIED, Eventarc 204, новых dead letter 0.
+- Новое наблюдение OBS-07G-08 (P3): «undefinedЛ» в карточке synthetic Instructor. Не проверялось: `guest_course_enrollment_confirmed` после оплаты (вне объёма).
+
+CA-SEC-07G E14 (12 декабря) — final closure:
+- **R1 self-service `link_guest_booking_to_account` (#241) — WAIVER + AUTOMATED EVIDENCE ACCEPTED.** На `b55ed27f`: 2/2 целевых тестов и 120/120 в 3 файлах. Проверены recipient `{account, linkAccountId}` / in_app, отказ без proof, `forbidden` для другого actor, idempotent replay, отсутствие денежных эффектов. Не LIVE SMOKE PASS, UI отсутствует. Уточнено: admin link адресовал Account и до #241.
+- **R1 expiration — LIVE PASS (read-only):** `expire_guest_reservation` от scheduler на `-00054-pej` в `14:08:10Z`, Booking `cancelled / reservation_expired`. Outbox, MonetaryEvent и AdminIssue 0, Payment без изменений, ошибок 0.
+- **Открытых обязательных критериев нет.** Backlog: OBS-01, OBS-07G-03…08 и отсутствующий self-service link UI.
+- **Статусы:** CA-SEC-07F DONE, CA-SEC-07G DONE, staging release ACCEPTED.
 
 Production rollout NOT AUTHORIZED.

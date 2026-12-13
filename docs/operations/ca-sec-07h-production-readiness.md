@@ -4,6 +4,8 @@
 
 12 декабря 2026. **Аудит PARTIAL · Production BLOCKED · rollout NOT AUTHORIZED.** PR #245 добавил локальный guard. Normal release блокирует переход с 55 Functions на прежних identities к 67 Functions с выделенными identities. Открыты IAM и LIVE-индекс чата, безопасный initial transition с rollback, приёмка кандидата и разрешение владельца. [Обновление CA-SEC-07H-02/03](ca-sec-07h-02-data-compatibility.md) подтверждает отсутствие канонических коммерческих обязательств в проверенном снимке и сокращает план выпуска. Три LIVE-курса старого формата, две pending obligations и одна непарная инструкторская ссылка остаются на решение владельца.
 
+13 декабря 2026. **04B Infrastructure configuration COMPLETE · Effective IAM acceptance PARTIAL.** Подтверждены две SA без пользовательских ключей, `CarveRuntimeAuth`, восемь исходных grants, 15 Run invoker grants и один LIVE-индекс READY. Владелец принял положительный прямой `actAs` на обеих SA только для подготовки. Результат Troubleshooter остаётся `UNKNOWN_INFO` по PAB. [Фактический журнал и effective IAM](ca-sec-07h-04b-cloud-preparation.md).
+
 ## 2. Audit scope
 
 Чтение Git/GitHub, Functions v2, Run services/revisions и IAM, Build, Registry, Scheduler, Eventarc, Firestore Admin, Storage, Rules, Hosting live и публичного build-info, Auth, Secret Manager metadata, Monitoring и Logging. Снимки последовательные, не атомарные. Права Troubleshooter ограничены. Нет подмены identity, чтения secret payload, полного обхода документов, объектных ACL, пользовательских сообщений или реальных smoke-операций. Даже чтение приложения может писать admission counters. Deploy, dry-run, создание fixtures, изменения IAM, данных и обработка очередей исключены.
@@ -88,9 +90,9 @@ CREATE HTTP — chatMessagesStream, mutateChatMessage, protectedImages, queryCha
 
 ## 10. IAM and infrastructure readiness
 
-В I.iam Editor у Compute default, App Engine default и 782358732601@cloudservices.gserviceaccount.com. Один user Owner, нет parent в project GET. Compute также project run.invoker и eventarc.eventReceiver, accessor на секрете. Старый Cloud Build SA имеет builds.builder, не обслуживает текущие 55 builds. Firebase Admin SDK имеет auth.admin, storage.admin и tokenCreator, Pub/Sub agent также tokenCreator. Остальные service agents перечислены в I.iam. Не удалять роли по одному снимку. Локальные policies трёх SA без bindings. Оператор testIamPermissions получил actAs/setIamPolicy на этих SA, getAccessToken не возвращён. Фактический будущий deploy principal не назначен. Troubleshooter Compute для БД, secret, bucket, AR, IAM вернул 403. Deny, org constraints, inherited/effective и impersonation полностью не доказаны. Доступ к payload не проверять. Staging manifest нельзя применять напрямую.
+На исходном снимке I.iam Editor у Compute default, App Engine default и 782358732601@cloudservices.gserviceaccount.com. Один user Owner, нет parent в project GET. Compute также project run.invoker и eventarc.eventReceiver, accessor на секрете. Старый Cloud Build SA имеет builds.builder, не обслуживает текущие 55 builds. Firebase Admin SDK имеет auth.admin, storage.admin и tokenCreator, Pub/Sub agent также tokenCreator. Остальные service agents перечислены в I.iam. Не удалять роли по одному снимку. Локальные policies трёх прежних SA без bindings. На исходном снимке оператор testIamPermissions получил actAs/setIamPolicy на этих SA, getAccessToken не возвращён. Troubleshooter Compute для БД, secret, bucket, AR, IAM вернул 403. Для текущего deploy principal и результатов по выделенным SA см. [04B](ca-sec-07h-04b-cloud-preparation.md).
 
-Предложение для отдельного разрешения. R = carve-functions-runtime@ski-school-8f3ca.iam.gserviceaccount.com, B = carve-functions-build@ski-school-8f3ca.iam.gserviceaccount.com. Обе SA и custom role отсутствуют. Перед каждой строкой — свежая policy с etag, исключить параллельный deploy, сохранить только согласованный delta. Откат — только добавленные членства на том же ресурсе при новом сравнении etag, после отвязки зависимостей. Никаких замен policy целиком.
+Ниже исходная матрица подготовки. R = carve-functions-runtime@ski-school-8f3ca.iam.gserviceaccount.com, B = carve-functions-build@ski-school-8f3ca.iam.gserviceaccount.com. Перед каждой записью требуется свежая policy с etag и сохранение остальных bindings. Откат снимает только согласованные добавленные членства после проверки зависимостей и актуальной policy. [Состояние каждой операции 04B](ca-sec-07h-04b-cloud-preparation.md#mutation-ledger).
 
 | Предлагаемая мутация | Причина и радиус | До и проверка | Обратная операция |
 |---|---|---|---|
@@ -261,15 +263,14 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 
 | Блокер | Условие закрытия |
 | --- | --- |
-| Production identities и effective IAM | Scoped grants, service agents, deploy/recovery principals и воспроизводимое effective evidence по [плану 07H-04](ca-sec-07h-04-cloud-operations.md). |
-| Индекс chat homework | Единственный обязательный LIVE индекс `verified_chat_messages` в READY. |
+| Production effective IAM acceptance | Для всех 15 существующих Run services подтверждён `run.routes.invoke`. До rollout остаются PAB для `actAs`, service agents и D, а также resource-specific проверки Firestore и другие диагностические ограничения. См. [матрицу 04B и механизм закрытия](ca-sec-07h-04b-cloud-preparation.md). |
 | Первый переход и rollback | Проверенный scoped CREATE/PATCH, политики invoker для 12 новых сервисов, сохранение Eventarc transport без recreation, Scheduler OIDC и исполнимое восстановление по свежему baseline. |
 | Release approval | Приёмка утверждённого кандидата, evidence для guard и отдельное разрешение на rollout. Включение `carve.academy` требует устранения HOST_MISMATCH / OWNERSHIP_MISSING. |
 
 ## 22. Owner decisions required
 
-До облачной подготовки назначить deploy/recovery principals и утвердить scope IAM и индекса. Перед rollout повторить ограниченную проверку коммерческих обязательств. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Сам rollout и аварийные мутации требуют отдельного разрешения.
+Владелец утвердил ограниченный scope IAM и LIVE-индекса для 04B и назначил deploy principal. Для выпуска требуется назначенный recovery principal и отдельное разрешение. На 04B ограниченные агрегаты подтвердили прежнее отсутствие канонических коммерческих обязательств. Перед rollout повторить эту проверку. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Аварийные мутации требуют отдельного разрешения.
 
 ## 23. Final readiness verdict
 
-**LOCAL IMPLEMENTATION: READY_TO_COMMIT · Production BLOCKED · rollout NOT AUTHORIZED.** Локальный initial guard, read-only refresh и итог повторной проверки описаны в [07H-04 и 07H-04A](ca-sec-07h-04-production-preparation.md). Миграция по проверенному снимку не требуется. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных мутаций не было. Следующий шаг — отдельное согласование [подготовки IAM и LIVE-индекса](ca-sec-07h-04-cloud-operations.md).
+**04A MERGED · Infrastructure configuration COMPLETE · Effective IAM acceptance PARTIAL · Production readiness BLOCKED · rollout NOT AUTHORIZED.** Initial guard принят в PR #247. [Отчёт 04B](ca-sec-07h-04b-cloud-preparation.md) фиксирует 27 записей A–D, F и G, отсутствие SA-level grant на E и итоговую сверку baseline. LIVE-индекс `CICAgJil_p8K` в состоянии `READY`, 69 прежних индексов сохранены, TEST delta 0. Миграция по проверенному снимку не требуется. AUTHENTICATED WORKFLOW: NOT VERIFIED. CA-SEC-07H-05 — Release candidate acceptance, включая открытые IAM-проверки до отдельного допуска к rollout.

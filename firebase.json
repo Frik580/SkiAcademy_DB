@@ -15,7 +15,7 @@
                                          "*.local"
                                      ],
                           "predeploy":  [
-                                            "npm run check:staging-functions-deploy",
+                                            "node scripts/stagingFunctionsDeploy.cjs --check-predeploy",
                                             "npm --prefix \"$RESOURCE_DIR\" run build"
                                         ]
                       }

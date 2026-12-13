@@ -16,6 +16,7 @@ import config from '../../firebase.json';
 import graph from '../../docs/operations/ca-sec-07h-graph.json';
 import stage from '../../docs/operations/ca-sec-07h-stage.json';
 import prod from '../../docs/operations/ca-sec-07h-prod.json';
+import infra from '../../docs/operations/ca-sec-07h-infra.json';
 
 const require = createRequire(import.meta.url);
 const {
@@ -25,6 +26,13 @@ const {
   nameOf,
 } = require('../../scripts/productionFunctions.cjs');
 const { createGuard, checkPredeploy } = require('../../scripts/stagingFunctionsDeploy.cjs');
+const {
+  addInvoker,
+  invokerPlan,
+  oldRuntime,
+  oldBuilder,
+  verifyInvoker,
+} = require('../../scripts/productionInitial.cjs');
 // Keep cold SDK loading out of individual test deadlines, regardless of test order.
 const gcf = require('firebase-tools/lib/gcp/cloudfunctionsv2');
 const { Fabricator } = require('firebase-tools/lib/deploy/functions/release/fabricator');
@@ -273,6 +281,394 @@ describe('production release entrypoints', () => {
   });
 });
 
+function initialFixture() {
+  const f = fixture();
+  const a = Object.assign(f.approval, {
+    mode: 'initial',
+    identityMigration: { oldRuntime, oldBuilder, runtime, builder },
+    invokers: invokerPlan(),
+    evidence: { ...f.approval.evidence, initialInfrastructure: { ...proof } },
+    baseline: {
+      ...f.approval.baseline,
+      projectIamEtag: 'approved-etag',
+      events: Object.fromEntries(
+        infra.event.triggers.map((event) => [
+          event.destination.cloudFunction.split('/').at(-1),
+          { name: event.name, uid: event.uid, transport: event.transport },
+        ])
+      ),
+      jobs: Object.fromEntries(
+        infra.jobs.jobs.map((job) => [
+          job.name.split('/firebase-schedule-')[1].replace('-' + region, ''),
+          { userUpdateTime: '2026-11-17T21:22:45Z', audience: job.httpTarget.uri },
+        ])
+      ),
+    },
+  });
+  for (const id of manifest.initialCreates) {
+    a.operations[id] = 'CREATE';
+    delete a.baseline.functions[id];
+    if (functions[id as keyof typeof functions].type === 'eventarc')
+      a.managed[id] = 'eventarc:CREATE';
+  }
+  for (const old of Object.values(a.baseline.functions))
+    Object.assign(old, { updateTime: '2026-11-17T21:22:45Z' });
+  return { ...f, approval: a };
+}
+
+describe('initial production transition', () => {
+  it('accepts only the approved 55 PATCH and 12 CREATE through the full entrypoint', async () => {
+    const f = initialFixture();
+    expect(Object.values(f.approval.operations).filter((op) => op === 'PATCH')).toHaveLength(55);
+    expect(Object.values(f.approval.operations).filter((op) => op === 'CREATE')).toHaveLength(12);
+    expect((await f.run()).verified).toBe(true);
+    expect(f.calls.filter((call) => call.includes('scripts/productionFunctions.cjs'))).toHaveLength(
+      1
+    );
+    expect(f.calls.indexOf('check:functions')).toBeLessThan(
+      f.calls.indexOf('firebase deploy --project prod --only firestore:rules')
+    );
+  });
+
+  it.each(['missing', 'wrong scope', 'DELETE', 'RECREATE', 'public signal', 'identity', 'expired'])(
+    'rejects %s before build or deployment',
+    async (fault) => {
+      const f = initialFixture();
+      const a = f.approval;
+      if (fault === 'missing') a.evidence.initialInfrastructure.status = 'UNKNOWN';
+      if (fault === 'wrong scope') a.scope = 'functions';
+      if (['DELETE', 'RECREATE'].includes(fault)) a.operations.bookingChatMedia = fault;
+      if (fault === 'public signal') a.invokers.syncClientUserSignal.member = 'allUsers';
+      if (fault === 'identity') a.identityMigration.oldRuntime = runtime;
+      if (fault === 'expired') a.expiresAt = '2020-01-01';
+      expect((await f.run()).exitCode).toBe(1);
+      expect(f.spawnDeploy).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([
+    'partial PATCH',
+    'partial CREATE',
+    'invoker',
+    'IAM delta',
+    'Eventarc',
+    'Scheduler',
+    'builder',
+    'runtime',
+  ])('stops before Rules on %s and requires a fresh baseline', async (fault) => {
+    const f = initialFixture();
+    const failuresInChild = ['partial PATCH', 'partial CREATE', 'invoker', 'IAM delta'].includes(
+      fault
+    );
+    if (failuresInChild) {
+      f.spawnDeploy.mockImplementation((cmd) => ({
+        status: Number(cmd.includes('productionFunctions')),
+      }));
+    }
+    f.liveGate.mockImplementation((_a, _r, phase, ...rest: unknown[]) => {
+      if (phase !== 'functions') return;
+      Object.assign(rest[0] as object, {
+        changed: [fault === 'partial CREATE' ? 'chatMessagesStream' : 'bookingChatMedia'],
+      });
+      throw new Error(fault);
+    });
+    const result = await f.run();
+    expect(result.report.status).toBe(
+      failuresInChild ? 'PARTIAL_DEPLOYMENT' : 'VERIFICATION_FAILED'
+    );
+    expect(result.report.next).toContain('fresh approval');
+    expect(f.spawnDeploy.mock.calls.at(-1)?.[0]).toContain('productionFunctions');
+  });
+
+  it('checks the legacy identities in initial mode and rejects a partially converted baseline', () => {
+    const { approval } = initialFixture();
+    const id = 'bookingChatMedia';
+    const name = nameOf(id);
+    const existing = {
+      name,
+      environment: 'GEN_2',
+      state: 'ACTIVE',
+      updateTime: '2026-11-17T21:22:45Z',
+      serviceConfig: {
+        revision: approval.baseline.functions[id].revision,
+        serviceAccountEmail: oldRuntime,
+      },
+      buildConfig: { serviceAccount: oldBuilder },
+    };
+    const policy = makePolicy(approval);
+    expect(() => policy.existing(existing, name)).not.toThrow();
+    expect(() =>
+      policy.existing({ ...existing, buildConfig: { serviceAccount: builder } }, name)
+    ).toThrow('baseline drift');
+    expect(() => makePolicy({ ...approval, mode: 'normal' }).existing(existing, name)).toThrow(
+      'baseline drift'
+    );
+  });
+});
+
+describe('initial invoker policy', () => {
+  const check = (valid: boolean, message: string) => {
+    if (!valid) throw new Error(message);
+  };
+  it.each(manifest.initialCreates)(
+    'adds exactly the approved binding for %s and preserves conditions',
+    async (id) => {
+      const delta = invokerPlan()[id];
+      const run = { name: delta.service };
+      const existing = {
+        etag: 'before',
+        version: 3,
+        bindings: [
+          {
+            role: 'roles/run.viewer',
+            members: ['user:viewer@example.test'],
+            condition: { expression: 'true', title: 'existing' },
+          },
+        ],
+      };
+      const inspect = vi.fn().mockResolvedValueOnce({ run, policy: existing });
+      const send = vi.fn(async (_service, policy) => {
+        inspect.mockResolvedValueOnce({
+          run,
+          policy: { ...policy, etag: 'after', bindings: [...policy.bindings].reverse() },
+        });
+      });
+      await addInvoker(delta, inspect, send, check, () => {});
+      expect(send).toHaveBeenCalledExactlyOnceWith(delta.service, {
+        ...existing,
+        bindings: [...existing.bindings, { role: 'roles/run.invoker', members: [delta.member] }],
+      });
+    }
+  );
+
+  it('refuses a public Eventarc grant, a missing etag and disabled IAM', () => {
+    const delta = invokerPlan().syncClientUserSignal;
+    const run = { name: delta.service };
+    expect(() =>
+      verifyInvoker(
+        run,
+        {
+          etag: '123',
+          bindings: [{ role: 'roles/run.invoker', members: ['allUsers', delta.member] }],
+        },
+        delta.member,
+        true,
+        check
+      )
+    ).toThrow('public');
+    expect(() => verifyInvoker(run, {}, delta.member, false, check)).toThrow('etag');
+    expect(() =>
+      verifyInvoker(
+        { ...run, invokerIamDisabled: true },
+        { etag: '123' },
+        delta.member,
+        false,
+        check
+      )
+    ).toThrow('enforcement');
+  });
+
+  it('stops on a concurrent modification or unexpected policy delta', async () => {
+    const delta = invokerPlan().protectedImages;
+    const run = { name: delta.service };
+    const inspect = vi
+      .fn()
+      .mockResolvedValueOnce({ run, policy: { etag: 'before' } })
+      .mockResolvedValueOnce({
+        run,
+        policy: {
+          etag: 'after',
+          bindings: [
+            { role: delta.role, members: [delta.member] },
+            { role: 'roles/run.viewer', members: ['user:unexpected@example.test'] },
+          ],
+        },
+      });
+    const send = vi.fn();
+    await expect(addInvoker(delta, inspect, send, check, () => {})).rejects.toThrow(
+      'unexpected IAM delta'
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const conflict = vi.fn().mockRejectedValue(new Error('etag conflict'));
+    await expect(
+      addInvoker(
+        delta,
+        vi.fn().mockResolvedValue({ run, policy: { etag: 'before' } }),
+        conflict,
+        check,
+        () => {}
+      )
+    ).rejects.toThrow('etag conflict');
+    expect(conflict).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler and invoker deltas', async () => {
+  const { approval } = initialFixture();
+  const { Client } = require('firebase-tools/lib/apiv2');
+  const scheduler = require('firebase-tools/lib/gcp/cloudscheduler');
+  const run = require('firebase-tools/lib/gcp/run');
+  const originals = {
+    request: Client.prototype.request,
+    upload: gcf.generateUploadUrl,
+    resolve: require('firebase-tools/lib/deploy/functions/build').resolveBackend,
+    createJob: scheduler.createOrReplaceJob,
+    deleteJob: scheduler.deleteJob,
+    createInvoker: run.setInvokerCreate,
+    updateInvoker: run.setInvokerUpdate,
+  };
+  const source = { object: 'release.zip', bucket: 'gcf-v2-sources-' + number + '-' + region };
+  const jobs = new Map();
+  const policies = new Map();
+  type Wire = {
+    method: string;
+    path: string;
+    body?: Record<string, unknown>;
+    queryParams?: Record<string, string>;
+  };
+  const sent = vi.fn(async ({ path, method, body }: Wire) => {
+    const name = path.slice(1).split(':')[0];
+    if (jobs.has(name)) {
+      if (method === 'PATCH') jobs.set(name, { ...jobs.get(name), ...body });
+      return { body: jobs.get(name) };
+    }
+    if (path.endsWith(':getIamPolicy')) return { body: policies.get(name) ?? { etag: 'read' } };
+    if (path.endsWith(':setIamPolicy')) {
+      policies.set(name, { ...(body?.policy as object), etag: 'written' });
+      return { body: policies.get(name) };
+    }
+    return { body: { name } };
+  });
+  const policy = makePolicy(approval);
+  try {
+    Client.prototype.request = sent;
+    gcf.generateUploadUrl = async () => ({
+      storageSource: source,
+      uploadUrl: 'https://storage.googleapis.com/upload',
+    });
+    policy.install();
+    await gcf.generateUploadUrl(project, region);
+    for (const id of [
+      ...Object.keys(approval.baseline.jobs),
+      ...manifest.initialCreates,
+    ] as (keyof typeof functions)[]) {
+      const spec = functions[id];
+      const eventTrigger =
+        'document' in spec
+          ? {
+              eventType: spec.eventType,
+              triggerRegion: 'eur3',
+              serviceAccountEmail: runtime,
+              retryPolicy: 'RETRY_POLICY_RETRY',
+              eventFilters: [
+                { attribute: 'namespace', value: '(default)' },
+                { attribute: 'database', value: '(default)' },
+                { attribute: 'document', operator: 'match-path-pattern', value: spec.document },
+              ],
+            }
+          : undefined;
+      policy.payload(
+        {
+          name: nameOf(id),
+          eventTrigger,
+          labels: {
+            commit_sha: sha,
+            commit_dirty: 'false',
+            'deployment-scheduled': String(spec.type === 'scheduler'),
+          },
+          serviceConfig: {
+            ...manifest.profiles[spec.profile],
+            serviceAccountEmail: runtime,
+            secretEnvironmentVariables: spec.secret ? [manifest.secret] : [],
+          },
+          buildConfig: {
+            entryPoint: id,
+            runtime: manifest.node,
+            source: { storageSource: source },
+          },
+        },
+        approval.operations[id] === 'CREATE' ? 'create' : 'update'
+      );
+      const service =
+        'projects/' + project + '/locations/' + region + '/services/' + id.toLowerCase();
+      if ('schedule' in spec) {
+        const job = {
+          name:
+            'projects/' +
+            project +
+            '/locations/' +
+            region +
+            '/jobs/firebase-schedule-' +
+            id +
+            '-' +
+            region,
+          schedule: spec.schedule,
+          timeZone: spec.timeZone,
+          attemptDeadline: '180s',
+          httpTarget: {
+            uri: spec.uri,
+            httpMethod: 'POST',
+            oidcToken: { serviceAccountEmail: oldRuntime, audience: spec.uri },
+          },
+        };
+        jobs.set(job.name, {
+          ...job,
+          state: 'ENABLED',
+          userUpdateTime: approval.baseline.jobs[id].userUpdateTime,
+        });
+        await scheduler.createOrReplaceJob({
+          ...job,
+          httpTarget: { ...job.httpTarget, oidcToken: { serviceAccountEmail: runtime } },
+        });
+        await run.setInvokerUpdate(project, service, [runtime]);
+      } else if (spec.type === 'http') {
+        await run.setInvokerCreate(project, service, ['public']);
+      }
+    }
+    expect(sent).not.toHaveBeenCalled();
+    await expect(
+      run.setInvokerCreate(project, approval.invokers.syncClientUserSignal.service, ['public'])
+    ).rejects.toThrow('unapproved CLI invoker operation');
+    const client = new Client({ urlPrefix: 'https://run.googleapis.com', apiVersion: 'v2' });
+    expect(() => client.request({ method: 'POST', path: '/unapproved:setIamPolicy' })).toThrow(
+      'unapproved infrastructure write'
+    );
+    await policy.afterVerify();
+    const writes = sent.mock.calls.map(([wire]) => wire).filter((wire) => wire.method !== 'GET');
+    expect(writes.filter((wire) => wire.method === 'PATCH')).toHaveLength(7);
+    for (const job of jobs.values()) {
+      expect(job.httpTarget.oidcToken).toEqual({
+        serviceAccountEmail: runtime,
+        audience: job.httpTarget.uri,
+      });
+    }
+    const iam = writes.filter((wire) => wire.method === 'POST');
+    expect(iam).toHaveLength(12);
+    for (const delta of Object.values(invokerPlan()) as { service: string; member: string }[]) {
+      expect(iam).toContainEqual({
+        method: 'POST',
+        path: '/' + delta.service + ':setIamPolicy',
+        body: {
+          policy: {
+            etag: 'read',
+            version: 3,
+            bindings: [{ role: 'roles/run.invoker', members: [delta.member] }],
+          },
+          updateMask: 'bindings,etag',
+        },
+      });
+    }
+  } finally {
+    Client.prototype.request = originals.request;
+    gcf.generateUploadUrl = originals.upload;
+    require('firebase-tools/lib/deploy/functions/build').resolveBackend = originals.resolve;
+    scheduler.createOrReplaceJob = originals.createJob;
+    scheduler.deleteJob = originals.deleteJob;
+    run.setInvokerCreate = originals.createInvoker;
+    run.setInvokerUpdate = originals.updateInvoker;
+  }
+});
+
 describe('production manifest and pinned Firebase boundaries', () => {
   it('matches the audited 67, 55+12 and disjoint proposed waves', () => {
     expect(ids).toEqual(Object.keys(stage));
@@ -421,9 +817,15 @@ describe('production manifest and pinned Firebase boundaries', () => {
 });
 
 describe('metadata gates with mocked read-only APIs', () => {
-  const exercise = async (fault: string, scope: Scope = 'full') => {
-    const f = fixture(scope);
+  const exercise = async (fault: string, scope: Scope = 'full', transitioning = false) => {
+    const f = transitioning ? initialFixture() : fixture(scope);
     const a = f.approval;
+    const initialBaseline = transitioning ? initialFixture().approval.baseline : undefined;
+    const identity = transitioning ? oldRuntime : runtime;
+    const publicServices = manifest.initialCreates
+      .filter((id) => functions[id].type === 'http')
+      .map((id) => '/services/' + id.toLowerCase() + ':getIamPolicy');
+    const database = 'projects/' + project + '/databases/(default)';
     if (fault === 'signal-create') {
       a.operations.syncClientUserSignal = 'CREATE';
       a.managed.syncClientUserSignal = 'eventarc:CREATE';
@@ -469,6 +871,28 @@ describe('metadata gates with mocked read-only APIs', () => {
         case 'secretmanager':
           return { state: fault === 'secret' ? 'DISABLED' : 'ENABLED' };
         case 'firestore':
+          if (path === 'v1/' + database)
+            return {
+              name: database,
+              locationId: 'eur3',
+              pointInTimeRecoveryEnablement: 'POINT_IN_TIME_RECOVERY_ENABLED',
+              deleteProtectionState: 'DELETE_PROTECTION_ENABLED',
+              earliestVersionTime: new Date(Date.now() - 86400000).toISOString(),
+            };
+          if (path.includes('/backups'))
+            return {
+              backups:
+                fault === 'backup'
+                  ? []
+                  : [
+                      {
+                        database,
+                        state: 'READY',
+                        snapshotTime: new Date(Date.now() - 3600000).toISOString(),
+                        expireTime: new Date(Date.now() + 3600000).toISOString(),
+                      },
+                    ],
+            };
           return {
             indexes:
               fault === 'missing-live'
@@ -505,11 +929,15 @@ describe('metadata gates with mocked read-only APIs', () => {
                   schedule: fault === 'job' ? 'every minute' : x.schedule,
                   timeZone: x.timeZone,
                   state: 'ENABLED',
+                  userUpdateTime: initialBaseline?.jobs[id]?.userUpdateTime,
                   attemptDeadline: '180s',
                   httpTarget: {
                     uri: x.uri,
                     httpMethod: 'POST',
-                    oidcToken: { serviceAccountEmail: runtime },
+                    oidcToken: {
+                      serviceAccountEmail: fault === 'legacy scheduler' ? oldRuntime : identity,
+                      ...(transitioning && { audience: x.uri }),
+                    },
                   },
                 },
               ];
@@ -519,13 +947,15 @@ describe('metadata gates with mocked read-only APIs', () => {
           return {
             triggers: ids.flatMap((id) => {
               const x = functions[id];
-              if (!('document' in x)) return [];
+              if (!('document' in x) || (transitioning && a.operations[id] === 'CREATE')) return [];
               return [
                 {
                   name: 'projects/' + project + '/locations/eur3/triggers/' + id,
-                  serviceAccount: runtime,
+                  serviceAccount: identity,
                   destination: { cloudFunction: nameOf(id) },
                   transport: { pubsub: { topic: 'projects/' + project + '/topics/t' } },
+                  ...initialBaseline?.events[id],
+                  ...(fault === 'trigger replacement' && { uid: 'wrong' }),
                   eventFilters: [
                     { attribute: 'type', value: x.eventType },
                     { attribute: 'database', value: '(default)' },
@@ -550,11 +980,16 @@ describe('metadata gates with mocked read-only APIs', () => {
                   name: nameOf(id),
                   state: 'ACTIVE',
                   environment: 'GEN_2',
+                  updateTime: '2026-11-17T21:22:45Z',
                   buildConfig: {
                     entryPoint: id,
                     runtime: 'nodejs22',
                     serviceAccount:
-                      fault === 'compute' ? prod.bookingChatMedia.serviceAccount : builder,
+                      transitioning && fault !== 'builder'
+                        ? oldBuilder
+                        : fault === 'compute'
+                          ? prod.bookingChatMedia.serviceAccount
+                          : builder,
                   },
                   labels: {
                     commit_sha: sha,
@@ -563,7 +998,9 @@ describe('metadata gates with mocked read-only APIs', () => {
                   },
                   serviceConfig: {
                     ...manifest.profiles[x.profile],
-                    serviceAccountEmail: runtime,
+                    ...(transitioning &&
+                      id === 'optimizeImage' && { maxInstanceRequestConcurrency: 80 }),
+                    serviceAccountEmail: identity,
                     revision: fault === 'revision' ? 'changed' : a.baseline.functions[id]?.revision,
                     secretEnvironmentVariables: x.secret ? [manifest.secret] : [],
                   },
@@ -571,7 +1008,13 @@ describe('metadata gates with mocked read-only APIs', () => {
                     'document' in x
                       ? {
                           eventType: x.eventType,
-                          serviceAccountEmail: runtime,
+                          serviceAccountEmail: identity,
+                          trigger:
+                            initialBaseline?.events[id]?.name ??
+                            'projects/' + project + '/locations/eur3/triggers/' + id,
+                          pubsubTopic:
+                            initialBaseline?.events[id]?.transport.pubsub.topic ??
+                            'projects/' + project + '/topics/t',
                           triggerRegion: 'eur3',
                           retryPolicy: 'RETRY_POLICY_RETRY',
                           eventFilters: [
@@ -588,13 +1031,41 @@ describe('metadata gates with mocked read-only APIs', () => {
                 };
               }),
           };
+        case 'run':
+          return path.includes(':getIamPolicy')
+            ? {
+                etag: 'service-policy',
+                bindings: [
+                  {
+                    role: 'roles/run.invoker',
+                    members: [
+                      fault === 'public managed service' ||
+                      (publicServices.some((service) => path.includes(service)) &&
+                        fault !== 'missing public invoker')
+                        ? 'allUsers'
+                        : 'serviceAccount:' + runtime,
+                    ],
+                  },
+                ],
+              }
+            : { name: path.slice(3) };
         default:
           throw new Error('unmocked API');
       }
     });
     const result = await runReleaseCommand(f.script.split(' '), {
       ...f.options,
-      production: { ...f.options.production, liveGate, reader: () => ({ get, principal: 'test' }) },
+      production: {
+        ...f.options.production,
+        liveGate,
+        reader: () => ({
+          get,
+          principal: 'test',
+          projectPolicy: () => ({
+            etag: fault === 'IAM drift' ? 'changed' : initialBaseline?.projectIamEtag,
+          }),
+        }),
+      },
       spawnDeploy: f.spawnDeploy.mockReturnValue({ status: 1 }),
     });
     return { result, f };
@@ -634,10 +1105,42 @@ describe('metadata gates with mocked read-only APIs', () => {
     const { result } = await exercise('');
     expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });
   });
+  it.each(['hosting', 'rules', 'full'] as const)(
+    'blocks %s when the initial managed transition is incomplete',
+    async (scope) => {
+      for (const fault of [
+        'missing public invoker',
+        'legacy scheduler',
+        'public managed service',
+      ]) {
+        const { result, f } = await exercise(fault, scope);
+        expect(result.report.status).toBe('PRECONDITION_FAILED');
+        expect(f.spawnDeploy).not.toHaveBeenCalled();
+      }
+    }
+  );
+  it('accepts the exact initial legacy fleet with project IAM and managed service prerequisites', async () => {
+    const { result } = await exercise('', 'full', true);
+    expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });
+  });
+  it.each([
+    'backup',
+    'index',
+    'builder',
+    'job',
+    'trigger replacement',
+    'public managed service',
+    'IAM drift',
+  ])('rejects initial %s before the first build', async (fault) => {
+    const { result, f } = await exercise(fault, 'full', true);
+    expect(result.report.status).toBe('PRECONDITION_FAILED');
+    expect(f.spawnDeploy).not.toHaveBeenCalled();
+  });
 });
 
 it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writes without a network client', async () => {
   const scheduler = require('firebase-tools/lib/gcp/cloudscheduler');
+  const run = require('firebase-tools/lib/gcp/run');
   const build = require('firebase-tools/lib/deploy/functions/build');
   const { Client } = require('firebase-tools/lib/apiv2');
   const originals = {
@@ -646,6 +1149,7 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
     generate: gcf.generateUploadUrl,
     remove: scheduler.deleteJob,
     send: scheduler.createOrReplaceJob,
+    updateInvoker: run.setInvokerUpdate,
   };
   const source = {
     object: 'release.zip',
@@ -654,6 +1158,8 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
   const a = fixture().approval;
   const first = 'bookingChatMedia';
   const second = 'chatMessagesStream';
+  const scheduled = 'scheduledExpireGuestLessonReservations';
+  const service = `projects/${project}/locations/${region}/services/${scheduled.toLowerCase()}`;
   a.operations[first] = 'CREATE';
   delete a.baseline.functions[first];
   const policy = makePolicy(a);
@@ -661,9 +1167,22 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
   const approved = new Map([
     [nameOf(first), 'create'],
     [nameOf(second), 'update'],
+    [nameOf(scheduled), 'update'],
   ]);
   try {
-    const request = vi.fn();
+    const request = vi.fn(async ({ path }) => ({
+      body: path.endsWith(':getIamPolicy')
+        ? {
+            etag: 'policy',
+            bindings: [
+              {
+                role: 'roles/run.invoker',
+                members: ['serviceAccount:' + runtime, 'serviceAccount:' + oldRuntime],
+              },
+            ],
+          }
+        : { name: service },
+    }));
     Client.prototype.request = request;
     gcf.generateUploadUrl = async () => ({
       storageSource: source,
@@ -677,11 +1196,15 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
     await build.resolveBackend();
     expect(resolved).toMatchObject({ serviceAccount: runtime, timeoutSeconds: 60 });
     await gcf.generateUploadUrl(project, region);
-    for (const id of [first, second] as const) {
+    for (const id of [first, second, scheduled] as const) {
       const spec = functions[id];
       const fn = {
         name: nameOf(id),
-        labels: { commit_sha: sha, commit_dirty: 'false' },
+        labels: {
+          commit_sha: sha,
+          commit_dirty: 'false',
+          ...(id === scheduled && { 'deployment-scheduled': 'true' }),
+        },
         serviceConfig: {
           ...manifest.profiles[spec.profile],
           serviceAccountEmail: runtime,
@@ -720,12 +1243,16 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
     expect(() => client.post('/target:setIamPolicy', {})).toThrow();
     expect(() => scheduler.deleteJob('job')).toThrow();
     expect(request).not.toHaveBeenCalled();
+    await expect(run.setInvokerUpdate(project, service, [runtime])).resolves.toBeUndefined();
+    expect(request.mock.calls).toHaveLength(2);
+    expect(request.mock.calls.every(([options]) => options.method === 'GET')).toBe(true);
   } finally {
     Client.prototype.request = originals.request;
     gcf.generateUploadUrl = originals.generate;
     build.resolveBackend = originals.resolve;
     scheduler.deleteJob = originals.remove;
     scheduler.createOrReplaceJob = originals.send;
+    run.setInvokerUpdate = originals.updateInvoker;
   }
 });
 

@@ -1,5 +1,14 @@
 const { isDeepStrictEqual: equal } = require('node:util');
 const manifest = require('./productionIdentity.json');
+const {
+  addInvoker,
+  verifyInvoker,
+  oldRuntime,
+  oldBuilder,
+  serviceOf,
+  jobOf,
+  runtimeMember,
+} = require('./productionInitial.cjs');
 const { project, number, runtime, builder, region, functions } = manifest;
 const parent = `projects/${project}/locations/${region}`;
 const nameOf = (id) => `${parent}/functions/${id}`;
@@ -8,7 +17,7 @@ function check(ok, reason) {
   if (!ok) throw new Error('Production guard: ' + reason);
 }
 
-function checkJob(job, id) {
+function checkJob(job, id, identity = runtime, audience = job.httpTarget?.oidcToken?.audience) {
   const spec = functions[id];
   check(
     spec?.type === 'scheduler' &&
@@ -19,12 +28,16 @@ function checkJob(job, id) {
       !job.retryConfig &&
       job.httpTarget?.uri?.replace(/\/$/, '') === spec.uri.replace(/\/$/, '') &&
       job.httpTarget.httpMethod === 'POST' &&
-      equal(job.httpTarget.oidcToken, { serviceAccountEmail: runtime }),
+      (audience == null || audience === spec.uri) &&
+      equal(job.httpTarget.oidcToken, {
+        serviceAccountEmail: identity,
+        ...(audience == null ? {} : { audience }),
+      }),
     'Scheduler drift ' + id
   );
 }
 
-function checkConfig(fn, id, sha) {
+function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
   const spec = functions[id];
   const config = fn.serviceConfig;
   const build = fn.buildConfig;
@@ -33,7 +46,7 @@ function checkConfig(fn, id, sha) {
       fn.name === nameOf(id) &&
       build.runtime === manifest.node &&
       build.entryPoint === id &&
-      config.serviceAccountEmail === runtime &&
+      config.serviceAccountEmail === identity &&
       fn.labels?.commit_sha === sha &&
       fn.labels.commit_dirty === 'false',
     'identity/provenance ' + id
@@ -41,7 +54,15 @@ function checkConfig(fn, id, sha) {
   const profile = manifest.profiles[spec.profile];
   for (const [key, value] of Object.entries(profile)) {
     const actual = config[key] ?? (key === 'ingressSettings' ? 'ALLOW_ALL' : undefined);
-    check(actual === value, id + ' ' + key);
+    // The audited legacy optimizer serves with concurrency 80. The candidate uses 4.
+    const expected =
+      live &&
+      identity === oldRuntime &&
+      id === 'optimizeImage' &&
+      key === 'maxInstanceRequestConcurrency'
+        ? 80
+        : value;
+    check(actual === expected, id + ' ' + key);
   }
   check(
     !config.minInstanceCount &&
@@ -67,10 +88,11 @@ function checkConfig(fn, id, sha) {
   if (spec.type !== 'eventarc') return check(!event, 'unexpected Eventarc ' + id);
   check(
     event?.eventType === spec.eventType &&
-      event.serviceAccountEmail === runtime &&
+      event.serviceAccountEmail === identity &&
       event.triggerRegion === manifest.eventRegion &&
       !event.channel &&
-      !event.pubsubTopic &&
+      (!event.pubsubTopic ||
+        (live && event.pubsubTopic.startsWith(`projects/${project}/topics/`))) &&
       event.retryPolicy === 'RETRY_POLICY_RETRY' &&
       event.eventFilters?.length === 3 &&
       ['database', 'namespace', 'document'].every((attribute) =>
@@ -88,28 +110,42 @@ function checkConfig(fn, id, sha) {
 
 function makePolicy(approval, readRevision) {
   const { operations, baseline, sha } = approval;
+  const initial = approval.mode === 'initial';
   const attempted = new Set();
+  const cliInvokers = new Set();
+  const cliJobs = new Set();
   let source;
+  let finishInitial;
+  const active = () => {
+    if (initial) check(Date.parse(approval.expiresAt) > Date.now(), 'initial approval expired');
+  };
+  const existing = (fn, name) => {
+    const id = name.split('/').at(-1);
+    check(
+      name === nameOf(id) &&
+        baseline.functions[id] &&
+        fn?.name === name &&
+        fn.environment === 'GEN_2' &&
+        fn.state === 'ACTIVE' &&
+        fn.serviceConfig?.revision === baseline.functions[id].revision &&
+        (!initial || fn.updateTime === baseline.functions[id].updateTime) &&
+        fn.buildConfig?.serviceAccount === (initial ? oldBuilder : builder) &&
+        fn.serviceConfig?.serviceAccountEmail === (initial ? oldRuntime : runtime),
+      'baseline drift ' + id
+    );
+  };
   const validateBaseline = (current) => {
     check(current.size === Object.keys(baseline.functions).length, 'fleet size changed');
-    for (const [name, fn] of current) {
-      const id = name.split('/').at(-1);
-      check(
-        name === nameOf(id) &&
-          baseline.functions[id] &&
-          fn.environment === 'GEN_2' &&
-          fn.state === 'ACTIVE' &&
-          fn.serviceConfig.revision === baseline.functions[id].revision &&
-          fn.buildConfig.serviceAccount === builder &&
-          fn.serviceConfig.serviceAccountEmail === runtime,
-        'baseline drift ' + id
-      );
-    }
+    for (const [name, fn] of current) existing(fn, name);
   };
   return {
     project,
     number,
     baseline: validateBaseline,
+    existing,
+    async afterVerify() {
+      if (initial) await finishInitial();
+    },
     endpoint(endpoint, operation) {
       const id = endpoint.id;
       const spec = functions[id];
@@ -125,6 +161,7 @@ function makePolicy(approval, readRevision) {
       check(
         !endpoint.taskQueueTrigger &&
           !endpoint.blockingTrigger &&
+          !endpoint.dataConnectGraphqlTrigger &&
           !endpoint.vpc &&
           (spec.type === 'scheduler'
             ? endpoint.scheduleTrigger?.schedule === spec.schedule &&
@@ -133,6 +170,15 @@ function makePolicy(approval, readRevision) {
             : !endpoint.scheduleTrigger),
         'trigger ' + id
       );
+      if (initial && operations[id] === 'CREATE' && spec.type === 'http') {
+        check(
+          ['chatMessagesStream', 'protectedImages'].includes(id)
+            ? endpoint.httpsTrigger &&
+                (!endpoint.httpsTrigger.invoker || equal(endpoint.httpsTrigger.invoker, ['public']))
+            : endpoint.callableTrigger && !endpoint.httpsTrigger,
+          'initial HTTP trigger contract ' + id
+        );
+      }
       checkConfig(
         require('firebase-tools/lib/gcp/cloudfunctionsv2').functionFromEndpoint(endpoint),
         id,
@@ -153,6 +199,7 @@ function makePolicy(approval, readRevision) {
       );
     },
     payload(fn, operation) {
+      active();
       const id = fn.name.split('/').at(-1);
       check(
         operations[id] === (operation === 'create' ? 'CREATE' : 'PATCH') && !attempted.has(id),
@@ -180,7 +227,7 @@ function makePolicy(approval, readRevision) {
     },
     async revision(fn, run, build) {
       const id = fn.name.split('/').at(-1);
-      checkConfig(fn, id, sha);
+      checkConfig(fn, id, sha, { live: true });
       const revision = fn.serviceConfig.revision;
       check(
         (operations[id] === 'SKIP') === (baseline.functions[id]?.revision === revision),
@@ -233,6 +280,7 @@ function makePolicy(approval, readRevision) {
         const host = new URL(this.opts.urlPrefix).hostname;
         const path = options.path;
         if (!['GET', 'HEAD', 'OPTIONS'].includes(options.method)) {
+          active();
           check(
             !/:(setIamPolicy|enable|batchEnable|generateServiceIdentity)/i.test(path) &&
               options.method !== 'DELETE' &&
@@ -243,6 +291,7 @@ function makePolicy(approval, readRevision) {
             'unapproved infrastructure write ' + host
           );
           if (host === 'cloudscheduler.googleapis.com') {
+            check(!initial, 'initial Scheduler write must use the OIDC transition');
             const id = ids.find(
               (key) =>
                 options.body?.name === parent + '/jobs/firebase-schedule-' + key + '-' + region
@@ -303,7 +352,118 @@ function makePolicy(approval, readRevision) {
         );
         check(attempted.has(id), 'unapproved Scheduler change');
         checkJob(job, id);
+        if (initial) {
+          check(!cliJobs.has(id), 'duplicate Scheduler operation ' + id);
+          cliJobs.add(id);
+          return Promise.resolve();
+        }
         return send(job);
+      };
+      const run = require('firebase-tools/lib/gcp/run');
+      const admin = new Client({
+        urlPrefix: 'https://run.googleapis.com',
+        apiVersion: 'v2',
+        auth: true,
+      });
+      const inspect = async (service) => {
+        const { body: state } = await admin.get('/' + service);
+        check(state.name === service, 'unexpected Cloud Run service ' + service);
+        const { body: policy } = await admin.get('/' + service + ':getIamPolicy', {
+          queryParams: { 'options.requestedPolicyVersion': '3' },
+        });
+        return { run: state, policy };
+      };
+      for (const [method, type, members] of [
+        ['setInvokerCreate', 'http', ['public']],
+        ['setInvokerUpdate', 'scheduler', [runtime]],
+      ]) {
+        if (!initial && method === 'setInvokerCreate') continue;
+        const original = run[method];
+        run[method] = async (target, service, invoker) => {
+          const id = ids.find(
+            (key) =>
+              service === serviceOf(key) ||
+              service === serviceOf(key).replace('projects/' + project, 'projects/' + number)
+          );
+          if (!initial && functions[id]?.type !== 'scheduler') {
+            return original(target, service, invoker);
+          }
+          check(
+            target === project &&
+              functions[id]?.type === type &&
+              attempted.has(id) &&
+              operations[id] === (type === 'http' ? 'CREATE' : 'PATCH') &&
+              equal(invoker, members) &&
+              !cliInvokers.has(id),
+            'unapproved CLI invoker operation ' + service
+          );
+          if (!initial) {
+            const { run: state, policy } = await inspect(serviceOf(id));
+            verifyInvoker(state, policy, runtimeMember, true, check);
+          }
+          cliInvokers.add(id);
+        };
+      }
+      if (!initial) return;
+      const jobs = new Client({
+        urlPrefix: 'https://cloudscheduler.googleapis.com',
+        apiVersion: 'v1',
+        auth: true,
+      });
+      finishInitial = async () => {
+        const scheduled = ids.filter((id) => functions[id].type === 'scheduler');
+        check(
+          cliJobs.size === scheduled.length &&
+            [
+              ...scheduled,
+              ...manifest.initialCreates.filter((id) => functions[id].type === 'http'),
+            ].every((id) => cliInvokers.has(id)),
+          'incomplete managed CLI operations'
+        );
+        for (const id of scheduled) {
+          const path = '/' + jobOf(id);
+          const { body: old } = await jobs.get(path);
+          const approved = baseline.jobs[id];
+          check(
+            old.state === 'ENABLED' && old.userUpdateTime === approved.userUpdateTime,
+            'Scheduler baseline drift ' + id
+          );
+          checkJob(old, id, oldRuntime, approved.audience ?? null);
+          const httpTarget = {
+            ...old.httpTarget,
+            oidcToken: { ...old.httpTarget.oidcToken, serviceAccountEmail: runtime },
+          };
+          active();
+          await request.call(jobs, {
+            method: 'PATCH',
+            path,
+            queryParams: { updateMask: 'httpTarget' },
+            body: { httpTarget },
+          });
+          const { body: current } = await jobs.get(path);
+          checkJob(current, id, runtime, approved.audience ?? null);
+          check(
+            current.state === old.state && equal(current.httpTarget, httpTarget),
+            'unexpected Scheduler delta ' + id
+          );
+        }
+        for (const id of [...manifest.initialCreates].sort(
+          (a, b) => Number(functions[a].type === 'http') - Number(functions[b].type === 'http')
+        )) {
+          const delta = approval.invokers[id];
+          await addInvoker(
+            delta,
+            inspect,
+            (service, policy) =>
+              request.call(admin, {
+                method: 'POST',
+                path: '/' + service + ':setIamPolicy',
+                body: { policy, updateMask: 'bindings,etag' },
+              }),
+            check,
+            active
+          );
+        }
       };
     },
   };

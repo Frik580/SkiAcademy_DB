@@ -1,12 +1,14 @@
 // Keep Firebase's discovery, packaging, triggers and release flow. Guard its pinned Gen 2 write boundary.
 const { setTimeout: wait } = require('node:timers/promises');
-const { FirebaseError } = require('firebase-tools/lib/error');
 
 const CLI_VERSION = '15.34.1';
 const STAGE = 'ski-school-staging';
 const GUARDED_RELEASE = 'CARVE_STAGING_FUNCTIONS_GUARD';
 function requireCondition(condition, message) {
-  if (!condition) throw new FirebaseError(`Functions deploy guard: ${message}`);
+  if (!condition) {
+    const { FirebaseError } = require('firebase-tools/lib/error');
+    throw new FirebaseError(`Functions deploy guard: ${message}`);
+  }
 }
 function createGuard(policy) {
   const PROJECT = policy?.project ?? STAGE;
@@ -75,6 +77,8 @@ function createGuard(policy) {
       );
       if (operation === 'create') {
         requireCondition(!existing.has(name), `${name} already exists; CREATE blocked`);
+      } else if (policy?.existing) {
+        policy.existing(existing.get(name), name);
       } else {
         verifyConfiguration(existing.get(name), name);
       }
@@ -274,6 +278,7 @@ function createGuard(policy) {
             );
           }
           await verifyAfterDeploy(activePlan, listFunctions, { readBuild, readRun }, pause);
+          await policy?.afterVerify?.();
           console.log(
             `Functions identities verified: ${attempted.size} deployments; ${activePlan.size - attempted.size} unchanged configurations.`
           );
@@ -308,14 +313,17 @@ function createGuard(policy) {
 }
 
 function checkPredeploy(env) {
-  requireCondition(env.GCLOUD_PROJECT, 'Firebase predeploy did not provide the project ID');
+  function requireMarker(condition, message) {
+    if (!condition) throw new Error(`Functions deploy guard: ${message}`);
+  }
+  requireMarker(env.GCLOUD_PROJECT, 'Firebase predeploy did not provide the project ID');
   if (env.GCLOUD_PROJECT === STAGE) {
-    requireCondition(
+    requireMarker(
       env[GUARDED_RELEASE] === CLI_VERSION,
       'use the guarded staging Functions release'
     );
   } else if (env.GCLOUD_PROJECT === 'ski-school-8f3ca') {
-    requireCondition(
+    requireMarker(
       env.CARVE_PRODUCTION_FUNCTIONS_GUARD === CLI_VERSION,
       'use the guarded production Functions release'
     );
@@ -333,7 +341,12 @@ function functionsSelector(args) {
 
 function main() {
   if (process.argv.length === 3 && process.argv[2] === '--check-predeploy') {
-    checkPredeploy(process.env);
+    try {
+      checkPredeploy(process.env);
+    } catch (error) {
+      console.error(error.message);
+      process.exitCode = 1;
+    }
     return;
   }
   const only = functionsSelector(process.argv.slice(2));

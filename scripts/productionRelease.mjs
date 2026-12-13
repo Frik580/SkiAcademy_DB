@@ -12,6 +12,7 @@ import {
   parseHostingBuildInfo,
 } from './deploymentProvenance.mjs';
 import guard from './productionFunctions.cjs';
+import initial from './productionInitial.cjs';
 import manifest from './productionIdentity.json' with { type: 'json' };
 
 const require = createRequire(import.meta.url);
@@ -46,6 +47,7 @@ export function readApproval(env) {
   if (approval.phases?.includes('functions')) keys.push('iam');
   if (Object.values(approval.operations ?? {}).includes('CREATE'))
     keys.push('newFunctionsRollback');
+  if (approval.mode === 'initial') keys.push('initialInfrastructure');
   for (const key of keys) {
     const proof = approval.evidence?.[key];
     const file = readFileSync(join(dirname(env.CARVE_PRODUCTION_APPROVAL), key + '.json'));
@@ -70,6 +72,14 @@ export function readApproval(env) {
           record.effective === 'PASS',
         'incomplete IAM evidence'
       );
+    if (key === 'initialInfrastructure')
+      check(
+        record.manifestHash === approval.manifestHash &&
+          equal(record.identityMigration, approval.identityMigration) &&
+          equal(record.managed, approval.managed) &&
+          equal(record.invokers, approval.invokers),
+        'unbound initial infrastructure evidence'
+      );
   }
   return approval;
 }
@@ -93,7 +103,10 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
       a.environment === 'production' &&
       a.scope === scope &&
       Object.hasOwn(resources, scope) &&
-      a.mode === 'normal',
+      (a.mode === 'normal' ||
+        (a.mode === 'initial' &&
+          scope === 'full' &&
+          a.evidence?.initialInfrastructure?.status === 'PASS')),
     'wrong target, scope or blocked initial transition'
   );
   check(
@@ -118,7 +131,7 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
       config.functions[0].source === 'functions' &&
       config.functions[0].codebase === 'default' &&
       equal(config.functions[0].predeploy, [
-        'npm run check:staging-functions-deploy',
+        'node scripts/stagingFunctionsDeploy.cjs --check-predeploy',
         'npm --prefix "$RESOURCE_DIR" run build',
       ]) &&
       !config.functions[0].postdeploy &&
@@ -164,6 +177,14 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
 
 export function validatePlan(a, now = Date.now()) {
   const { phases, baseline, operations, evidence, scope } = a;
+  if (a.mode === 'initial') {
+    initial.validateInitial(a, check);
+    check(
+      evidence.initialInfrastructure?.status === 'PASS' &&
+        /^[a-f0-9]{64}$/.test(evidence.initialInfrastructure.digest),
+      'missing initial infrastructure evidence'
+    );
+  }
   check(
     Array.isArray(phases) &&
       equal([...phases].sort(), [...resources[scope]].sort()) &&
@@ -253,23 +274,30 @@ export async function productionReader() {
   const account = require('firebase-tools/lib/auth').selectAccount(undefined, process.cwd());
   check(account?.user?.email && !process.env.FIREBASE_TOKEN, 'explicit Firebase user required');
   await require('firebase-tools/lib/requireAuth').requireAuth({ ...account, project });
-  const get = async (service, path, latestOnly = false) => {
+  const get = async (service, path, allowPage = false) => {
     try {
       const client = new Client({
         urlPrefix: 'https://' + service + '.googleapis.com',
         auth: true,
       });
       const { body } = await client.get('/' + path);
-      check(
-        (latestOnly || !body.nextPageToken) && !body.unreachable?.length,
-        'incomplete response'
-      );
+      check((allowPage || !body.nextPageToken) && !body.unreachable?.length, 'incomplete response');
       return body;
     } catch {
       throw new Error('Missing or incomplete evidence ' + service + ' ' + path.split('?')[0]);
     }
   };
-  return { get, principal: account.user.email };
+  const projectPolicy = async () => {
+    const client = new Client({
+      urlPrefix: 'https://cloudresourcemanager.googleapis.com',
+      auth: true,
+    });
+    const { body } = await client.post('/v1/projects/' + project + ':getIamPolicy', {
+      options: { requestedPolicyVersion: 3 },
+    });
+    return body;
+  };
+  return { get, projectPolicy, principal: account.user.email };
 }
 
 async function hostingVersions(get) {
@@ -300,8 +328,34 @@ async function ruleVersions(get) {
   return versions;
 }
 
-async function infrastructure(get, a, after) {
+async function infrastructure(get, a, after, current) {
   const prefix = 'projects/' + project;
+  if (a.mode === 'initial' && !after) {
+    const database = prefix + '/databases/(default)';
+    const db = await get('firestore', 'v1/' + database);
+    check(
+      db.name === database &&
+        db.locationId === manifest.eventRegion &&
+        db.pointInTimeRecoveryEnablement === 'POINT_IN_TIME_RECOVERY_ENABLED' &&
+        db.deleteProtectionState === 'DELETE_PROTECTION_ENABLED' &&
+        Date.parse(db.earliestVersionTime) < Date.now(),
+      'Production PITR or delete protection unavailable'
+    );
+    const { backups } = await get(
+      'firestore',
+      'v1/' + prefix + '/locations/' + manifest.eventRegion + '/backups?pageSize=50'
+    );
+    check(
+      backups?.some(
+        (b) =>
+          b.database === database &&
+          b.state === 'READY' &&
+          Date.parse(b.snapshotTime) >= Date.now() - 48 * 3600000 &&
+          Date.parse(b.expireTime) > Date.parse(a.expiresAt)
+      ),
+      'missing recent READY backup'
+    );
+  }
   const accounts = [runtime, builder.split('/').at(-1)];
   for (const email of accounts) {
     const sa = await get('iam', 'v1/' + prefix + '/serviceAccounts/' + email);
@@ -309,7 +363,9 @@ async function infrastructure(get, a, after) {
   }
   const role = await get('iam', 'v1/' + manifest.role.name);
   check(
-    !role.deleted && equal(role.includedPermissions?.sort(), [...manifest.role.permissions].sort()),
+    !role.deleted &&
+      role.stage !== 'DISABLED' &&
+      equal(role.includedPermissions?.sort(), [...manifest.role.permissions].sort()),
     'CarveRuntimeAuth'
   );
   const version = await get(
@@ -317,9 +373,10 @@ async function infrastructure(get, a, after) {
     'v1/' + prefix + '/secrets/' + manifest.secret.secret + '/versions/' + manifest.secret.version
   );
   check(version.state === 'ENABLED', 'missing secret version');
+  // This Firestore endpoint accepts only the default page size.
   const indexes = await get(
     'firestore',
-    'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes?pageSize=100'
+    'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes'
   );
   const indexNames = indexes.indexes.map((x) => x.name).sort();
   check(
@@ -340,7 +397,14 @@ async function infrastructure(get, a, after) {
       ),
     'LIVE index not READY or unexpected index delta'
   );
+  await managedInfrastructure(get, a, after, current);
+}
+
+async function managedInfrastructure(get, a, after, current) {
+  const prefix = 'projects/' + project;
+  const transitioning = a.mode === 'initial';
   const active = ids.filter((id) => after || a.operations[id] !== 'CREATE');
+  const invokers = transitioning ? a.invokers : initial.invokerPlan();
   const jobs =
     (await get('cloudscheduler', 'v1/' + prefix + '/locations/' + region + '/jobs?pageSize=100'))
       .jobs ?? [];
@@ -353,16 +417,27 @@ async function infrastructure(get, a, after) {
   );
   for (const id of active) {
     const spec = functions[id];
+    const identity = transitioning && !after ? initial.oldRuntime : runtime;
     if (spec.type === 'scheduler') {
       const job = jobs.find((j) => j.name.endsWith('/firebase-schedule-' + id + '-' + region));
       check(job?.state === 'ENABLED', 'inactive Scheduler ' + id);
-      checkJob(job, id);
+      checkJob(
+        job,
+        id,
+        identity,
+        transitioning ? (a.baseline.jobs[id].audience ?? null) : undefined
+      );
+      if (transitioning && !after)
+        check(
+          job.userUpdateTime === a.baseline.jobs[id].userUpdateTime,
+          'Scheduler baseline drift ' + id
+        );
     }
     if (spec.type === 'eventarc') {
       const event = events.find((x) => x.destination?.cloudFunction === nameOf(id));
       check(
         event?.name?.startsWith(prefix + '/locations/' + manifest.eventRegion + '/triggers/') &&
-          event.serviceAccount === runtime &&
+          event.serviceAccount === identity &&
           event.transport?.pubsub?.topic?.startsWith(prefix + '/topics/') &&
           event.eventFilters.length === 4 &&
           event.eventFilters.every(
@@ -375,6 +450,38 @@ async function infrastructure(get, a, after) {
             type: spec.eventType,
           }),
         'Eventarc drift ' + id
+      );
+      if (transitioning && a.operations[id] !== 'CREATE') {
+        const old = a.baseline.events[id];
+        check(
+          event.name === old.name && event.uid === old.uid && equal(event.transport, old.transport),
+          'Eventarc replacement ' + id
+        );
+      }
+      if (transitioning || invokers[id]) {
+        const fnEvent = current.get(nameOf(id))?.eventTrigger;
+        check(
+          fnEvent?.trigger === event.name &&
+            fnEvent.pubsubTopic === event.transport.pubsub.topic &&
+            fnEvent.serviceAccountEmail === identity,
+          'Function and Eventarc route mismatch ' + id
+        );
+      }
+    }
+    if (spec.type !== 'http' || invokers[id]) {
+      const service = initial.serviceOf(id);
+      const run = await get('run', 'v2/' + service);
+      const policy = await get(
+        'run',
+        'v2/' + service + ':getIamPolicy?options.requestedPolicyVersion=3'
+      );
+      check(run.name === service, 'unexpected Cloud Run service ' + id);
+      initial.verifyInvoker(
+        run,
+        policy,
+        invokers[id]?.member ?? initial.runtimeMember,
+        true,
+        check
       );
     }
   }
@@ -419,6 +526,10 @@ export async function liveGate(a, reader, phase, report) {
   const includesFunctions = a.phases.includes('functions');
   if (!includesFunctions && phase) return;
   if (includesFunctions) check(principal === a.evidence.iam.principal, 'wrong IAM principal');
+  if (a.mode === 'initial') {
+    const iam = await reader.projectPolicy();
+    check(iam.etag === a.baseline.projectIamEtag, 'project IAM baseline changed');
+  }
 
   const inventory = await get(
     'cloudfunctions',
@@ -426,7 +537,7 @@ export async function liveGate(a, reader, phase, report) {
   );
   const current = new Map(inventory.functions.map((fn) => [fn.name, fn]));
   check(current.size === inventory.functions.length, 'duplicate Function');
-  if (!phase) {
+  if (!phase && a.mode !== 'initial') {
     // No normal release can substitute for the initial change of identities.
     check(
       current.size > 0 &&
@@ -442,6 +553,7 @@ export async function liveGate(a, reader, phase, report) {
         current.size === ids.length && ids.every((id) => current.has(nameOf(id))),
         'initial fleet transition required'
       );
+      await managedInfrastructure(get, a, false, current);
       return;
     }
     // The pinned CLI attempts an IAM write *after* creating HTTP/callable or scheduled services.
@@ -461,13 +573,16 @@ export async function liveGate(a, reader, phase, report) {
         current.has(nameOf(id)) &&
         current.get(nameOf(id)).serviceConfig.revision !== a.baseline.functions[id]?.revision
     );
-  await infrastructure(get, a, !!phase);
+  await infrastructure(get, a, !!phase, current);
   const policy = guard.makePolicy(a, (name) => get('run', 'v2/' + name));
   if (!phase) {
     policy.baseline(current);
     for (const fn of current.values()) {
       const id = fn.name.split('/').at(-1);
-      guard.checkConfig(fn, id, a.baseline.functions[id].sha);
+      guard.checkConfig(fn, id, a.baseline.functions[id].sha, {
+        identity: a.mode === 'initial' ? initial.oldRuntime : runtime,
+        live: true,
+      });
     }
   } else {
     const { createGuard } = require('./stagingFunctionsDeploy.cjs');

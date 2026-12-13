@@ -2,7 +2,7 @@
 
 ## 1. Executive summary
 
-12 декабря 2026, снимки с 15:16 UTC. **Аудит PARTIAL · Production BLOCKED · rollout NOT AUTHORIZED.** Главные препятствия — Production обходит identity guard, целевых identities нет, отсутствует LIVE-индекс чата, не доказана совместимость смешанных версий и обратимость смены Eventarc. Обнаружены LIVE-запись курса без revision и две pending obligations. Их влияние требует проверки до открытия окна. Доказанных P0 по результатам аудита нет.
+12 декабря 2026. **Аудит PARTIAL · Production BLOCKED · rollout NOT AUTHORIZED.** PR #245 добавил локальный guard. Normal release блокирует переход с 55 Functions на прежних identities к 67 Functions с выделенными identities. Открыты IAM и LIVE-индекс чата, безопасный initial transition с rollback, приёмка кандидата и разрешение владельца. [Обновление CA-SEC-07H-02/03](ca-sec-07h-02-data-compatibility.md) подтверждает отсутствие канонических коммерческих обязательств в проверенном снимке и сокращает план выпуска. Три LIVE-курса старого формата, две pending obligations и одна непарная инструкторская ссылка остаются на решение владельца.
 
 ## 2. Audit scope
 
@@ -66,7 +66,7 @@ G.exports[n].roots связывает объявления index.ts через �
 
 | Component | Production state | Target state | Required action | Dependencies | Risk | Evidence |
 |---|---|---|---|---|---|---|
-| Functions | 55 | 67 | PATCH всех P, CREATE S минус P по G.wave | guard, IAM, индекс | P1 | P/S/G |
+| Functions | 55 | 67 | 55 PATCH, 12 CREATE по §16 | guard, IAM, индекс | P1 | P/S/G |
 | 03/04 | до #210 | guest proof, instructor binding, private projections, dispatcher с запретом неизвестных команд | сменить обработчики и клиент | связи и replay | P1 | commandPolicies, instructorIdentity |
 | 05B | старые прямые пути | scoped reads, LIVE/TEST isolation, protected media | обе Rules и клиент | signals, chat | P1 | §12 |
 | 06A/B | старые загрузки | проверка MIME и байтов, квоты Account | bookingChatMedia, protectedImages, клиент | Storage, Firestore | P2 | 06A/B |
@@ -105,6 +105,8 @@ Editor removal, снятие Compute project invoker и оптимизация A
 
 ## 11. Data compatibility
 
+Актуальный инвентарь и выводы опубликованы в [07H-02/03](ca-sec-07h-02-data-compatibility.md#production-inventory). Таблица ниже сохраняет исходный снимок 15:16 UTC.
+
 Каталог корневых имён I.collections не раскрывает subcollections. Дополнительно проекции до пяти документов на группу (без имён, ID, контактов или содержимого), только наличие технических полей. Нерепрезентативная выборка, не сертификат совместимости. Статус относится к конкретной проверяемой несовместимости.
 
 | Область | Evidence / статус | Последствие и проверка до допуска |
@@ -136,7 +138,7 @@ Editor removal, снятие Compute project invoker и оптимизация A
 | новые / новые / старые | старые обходные пути ещё открыты, безопасность не принята |
 | новые / новые / новые | целевое, принято на S с исключениями, требуется проверка P |
 
-Отдельно испытать окно между двумя Rules и между сайтами. Условия — проверенное ограничение writes и старых сессий, порядок из §16, rehearsal всех переходов на изолированной среде. Одно объявление maintenance не блокирует SDK. Технический механизм ограничения всего трафика в этом аудите не подтверждён.
+Для сокращённого выпуска подтвердить переход Functions → Firestore Rules → Storage Rules → Hosting и согласовать действия при частичном результате или обращении со старой вкладки. Границы проверки приведены в [07H-02/03](ca-sec-07h-02-data-compatibility.md#ca-sec-07h-03--начальный-переход-и-полный-выпуск).
 
 ## 13. Financial integrity
 
@@ -168,9 +170,9 @@ Scheduler — scheduledExpireGuestLessonReservations 11.12 06:42:12Z без HTTP
 
 ## 15. Deploy Guard readiness
 
-**CA-SEC-07H-01 · LOCAL IMPLEMENTATION READY_TO_COMMIT · PRODUCTION LIVE READINESS BLOCKED.** [Guard, manifest и будущие prerequisites](ca-sec-07h-01-production-deploy-guard.md) подключены к существующему release runner. Full больше не выполняет общий deploy, Functions и Firestore Rules проходят preflight, оба Hosting синхронизируются после проверки primary. Для текущих 55 Compute deployment заблокирован. Проверки с mocks не подтверждают live IAM, новые revisions или допустимость порядка перехода. Production readiness BLOCKED, rollout NOT AUTHORIZED.
+**CA-SEC-07H-01 · LOCAL DONE · PRODUCTION LIVE READINESS BLOCKED.** [Guard и manifest](ca-sec-07h-01-production-deploy-guard.md) влиты через #245. Release runner выполняет preflight и отдельные фазы, Hosting clone идёт после проверки primary. Для текущих 55 Compute normal deployment заблокирован. Live IAM, новые revisions и wire-контракт перехода требуют отдельного подтверждения.
 
-Local Completion Review подтвердил на firebase-tools 15.34.1 с подменой API, что две onRequest и четыре onCall после CREATE запрашивают запись Run IAM для allUsers. Для шести новых Firestore signals Fabricator не назначает invoker. До перехода нужны отдельное решение о допустимом IAM diff, подготовка R/B и proof для project permissions, а после появления каждого сервиса — проверка фактической политики и доставки. Все 12 initialCreates закрыты для CREATE через normal, включая частично переведённый fleet. Initial остаётся заблокированным. Порядок волн не утверждён. См. [матрицу и условия будущей проверки](ca-sec-07h-01-production-deploy-guard.md#local-completion-review).
+Local Completion Review подтвердил на firebase-tools 15.34.1 с подменой API, что две onRequest и четыре onCall после CREATE запрашивают запись Run IAM для allUsers. Для шести новых Firestore signals Fabricator не назначает invoker. До перехода нужны отдельное решение о допустимом IAM diff, подготовка R/B и proof для project permissions, а после появления каждого сервиса — проверка фактической политики и доставки. Все 12 initialCreates закрыты для CREATE через normal, включая частично переведённый fleet. Initial остаётся заблокированным. Актуальный порядок приведён в §16. См. [матрицу и условия будущей проверки](ca-sec-07h-01-production-deploy-guard.md#local-completion-review).
 
 Обязательные live-критерии включают сверку Cloud Build source generation и digest, ревизий, трафика и IAM delta. Локально сверяются утверждённый SHA, чистота checkout, сгенерированный и скомпилированный provenance, метки и доступные сведения Build/Run. Независимой криптографической аттестации нет. Статусы §20 и §23 по Production остаются в силе.
 
@@ -185,25 +187,9 @@ Local Completion Review подтвердил на firebase-tools 15.34.1 с по
 
 ## 16. Rollout plan
 
-Только после отдельной авторизации. N — подготовка без переключения пользователей, U — возможное влияние, W — согласованное окно, A — отдельное разрешение на мутации. Каждую волну G выполнять по одной Function в лексикографическом порядке внутри номера, без одновременных LRO. Между целями — §15.3, при первом отклонении не выдавать следующую операцию. Если зависимости требуют иной порядок, заново согласовать manifest.
+Действует [сокращённый план 07H-02/03](ca-sec-07h-02-data-compatibility.md#ca-sec-07h-03--начальный-переход-и-полный-выпуск). Отдельно согласовать подготовку IAM и одного LIVE-индекса, затем начальный backend transition на 67 Functions (55 PATCH, 12 CREATE). После проверки identities, Eventarc и Scheduler выполнить утверждённый `npm run deploy:prod:full`. Пять волн из предварительного аудита сняты. Из снимка G использовать inventory и карту зависимостей.
 
-| Шаг | Компоненты и действие | Условие | Проверка | Stop | Откат |
-|---|---|---|---|---|---|
-| 0 N | повторить P/S/I/C/M, проверить checkout, releases, очереди, backup и сохранность всех revisions | закрыты §21, rehearsal rollback и блокировки | сравнение с утверждённым snapshot, назначены operator и recovery | drift или нет restore evidence | отменить окно |
-| 1 A/U | §10 создать identities и scoped grants, проверить secret v1, Auth, env | отдельный IAM diff и подтверждённый guard | allow и deny, проба сборки на S | Editor fallback, неверный scope | обратные delta §10 |
-| 2 A/N | один индекс §12 | одобрение стоимости | READY, 69 исходных сохранены | ошибка или BUILDING | ждать, не удалять |
-| 3 W/A | ограничить старых клиентов и writes согласованным механизмом, зафиксировать in-flight, jobs и leases | доказано покрытие прямого SDK, внешних вызовов и background | контроль активности, план сохранения событий | конкурирующие записи, просроченные обязательства без разбора | отменить переход, открыть проверенный baseline |
-| 4 W | G.wave 1 queryLessonPricingSettingsReadModel PATCH | снимок и обратимый canary | успешное чтение и все identity gates | любой drift | §17 R1 |
-| 5 W | wave 2, 8 PATCH + 6 CREATE Eventarc | invoker и отсутствие replacement доказаны | 14 destinations, без разрыва доставки и дублирования | recreation, новые 403, backlog | R1/R2 |
-| 6 W | wave 3, 7 scheduled PATCH и OIDC | проверены due work и compatibility | сверка 7 URI, расписаний и естественных тиков | сбой auth или work | R1/R2 |
-| 7 W | wave 4, 37 целей чтения, media и других HTTP | consumers готовы | options, secret refs, scope, proxy, SSE | нарушение изоляции, 5xx | R1/R2 |
-| 8 W | wave 5, 8 командных и административных целей | финансовый контроль включён | 67/67, сравнить IAM и очереди | расхождение, unknown outcome | R1/R2/R5 |
-| 9 W | отдельно Firestore Rules, затем Storage Rules, только соответствующие releases | gateways готовы, старые вкладки изолированы | оба hashes и проверки разрешённых/запрещённых путей | неожиданный deny или allow | R3, держать окно |
-| 10 W | primary Hosting, verify, clone, verify | Rules и backend приняты | два build-info и headers | partial или другой SHA | R4 |
-| 11 W/U | §18, затем контролируемое открытие | обязательные проверки пройдены | §19, Scheduler и Eventarc | thresholds | R1–R5 по затронутой поверхности |
-| 12 U | минимум 30 мин после последней операции, затем +24 ч | сохранён мониторинг | owner acceptance с исключениями | новый инцидент | заморозить расширение, incident owner |
-
-Порядок обусловлен готовностью потребителей до команд и закрытием старых write-path до открытия нового клиента. Если SDK и фоновые операции невозможно безопасно ограничить на переходе, окно не открывать. Zero downtime не доказан.
+Фазы full — Functions и их проверка, Firestore Rules, Storage Rules, Hosting primary и синхронизация второго сайта. После ошибки остановить дальнейшие фазы, сверить фактически изменившиеся ресурсы и применить §17 к затронутым поверхностям. Production deployment требует отдельной авторизации.
 
 ## 17. Rollback plan
 
@@ -273,22 +259,18 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 
 ## 21. Blockers
 
-| Приоритет и факт | Evidence и влияние | Решение | Код / infra | Блокирует |
-|---|---|---|---|---|
-| P0 не подтверждён | нет доказанного инцидента потери данных/денег в проверках | при сигнале §19 | по инциденту | при обнаружении |
-| P1 подтверждён | §15 локальный guard добавлен, live-контракт не доказан | production guard, wire tests и повторная приёмка | да / затем да | да |
-| P1 подтверждён + UNKNOWN | §10 нет R/B, Editor, effective IAM не доказан | scoped plan и независимый recovery, сверить потребителей | конфигурация / да | да |
-| P1 подтверждён | §12 нет LIVE индекса, homework query может отказать | один READY | нет / да | да |
-| P1 недостаток доказательств | §12,16,17 смешанные версии, Eventarc replacement, isolation и rollback новых целей | репетиция, проверка сохранения revisions и ограничений SDK | UNKNOWN / вероятно | да |
-| P1 риск совместимости | §11 LIVE course без revision, неизвестны связи и видимость, 2 pending | разобрать обезличенную форму, ownership и due, доказать финансовое наблюдение | UNKNOWN / сейчас нет | да до проверки |
-| P2 operational | §14 две Scheduler ошибки, возможна задержка expiry/outcomes | проверить причины, контроль тиков и owner disposition | UNKNOWN / нет сейчас | если повтор или не принят |
-| P2 остаточные | §20 waivers, §4 custom domain, ACL, App Check, §10 широкие роли | утвердить границы, проверить нужные URL и IAM | отдельно / отдельно | если входят в обязательный scope |
-| P3 наблюдение | §14 warning и прежний backlog, UI gap | отдельный backlog | нет в релизе / нет | нет |
+| Блокер | Условие закрытия |
+| --- | --- |
+| Production identities и effective IAM | Scoped grants, service agents, deploy/recovery principals и воспроизводимое effective evidence по [handoff 07H-04](ca-sec-07h-02-data-compatibility.md#ca-sec-07h-04--подготовка-инфраструктуры). |
+| Индекс chat homework | Единственный обязательный LIVE индекс `verified_chat_messages` в READY. |
+| Первый переход и rollback | Проверенный scoped CREATE/PATCH, политики invoker для 12 новых сервисов, сохранение Eventarc transport без recreation, Scheduler OIDC и исполнимое восстановление по свежему baseline. |
+| Совместимость данных | Решение владельца по карточкам старого формата, старым уведомлениям и назначению LIVE Instructor. Назначение обязательного Instructor до открытия требует штатной двусторонней привязки. |
+| Release approval | Приёмка утверждённого кандидата, evidence для guard и отдельное разрешение на rollout. Включение `carve.academy` требует устранения HOST_MISMATCH / OWNERSHIP_MISSING. |
 
 ## 22. Owner decisions required
 
-Локальная работа по Production guard разрешена в рамках 07H-01. Следующие разрешения остаются отдельными. До подготовки — назначить deploy/recovery principals и согласовать точные IAM delta и один индекс. До окна — принять либо закрыть исключения §20, определить обслуживаемые домены, допустимый режим ограничения доступа и пороги. При необходимости исправить данные — отдельное решение после доказательства влияния. Сам rollout и аварийные полномочия требуют нового явного разрешения.
+До подготовки назначить deploy/recovery principals и утвердить scope IAM и индекса. До выпуска закрыть решения о текущих LIVE данных, обслуживаемых доменах и объёме функциональной приёмки. Сам rollout и аварийные мутации требуют отдельного разрешения.
 
 ## 23. Final readiness verdict
 
-**PARTIAL / BLOCKED.** Снимок и план подготовлены. Effective IAM, классификация legacy и pending, обратимость и функциональная готовность P не доказаны. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных изменений, секретных payload, финансовых операций, runtime edits, commit, push и PR не было. После локальной проверки 07H-01 следующий этап — CA-SEC-07H-02, оценка совместимости данных и pending work. Инфраструктурную подготовку не начинать.
+**PARTIAL · Production BLOCKED · rollout NOT AUTHORIZED.** Снимок данных и сокращённый план [07H-02/03](ca-sec-07h-02-data-compatibility.md) готовы. Миграция для первого выпуска по проверенным данным не требуется. Старые карточки, pending и инструкторская привязка требуют решения владельца. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных мутаций не было. Следующий этап — **CA-SEC-07H-04 Infrastructure preparation**, после отдельного допуска.

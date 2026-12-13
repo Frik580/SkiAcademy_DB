@@ -172,7 +172,7 @@ Scheduler — scheduledExpireGuestLessonReservations 11.12 06:42:12Z без HTTP
 
 **CA-SEC-07H-01 · LOCAL DONE · PRODUCTION LIVE READINESS BLOCKED.** [Guard и manifest](ca-sec-07h-01-production-deploy-guard.md) влиты через #245. Release runner выполняет preflight и отдельные фазы, Hosting clone идёт после проверки primary. Для текущих 55 Compute normal deployment заблокирован. Live IAM, новые revisions и wire-контракт перехода требуют отдельного подтверждения.
 
-Local Completion Review подтвердил на firebase-tools 15.34.1 с подменой API, что две onRequest и четыре onCall после CREATE запрашивают запись Run IAM для allUsers. Для шести новых Firestore signals Fabricator не назначает invoker. До перехода нужны отдельное решение о допустимом IAM diff, подготовка R/B и proof для project permissions, а после появления каждого сервиса — проверка фактической политики и доставки. Все 12 initialCreates закрыты для CREATE через normal, включая частично переведённый fleet. Initial остаётся заблокированным. Актуальный порядок приведён в §16. См. [матрицу и условия будущей проверки](ca-sec-07h-01-production-deploy-guard.md#local-completion-review).
+Local Completion Review подтвердил на firebase-tools 15.34.1 с подменой API, что две onRequest и четыре onCall после CREATE запрашивают запись Run IAM для allUsers. Для шести новых Firestore signals Fabricator не назначает invoker. До перехода нужны отдельное решение о допустимом IAM diff, подготовка R/B и proof для project permissions, а после появления каждого сервиса — проверка фактической политики и доставки. Все 12 initialCreates закрыты для CREATE через normal, включая частично переведённый fleet. В [07H-04](ca-sec-07h-04-production-preparation.md) подготовлен локальный initial mode с отдельным approval и контролируемыми IAM ADD для 12 точных Run services. Production допуск зависит от effective IAM, READY индекса, проверяемого managed rollback и согласованного окна. Актуальный порядок приведён в §16. См. [матрицу и условия будущей проверки](ca-sec-07h-01-production-deploy-guard.md#local-completion-review).
 
 Обязательные live-критерии включают сверку Cloud Build source generation и digest, ревизий, трафика и IAM delta. Локально сверяются утверждённый SHA, чистота checkout, сгенерированный и скомпилированный provenance, метки и доступные сведения Build/Run. Независимой криптографической аттестации нет. Статусы §20 и §23 по Production остаются в силе.
 
@@ -187,7 +187,7 @@ Local Completion Review подтвердил на firebase-tools 15.34.1 с по
 
 ## 16. Rollout plan
 
-Действует [сокращённый план 07H-02/03](ca-sec-07h-02-data-compatibility.md#ca-sec-07h-03--начальный-переход-и-полный-выпуск). Отдельно согласовать подготовку IAM и одного LIVE-индекса, затем начальный backend transition на 67 Functions (55 PATCH, 12 CREATE). После проверки identities, Eventarc и Scheduler выполнить утверждённый `npm run deploy:prod:full`. Пять волн из предварительного аудита сняты. Из снимка G использовать inventory и карту зависимостей.
+Действует [план 07H-04](ca-sec-07h-04-production-preparation.md) на основании [07H-02/03](ca-sec-07h-02-data-compatibility.md). Отдельно согласовать [подготовку IAM и одного LIVE-индекса](ca-sec-07h-04-cloud-operations.md). Первый `npm run deploy:prod:full` с initial approval начинает с одного scope 55 PATCH + 12 CREATE, проверяет identities, Eventarc и Scheduler, затем продолжает Rules и Hosting в том же запуске. Последующие releases используют normal approval.
 
 Фазы full — Functions и их проверка, Firestore Rules, Storage Rules, Hosting primary и синхронизация второго сайта. После ошибки остановить дальнейшие фазы, сверить фактически изменившиеся ресурсы и применить §17 к затронутым поверхностям. Production deployment требует отдельной авторизации.
 
@@ -261,16 +261,15 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 
 | Блокер | Условие закрытия |
 | --- | --- |
-| Production identities и effective IAM | Scoped grants, service agents, deploy/recovery principals и воспроизводимое effective evidence по [handoff 07H-04](ca-sec-07h-02-data-compatibility.md#ca-sec-07h-04--подготовка-инфраструктуры). |
+| Production identities и effective IAM | Scoped grants, service agents, deploy/recovery principals и воспроизводимое effective evidence по [плану 07H-04](ca-sec-07h-04-cloud-operations.md). |
 | Индекс chat homework | Единственный обязательный LIVE индекс `verified_chat_messages` в READY. |
 | Первый переход и rollback | Проверенный scoped CREATE/PATCH, политики invoker для 12 новых сервисов, сохранение Eventarc transport без recreation, Scheduler OIDC и исполнимое восстановление по свежему baseline. |
-| Совместимость данных | Решение владельца по карточкам старого формата, старым уведомлениям и назначению LIVE Instructor. Назначение обязательного Instructor до открытия требует штатной двусторонней привязки. |
 | Release approval | Приёмка утверждённого кандидата, evidence для guard и отдельное разрешение на rollout. Включение `carve.academy` требует устранения HOST_MISMATCH / OWNERSHIP_MISSING. |
 
 ## 22. Owner decisions required
 
-До подготовки назначить deploy/recovery principals и утвердить scope IAM и индекса. До выпуска закрыть решения о текущих LIVE данных, обслуживаемых доменах и объёме функциональной приёмки. Сам rollout и аварийные мутации требуют отдельного разрешения.
+До облачной подготовки назначить deploy/recovery principals и утвердить scope IAM и индекса. Перед rollout повторить ограниченную проверку коммерческих обязательств. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Сам rollout и аварийные мутации требуют отдельного разрешения.
 
 ## 23. Final readiness verdict
 
-**PARTIAL · Production BLOCKED · rollout NOT AUTHORIZED.** Снимок данных и сокращённый план [07H-02/03](ca-sec-07h-02-data-compatibility.md) готовы. Миграция для первого выпуска по проверенным данным не требуется. Старые карточки, pending и инструкторская привязка требуют решения владельца. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных мутаций не было. Следующий этап — **CA-SEC-07H-04 Infrastructure preparation**, после отдельного допуска.
+**LOCAL IMPLEMENTATION: READY_TO_COMMIT · Production BLOCKED · rollout NOT AUTHORIZED.** Локальный initial guard, read-only refresh и итог повторной проверки описаны в [07H-04 и 07H-04A](ca-sec-07h-04-production-preparation.md). Миграция по проверенному снимку не требуется. AUTHENTICATED WORKFLOW: NOT VERIFIED. Облачных мутаций не было. Следующий шаг — отдельное согласование [подготовки IAM и LIVE-индекса](ca-sec-07h-04-cloud-operations.md).

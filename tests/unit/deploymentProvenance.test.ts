@@ -371,7 +371,7 @@ describe('deployment provenance', () => {
       scope: 'functions',
     });
     expect(hosting.functions.find(({ codebase }) => codebase === 'default')?.predeploy[0]).toBe(
-      'npm run check:staging-functions-deploy'
+      'node scripts/stagingFunctionsDeploy.cjs --check-predeploy'
     );
     const buildInfo = hosting.hosting.headers.find((entry) => entry.source === '/build-info.json');
     expect(buildInfo?.headers).toEqual([

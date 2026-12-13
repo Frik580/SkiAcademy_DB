@@ -1,15 +1,31 @@
 // @vitest-environment node
 import { describe, it, expect, vi } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmdirSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { runReleaseCommand } from '../../scripts/runReleaseCommand.mjs';
 import { renderFunctionsProvenanceModule } from '../../scripts/deploymentProvenance.mjs';
 import {
+  liveGate,
+  productionReader,
   validatePlan,
   readApproval,
   verifyCompiledProvenance,
 } from '../../scripts/productionRelease.mjs';
+import {
+  initialIamChecks,
+  residualIamStatus,
+  verifyInitialIamBaseline,
+} from '../../scripts/productionInitialIam.mjs';
 import manifest from '../../scripts/productionIdentity.json';
 import pkg from '../../package.json';
 import config from '../../firebase.json';
@@ -315,6 +331,263 @@ function initialFixture() {
     Object.assign(old, { updateTime: '2026-11-17T21:22:45Z' });
   return { ...f, approval: a };
 }
+
+function residualIamFixture() {
+  const f = initialFixture();
+  const a = f.approval;
+  const iam = Object.assign(a.evidence.iam, {
+    status: residualIamStatus,
+    effective: residualIamStatus,
+    method: 'owner-approved-alternative',
+    principal: 'owner@example.test',
+    acceptedRisks: [
+      {
+        principal: 'owner@example.test',
+        resource: '//firebasehosting.googleapis.com/sites/carveacademy',
+        permission: 'firebasehosting.sites.update',
+      },
+    ],
+  });
+  const iamPolicyEtags = {
+    media: 'media',
+    source: 'source',
+    repository: 'repository',
+    secret: 'secret',
+    existingInvokers: Object.fromEntries(
+      [...Object.keys(a.baseline.events), ...Object.keys(a.baseline.jobs)].map((id) => [id, 'etag'])
+    ),
+  };
+  Object.assign(a.baseline, { iamPolicyEtags });
+  const checks = initialIamChecks(a).map(({ principal, resource, permission }) => ({
+    principal,
+    resource,
+    permission,
+    result: 'VERIFIED',
+    evidence: 'Synthetic receipt for this tuple',
+  }));
+  const risk = checks.find(
+    ({ resource, permission }) =>
+      resource.endsWith('/carveacademy') && permission === 'firebasehosting.sites.update'
+  )!;
+  Object.assign(risk, {
+    result: 'UNKNOWN',
+    limitation: 'Unsupported exact resource in diagnostic API',
+    impact: 'AVAILABILITY_ONLY',
+    consequence: 'Secondary clone cannot complete',
+    detection: 'Clone operation fails',
+    recovery: 'Stop and reconcile both Hosting versions',
+  });
+  const directActAs = {
+    ['//iam.googleapis.com/projects/' + project + '/serviceAccounts/' + runtime]:
+      'DIRECT_PERMISSION_CHECK_PASS',
+    ['//iam.googleapis.com/' + builder]: 'DIRECT_PERMISSION_CHECK_PASS',
+  };
+  return { ...f, checks, directActAs, risk, iam, iamPolicyEtags };
+}
+
+function writeResidualApproval(f: ReturnType<typeof residualIamFixture>, dir: string) {
+  const a = f.approval;
+  const evidence = Object.fromEntries(
+    Object.entries(a.evidence).map(([kind, proofEntry]) => {
+      const record = JSON.stringify({
+        ...proofEntry,
+        kind,
+        project: a.project,
+        scope: a.scope,
+        sha: a.sha,
+        phases: a.phases,
+        baselineHash: digest(JSON.stringify(a.baseline)),
+        manifestHash: a.manifestHash,
+        ...(kind === 'iam' ? { checks: f.checks, directActAs: f.directActAs } : {}),
+        ...(kind === 'initialInfrastructure'
+          ? {
+              identityMigration: a.identityMigration,
+              managed: a.managed,
+              invokers: a.invokers,
+            }
+          : {}),
+      });
+      writeFileSync(join(dir, kind + '.json'), record);
+      return [kind, { ...proofEntry, digest: digest(record) }];
+    })
+  );
+  const body = JSON.stringify({ ...a, evidence });
+  const path = join(dir, 'approval.json');
+  writeFileSync(path, body);
+  return { CARVE_PRODUCTION_APPROVAL: path, CARVE_APPROVAL_SHA256: digest(body) };
+}
+
+describe('initial residual IAM acceptance', () => {
+  async function withEvidence(
+    run: (f: ReturnType<typeof residualIamFixture>, dir: string) => void | Promise<void>
+  ) {
+    const dir = mkdtempSync(join(tmpdir(), 'initial-residual-iam-'));
+    try {
+      await run(residualIamFixture(), dir);
+    } finally {
+      for (const file of readdirSync(dir)) unlinkSync(join(dir, file));
+      rmdirSync(dir);
+    }
+  }
+
+  it('accepts a signed exact diagnostic risk and stops after a partial Function failure', async () => {
+    await withEvidence(async (f, dir) => {
+      const env = writeResidualApproval(f, dir);
+      expect(() => validatePlan(readApproval(env))).not.toThrow();
+      f.spawnDeploy.mockImplementation((cmd) => ({
+        status: Number(cmd.includes('productionFunctions')),
+      }));
+      f.liveGate.mockImplementation((_a, _r, phase, ...rest: unknown[]) => {
+        if (phase === 'functions')
+          Object.assign(rest[0] as object, { changed: ['bookingChatMedia'] });
+      });
+      const result = await runReleaseCommand(f.script.split(' '), {
+        ...f.options,
+        env,
+        production: { ...f.options.production, readApproval },
+      });
+      expect(result.report.status).toBe('PARTIAL_DEPLOYMENT');
+      expect(result.report.next).toContain('fresh approval');
+      expect(f.spawnDeploy.mock.calls.map(([cmd]) => cmd)).toEqual([
+        'npm run build:functions',
+        'npm run build:prod',
+        'node --use-system-ca scripts/productionFunctions.cjs',
+      ]);
+    });
+  });
+
+  it.each([
+    ['unknown without owner approval', 'does not match'],
+    ['blanket waiver', 'does not match'],
+    ['confirmed ACCESS_DENIED', 'mandatory IAM check failed'],
+    ['missing tuple', 'missing mandatory IAM checks'],
+    ['duplicate tuple', 'unexpected or duplicate IAM check'],
+    ['missing invoker etag', 'missing exact initial IAM risk approval or IAM baseline'],
+    ['absent actAs', 'missing direct actAs evidence'],
+    ['mandatory Firestore evidence', 'IAM risk cannot be deferred'],
+    ['uncontrolled impact', 'IAM risk cannot be deferred'],
+    ['normal mode', 'missing exact initial IAM risk approval'],
+    ['wrong project', 'unbound evidence'],
+    ['changed digest', 'wrong evidence digest iam'],
+  ])('rejects %s even with a signed approval file', async (fault, error) => {
+    await withEvidence((f, dir) => {
+      if (fault === 'unknown without owner approval')
+        f.iam.acceptedRisks[0].resource = '//firebasehosting.googleapis.com/sites/' + project;
+      if (fault === 'blanket waiver')
+        f.iam.acceptedRisks = [{ principal: '*', resource: '*', permission: '*' }];
+      if (fault === 'confirmed ACCESS_DENIED') f.risk.result = 'ACCESS_DENIED';
+      if (fault === 'missing tuple') f.checks.shift();
+      if (fault === 'duplicate tuple') f.checks.push(f.checks[0]);
+      if (fault === 'missing invoker etag')
+        delete f.iamPolicyEtags.existingInvokers.scheduledDeliverDomainOutbox;
+      if (fault === 'absent actAs') delete f.directActAs['//iam.googleapis.com/' + builder];
+      if (fault === 'mandatory Firestore evidence')
+        f.checks.find(({ permission }) => permission === 'datastore.entities.get')!.result =
+          'UNKNOWN';
+      if (fault === 'uncontrolled impact') Object.assign(f.risk, { impact: 'DATA_INTEGRITY' });
+      if (fault === 'normal mode') f.approval.mode = 'normal';
+      if (fault === 'wrong project') f.approval.project = 'ski-school-staging';
+      const env = writeResidualApproval(f, dir);
+      if (fault === 'changed digest') writeFileSync(join(dir, 'iam.json'), '{}');
+      expect(() => validatePlan(readApproval(env))).toThrow(error);
+    });
+  });
+
+  it.each([null, 'other@example.test'])(
+    'rejects a Firebase identity mismatch (%s)',
+    async (identity) => {
+      const auth = require('firebase-tools/lib/auth');
+      const requireAuth = require('firebase-tools/lib/requireAuth');
+      const selected = vi
+        .spyOn(auth, 'selectAccount')
+        .mockReturnValue({ user: { email: 'owner@example.test' } });
+      const authenticate = vi.spyOn(requireAuth, 'requireAuth').mockResolvedValue(identity);
+      try {
+        await expect(productionReader()).rejects.toThrow('explicit Firebase user required');
+        expect(authenticate).toHaveBeenCalledWith(expect.any(Object), true);
+      } finally {
+        authenticate.mockRestore();
+        selected.mockRestore();
+      }
+    }
+  );
+
+  it.each([null, 'child'])('rejects changed Production IAM ancestry at %s', async (phase) => {
+    const { approval } = residualIamFixture();
+    const reader = {
+      get: vi.fn(async () => ({
+        projectId: project,
+        projectNumber: number,
+        parent: { type: 'folder', id: '1' },
+      })),
+      principal: approval.evidence.iam.principal,
+    };
+    await expect(liveGate(approval, reader, phase, {})).rejects.toThrow('IAM ancestry changed');
+    expect(reader.get).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['none', 'missing binding', 'conditional binding', 'scoped IAM drift', 'deny', 'actAs'])(
+    'uses live IAM baseline checks for %s',
+    async (fault) => {
+      const { approval } = residualIamFixture();
+      const binding = (role: string, email: string) => ({
+        role,
+        members: ['serviceAccount:' + email],
+      });
+      const build = builder.split('/').at(-1)!;
+      const agentBindings = [
+        ['cloudfunctions', 'gcf-admin-robot'],
+        ['cloudbuild', 'gcp-sa-cloudbuild'],
+        ['eventarc', 'gcp-sa-eventarc'],
+        ['pubsub', 'gcp-sa-pubsub'],
+        ['cloudscheduler', 'gcp-sa-cloudscheduler'],
+        ['run', 'serverless-robot-prod'],
+      ].map(([role, host]) =>
+        binding(
+          'roles/' + role + '.serviceAgent',
+          'service-' + number + '@' + host + '.iam.gserviceaccount.com'
+        )
+      );
+      const projectPolicy = {
+        bindings: [
+          ...manifest.bindings.runtime.project.map((role) => binding(role, runtime)),
+          ...manifest.bindings.builder.project.map((role) => binding(role, build)),
+          ...agentBindings,
+        ],
+      };
+      const mediaBinding = binding('roles/storage.objectUser', runtime);
+      if (fault === 'conditional binding')
+        Object.assign(mediaBinding, { condition: { expression: 'true' } });
+      const replies = [
+        {
+          etag: fault === 'scoped IAM drift' ? 'unexpected' : 'media',
+          bindings: fault === 'missing binding' ? [] : [mediaBinding],
+        },
+        { etag: 'source', bindings: [binding('roles/storage.objectViewer', build)] },
+        { etag: 'repository', bindings: [binding('roles/artifactregistry.writer', build)] },
+        { etag: 'secret', bindings: [binding('roles/secretmanager.secretAccessor', runtime)] },
+        { policies: fault === 'deny' ? [{}] : [] },
+      ];
+      const reader = {
+        get: vi.fn(async () => replies.shift()),
+        testActAs: vi.fn(async (account: string) => fault !== 'actAs' || account !== builder),
+      };
+      const result = verifyInitialIamBaseline(approval, projectPolicy, reader);
+      if (fault === 'none') {
+        await expect(result).resolves.toBeUndefined();
+        expect(reader.testActAs.mock.calls.flat()).toEqual([
+          'projects/' + project + '/serviceAccounts/' + runtime,
+          builder,
+        ]);
+        expect(reader.get).toHaveBeenCalledTimes(5);
+      } else {
+        await expect(result).rejects.toThrow(
+          /missing mandatory IAM binding|scoped IAM baseline changed|deny policy|actAs denied/
+        );
+      }
+    }
+  );
+});
 
 describe('initial production transition', () => {
   it('accepts only the approved 55 PATCH and 12 CREATE through the full entrypoint', async () => {

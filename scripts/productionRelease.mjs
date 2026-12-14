@@ -253,7 +253,11 @@ export function validatePlan(a, now = Date.now()) {
     'unapproved rules'
   );
   if (!phases.includes('functions'))
-    return check(equal(operations, {}) && equal(a.managed, {}), 'Functions scope expansion');
+    return check(
+      equal(operations, {}) && equal(a.managed, {}) && a.serviceIdentityOperations === undefined,
+      'Functions scope expansion'
+    );
+  require('./productionServiceIdentity.cjs').validateScope(a, check);
   check(
     a.manifestHash === hash(JSON.stringify(manifest)) &&
       iam?.status === (residualIam ? residualIamStatus : 'PASS') &&

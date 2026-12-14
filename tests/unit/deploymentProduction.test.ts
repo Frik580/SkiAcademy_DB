@@ -70,6 +70,7 @@ function fixture(scope: Scope = 'full') {
   const has = phases.includes('functions');
   const operations = Object.fromEntries(has ? ids.map((id) => [id, 'PATCH']) : []);
   const baseline = {
+    serviceAgentUniqueIds: {} as Record<string, string>,
     projectIamEtag: 'approved-etag',
     functions: Object.fromEntries(
       has
@@ -92,6 +93,10 @@ function fixture(scope: Scope = 'full') {
     project,
     sha,
     mode: 'normal',
+    projectNumber: number,
+    serviceIdentityWithoutHistoricalUniqueId: phases.includes('functions')
+      ? ['pubsub', 'eventarc'].map((s) => `service-${number}@gcp-sa-${s}.iam.gserviceaccount.com`)
+      : undefined,
     serviceIdentityOperations: phases.includes('functions')
       ? [...require('../../scripts/productionServiceIdentity.cjs').operations]
       : undefined,
@@ -1550,6 +1555,13 @@ describe('Production Service Usage exception', () => {
     const a = mode === 'initial' ? initialFixture().approval : fixture('functions').approval;
     const exact = agents.map(({ path }) => 'POST /v1beta1/' + path);
     expect(a.serviceIdentityOperations).toEqual(exact);
+    for (const change of [
+      { projectNumber: '1' },
+      { serviceIdentityWithoutHistoricalUniqueId: undefined },
+      { serviceIdentityWithoutHistoricalUniqueId: [] },
+      { baseline: { ...a.baseline, serviceAgentUniqueIds: { [agents[0].email]: '1' } } },
+    ])
+      expect(() => validatePlan({ ...a, ...change })).toThrow(/Service Usage/);
     for (const scope of [
       undefined,
       [],
@@ -1593,9 +1605,16 @@ describe('Production Service Usage exception', () => {
   });
   it.each([
     'ok',
+    'known',
+    'partial history',
+    'duplicate',
+    'invalid',
     'missing',
     'disabled',
-    'wrong email',
+    'wrong API',
+    '403',
+    'extra member',
+    'duplicate binding',
     'missing binding',
     'conditional',
     'before etag',
@@ -1614,6 +1633,14 @@ describe('Production Service Usage exception', () => {
     'timeout',
   ])('serializes and verifies live results (%s)', async (fault) => {
     const a = initialFixture().approval;
+    if (['known', 'partial history', 'wrong id'].includes(fault)) {
+      const known = agents.slice(0, fault === 'partial history' ? 1 : 2);
+      a.baseline.serviceAgentUniqueIds = Object.fromEntries(
+        known.map((x) => [x.email, x.uniqueId])
+      );
+      a.serviceIdentityWithoutHistoricalUniqueId = agents.slice(known.length).map((x) => x.email);
+    }
+    const evidence = vi.spyOn(console, 'error').mockImplementation(() => {});
     const guard = identityGuard(a, check, vi.fn());
     let snapshots = 0;
     const read = vi.spyOn(Client.prototype, 'request').mockImplementation((...args: unknown[]) => {
@@ -1626,24 +1653,28 @@ describe('Production Service Usage exception', () => {
           members: ['serviceAccount:' + x.email],
         }));
         if (fault === 'missing binding') bindings.pop();
+        if (fault === 'extra member') bindings[0].members.push('allUsers');
+        if (fault === 'duplicate binding') bindings.push(bindings[1]);
         if (fault === 'conditional') Object.assign(bindings[1], { condition: {} });
         if (fault === 'after binding' && snapshots === 2) bindings[0].members.push('allUsers');
+        if (fault === 'between calls' && snapshots === 3) bindings.reverse();
         const etag =
           fault === 'before etag' || (fault === 'after etag' && snapshots === 2)
             ? 'changed'
             : a.baseline.projectIamEtag;
         return { body: { etag, bindings } };
       }
-      const agent = agents.find((x) => path === 'projects/-/serviceAccounts/' + x.email)!;
+      expect(method).toBe('GET');
+      expect(agents.map((x) => x.path.split(':')[0])).toContain(path);
+      if (fault === '403') throw Error('403');
       if (fault === 'expired during check') a.expiresAt = '2000-01-01';
       return {
         body:
           fault === 'missing'
             ? {}
             : {
-                email: fault === 'wrong email' ? 'other' : agent.email,
-                disabled: fault === 'disabled',
-                uniqueId: fault === 'between calls' && snapshots === 3 ? '99' : agent.uniqueId,
+                name: fault === 'wrong API' ? 'other' : path,
+                state: fault === 'disabled' ? 'DISABLED' : 'ENABLED',
               },
       };
     });
@@ -1664,7 +1695,14 @@ describe('Production Service Usage exception', () => {
                 ? 'other'
                 : 'type.googleapis.com/google.api.serviceusage.v1beta1.ServiceIdentity',
             email: fault === 'wrong response' ? agents[1].email : agents[i].email,
-            uniqueId: fault === 'wrong id' ? '999' : agents[i].uniqueId,
+            uniqueId:
+              fault === 'wrong id'
+                ? '999'
+                : fault === 'duplicate'
+                  ? '1'
+                  : fault === 'invalid'
+                    ? '0'
+                    : agents[i].uniqueId,
           },
         },
       };
@@ -1682,7 +1720,7 @@ describe('Production Service Usage exception', () => {
       ]);
       expect(() => guard.send(client, post(0), send)).toThrow();
       const statuses = (await result).map((r) => r.status);
-      if (fault === 'ok') {
+      if (['ok', 'known', 'partial history'].includes(fault)) {
         expect(statuses).toEqual(['fulfilled', 'fulfilled']);
         expect(send).toHaveBeenCalledTimes(2);
         expect(snapshots).toBe(4);
@@ -1694,18 +1732,30 @@ describe('Production Service Usage exception', () => {
           [
             'missing',
             'disabled',
-            'wrong email',
+            'wrong API',
+            '403',
+            'extra member',
+            'duplicate binding',
             'missing binding',
             'conditional',
             'before etag',
             'expired during check',
           ].includes(fault)
             ? 0
-            : 1
+            : fault === 'duplicate'
+              ? 2
+              : 1
         );
+        if (fault === 'after etag' || fault === 'after binding') {
+          expect(JSON.parse(evidence.mock.calls[0][0])).toMatchObject({
+            status: 200,
+            body: { response: { email: agents[0].email, uniqueId: '1' } },
+          });
+        }
         if (fault === 'timeout' || fault === 'expired in flight') expect(snapshots).toBe(2);
       }
     } finally {
+      evidence.mockRestore();
       read.mockRestore();
     }
   });

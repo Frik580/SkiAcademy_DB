@@ -50,11 +50,27 @@ Firebase CLI 15.34.1 для Gen 2 всегда вызывает `generateService
 ]
 ```
 
-Только `https://serviceusage.googleapis.com`, по одному вызову с пустым JSON. До и после каждого POST Guard читает project IAM и обе учётные записи через IAM `projects/-/serviceAccounts/{email}`. Обязательны существующие активные агенты, безусловные `roles/pubsub.serviceAgent` и `roles/eventarc.serviceAgent`, стабильные uniqueId и политика проекта. Недоступное чтение, незавершённая операция, иной ответ или drift останавливают выпуск. При потере ответа проверить состояние до нового решения о выпуске. Автоматического повтора нет.
+Только `https://serviceusage.googleapis.com`. Владелец разрешает один последовательный вызов на сервис с телом `{}`, без перенаправлений и повторов. Для `ski-school-8f3ca` обязателен `projectNumber` строкой `782358732601`. До каждого POST Guard проверяет через Service Usage v1 точные имена обоих API и состояние `ENABLED`. До и после каждого POST обязательны неизменная политика проекта, согласованный etag и по одному безусловному binding для `roles/pubsub.serviceAgent` и `roles/eventarc.serviceAgent` с единственным соответствующим участником `serviceAccount:<email>`.
+
+[Агентами управляет Google](https://docs.cloud.google.com/iam/docs/service-account-types#service-agents). Guard не запрашивает их напрямую через IAM. Bindings не доказывают существование, uniqueId или активность агента. Ошибки обязательных чтений, включая 403, блокируют выпуск.
+
+В `baseline.serviceAgentUniqueIds` включить подтверждённые исторические пары email → строковый uniqueId. Пересчитать baselineHash и привязанные к нему доказательства. Владелец явно принимает отсутствие исторического сравнения для каждого оставшегося адреса в `serviceIdentityWithoutHistoricalUniqueId` в порядке операций. При полной истории список пуст. Если нет обоих идентификаторов, соответствующие фрагменты approval выглядят так
+
+```json
+{
+  "baseline": { "serviceAgentUniqueIds": {} },
+  "serviceIdentityWithoutHistoricalUniqueId": [
+    "service-782358732601@gcp-sa-pubsub.iam.gserviceaccount.com",
+    "service-782358732601@gcp-sa-eventarc.iam.gserviceaccount.com"
+  ]
+}
+```
+
+Сохранять stderr вместе с журналом выпуска. Guard выводит ответ или ошибку до последующей проверки IAM. Требуются HTTP 200, завершённая операция с точным типом и email, различные положительные десятичные uniqueId и совпадение с имеющейся историей. Успех сам по себе не позволяет установить, существовал ли агент до POST. При потере ответа, drift или иной ошибке остановиться и проверить состояние до нового решения владельца. Данные offline replay и идентификаторы из ошибок доступа не использовать как подтверждение истории.
 
 При initial переходе CLI запрашивает подтверждение retry только для шести новых manifest Eventarc triggers. План доступа нового runtime к `GUEST_ACTION_TOKEN_SECRET` допустим только при подтверждённом существующем binding и совпадающем `baseline.iamPolicyEtags.secret`. Запросы на выдачу доступа и настройку очистки Artifact Registry не разрешены.
 
-Локальная репетиция запускается через `node scripts/productionCliReplay.cjs <retry-root> <approval-live-baseline.json>`. Используются сохранённые ответы из debug log и проверенные по transport JSONL пути. Состояния после остановки, ответы на новые чтения и недостающие поля сокращённых снимков моделируются только в тесте. Репетиция не подтверждает live-доступ к Google-managed accounts.
+Локальная репетиция запускается через `node scripts/productionCliReplay.cjs <retry-root> <approval-live-baseline.json>`. Используются сохранённые ответы из debug log и проверенные по transport JSONL пути. Состояния после остановки, ответы на новые чтения и недостающие поля сокращённых снимков моделируются только в тесте. Репетиция не подтверждает live-доступ к Service Usage.
 
 ### Manifest и переход
 

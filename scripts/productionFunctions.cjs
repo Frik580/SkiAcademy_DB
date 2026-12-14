@@ -112,16 +112,21 @@ function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
   );
 }
 
-function makePolicy(approval, readRevision) {
+function makePolicy(approval, readRevision, revalidate = () => {}) {
   const { operations, baseline, sha } = approval;
   const initial = approval.mode === 'initial';
   const attempted = new Set();
   const cliInvokers = new Set();
   const cliJobs = new Set();
   let source;
+  let upload;
+  const sent = new Set();
   let finishInitial;
+  let identities;
+  let secretVerified = false;
+  const expectedSecret = { [manifest.secret.secret]: [runtime] };
   const active = () => {
-    if (initial) check(Date.parse(approval.expiresAt) > Date.now(), 'initial approval expired');
+    check(Date.parse(approval.expiresAt) > Date.now(), 'approval expired');
   };
   const existing = (fn, name) => {
     const id = name.split('/').at(-1);
@@ -171,7 +176,8 @@ function makePolicy(approval, readRevision) {
           (spec.type === 'scheduler'
             ? endpoint.scheduleTrigger?.schedule === spec.schedule &&
               endpoint.scheduleTrigger.timeZone === spec.timeZone &&
-              !endpoint.scheduleTrigger.retryConfig
+              (!endpoint.scheduleTrigger.retryConfig ||
+                equal(endpoint.scheduleTrigger.retryConfig, {}))
             : !endpoint.scheduleTrigger),
         'trigger ' + id
       );
@@ -197,7 +203,8 @@ function makePolicy(approval, readRevision) {
           !plan.serviceAccountToDelete &&
           !plan.rolesToAdd?.length &&
           !plan.rolesToRemove?.length &&
-          !Object.keys(plan.secretAccessPlan ?? {}).length &&
+          (!Object.keys(plan.secretAccessPlan ?? {}).length ||
+            (initial && secretVerified && equal(plan.secretAccessPlan, expectedSecret))) &&
           approved.size === ids.length &&
           ids.every((id) => approved.has(nameOf(id))),
         'expanded or incomplete plan'
@@ -259,6 +266,12 @@ function makePolicy(approval, readRevision) {
       );
     },
     async preview(context, payload) {
+      identities.complete();
+      // 15.34.1 builds empty dynamic Extensions containers even for extensions: {}.
+      if (equal(payload.extensions, {}) && equal(context.extensions, {})) {
+        delete payload.extensions;
+        delete context.extensions;
+      }
       const {
         createDeploymentPlan,
       } = require('firebase-tools/lib/deploy/functions/release/planner');
@@ -272,25 +285,113 @@ function makePolicy(approval, readRevision) {
         projectId: project,
         filters: context.filters,
       });
+      if (initial && equal(plan.secretAccessPlan, expectedSecret)) {
+        // The planner compares runtime emails, not actual grants. The fabricator will
+        // re-read this binding. A subsequent setIamPolicy is still forbidden.
+        const { Client } = require('firebase-tools/lib/apiv2');
+        const secrets = new Client({
+          urlPrefix: 'https://secretmanager.googleapis.com',
+          apiVersion: 'v1',
+        });
+        const { body } = await secrets.get(
+          `projects/${number}/secrets/${manifest.secret.secret}:getIamPolicy`,
+          {
+            queryParams: { 'options.requestedPolicyVersion': '3' },
+          }
+        );
+        check(
+          body.etag &&
+            body.etag === baseline.iamPolicyEtags?.secret &&
+            body.bindings?.some(
+              (b) =>
+                b.role === 'roles/secretmanager.secretAccessor' &&
+                !b.condition &&
+                Array.isArray(b.members) &&
+                b.members.includes(runtimeMember)
+            ),
+          'secret IAM drift'
+        );
+        secretVerified = true;
+      }
       return { default: plan };
     },
     install() {
       const { Client } = require('firebase-tools/lib/apiv2');
       const request = Client.prototype.request;
+      const artifacts = require('firebase-tools/lib/functions/artifacts');
+      const inspectCleanup = artifacts.checkCleanupPolicy;
+      artifacts.checkCleanupPolicy = async (target, locations) => {
+        check(target === project && equal(locations, [region]), 'unexpected artifact repository');
+        const result = await inspectCleanup(target, locations);
+        check(
+          equal(result.locationsWithErrors, []) &&
+            (equal(result.locationsToSetup, []) || equal(result.locationsToSetup, [region])),
+          'artifact cleanup inspection failed'
+        );
+        // Keep the actual repository read. Optional cleanup configuration is out of scope.
+        if (result.locationsToSetup.length)
+          console.warn('Skipping unapproved artifact cleanup setup');
+        return { ...result, locationsToSetup: [] };
+      };
+      identities = require('./productionServiceIdentity.cjs').identityGuard(
+        approval,
+        check,
+        revalidate
+      );
       Client.prototype.request = function (options) {
         const host = new URL(this.opts.urlPrefix).hostname;
         const path = options.path;
+        if (/generateServiceIdentity/i.test(path)) return identities.send(this, options, request);
         if (!['GET', 'HEAD', 'OPTIONS'].includes(options.method)) {
-          active();
+          const target = path.replace(/^\//, '');
+          const api = (service, version) =>
+            this.opts.urlPrefix === 'https://' + service + '.googleapis.com' &&
+            this.opts.apiVersion === version;
+          const post = options.method === 'POST';
+          // A post-operation IAM read must still run if the approval expired in flight.
+          if (!(
+            post &&
+            api('cloudresourcemanager', 'v1') &&
+            target === `projects/${project}:getIamPolicy`
+          ))
+            active();
+          const id = options.body?.name?.split('/').at(-1);
+          const functionWrite =
+            api('cloudfunctions', 'v2') &&
+            attempted.has(id) &&
+            !sent.has(id) &&
+            options.body.name === nameOf(id) &&
+            (operations[id] === 'CREATE'
+              ? post &&
+                target === parent + '/functions' &&
+                equal(options.queryParams, { functionId: id })
+              : options.method === 'PATCH' && target === nameOf(id));
+          const put =
+            options.method === 'PUT' &&
+            upload &&
+            this.opts.urlPrefix === upload.origin &&
+            path === upload.pathname &&
+            String(options.queryParams) === upload.searchParams.toString();
           check(
-            !/:(setIamPolicy|enable|batchEnable|generateServiceIdentity)/i.test(path) &&
-              options.method !== 'DELETE' &&
-              (!/^(iam|serviceusage|eventarc|run|cloudresourcemanager|secretmanager|artifactregistry)\./.test(
-                host
-              ) ||
-                /:(getIamPolicy|testIamPermissions)$/.test(path)),
+            functionWrite ||
+              put ||
+              (api('cloudscheduler', 'v1') && !initial) ||
+              (post &&
+                ((api('cloudfunctions', 'v2') &&
+                  !source &&
+                  target === parent + '/functions:generateUploadUrl') ||
+                  (api('cloudresourcemanager', 'v1') &&
+                    [
+                      `projects/${project}:testIamPermissions`,
+                      `projects/${project}:getIamPolicy`,
+                    ].includes(target)) ||
+                  (api('iam', 'v1') &&
+                    target ===
+                      `projects/${project}/serviceAccounts/${project}@appspot.gserviceaccount.com:testIamPermissions`))),
             'unapproved infrastructure write ' + host
           );
+          if (functionWrite) sent.add(id);
+          if (put) upload = undefined;
           if (host === 'cloudscheduler.googleapis.com') {
             check(!initial, 'initial Scheduler write must use the OIDC transition');
             const id = ids.find(
@@ -299,6 +400,7 @@ function makePolicy(approval, readRevision) {
             );
             check(
               attempted.has(id) &&
+                target === (operations[id] === 'CREATE' ? parent + '/jobs' : jobOf(id)) &&
                 options.method === (operations[id] === 'CREATE' ? 'POST' : 'PATCH'),
               'unapproved Scheduler operation'
             );
@@ -309,6 +411,29 @@ function makePolicy(approval, readRevision) {
       };
       const build = require('firebase-tools/lib/deploy/functions/build');
       const backend = require('firebase-tools/lib/deploy/functions/backend');
+      if (initial) {
+        const prompts = require('firebase-tools/lib/deploy/functions/prompts');
+        const failurePolicies = prompts.promptForFailurePolicies;
+        prompts.promptForFailurePolicies = (options, want, have) => {
+          const added = backend
+            .allEndpoints(want)
+            .filter(
+              (e) => e.eventTrigger?.retry && !have.endpoints[e.region]?.[e.id]?.eventTrigger?.retry
+            );
+          const expected = manifest.initialCreates.filter(
+            (id) => functions[id].type === 'eventarc'
+          );
+          check(
+            equal(added.map((e) => e.id).sort(), expected.sort()) &&
+              added.every(
+                (e) => e.project === project && e.region === region && operations[e.id] === 'CREATE'
+              ),
+            'unexpected retry policy'
+          );
+          // Acknowledge only the manifest's new retry triggers, never force the release.
+          return failurePolicies({ ...options, force: true }, want, have);
+        };
+      }
       const resolve = build.resolveBackend;
       build.resolveBackend = async (...args) => {
         const result = await resolve(...args);
@@ -330,10 +455,11 @@ function makePolicy(approval, readRevision) {
       gcf.generateUploadUrl = async (target, location) => {
         check(target === project && location === region && !source, 'unexpected upload');
         const result = await generate(target, location);
+        upload = new URL(result.uploadUrl);
         source = structuredClone(result.storageSource);
         check(
           source?.object &&
-            new URL(result.uploadUrl).hostname.endsWith('.googleapis.com') &&
+            upload.origin === 'https://storage.googleapis.com' &&
             [
               'gcf-v2-sources-' + number + '-' + region,
               'gcf-v2-uploads-' + number + '.' + region + '.cloudfunctions.appspot.com',
@@ -499,7 +625,14 @@ if (require.main === module) {
       apiVersion: 'v2',
       auth: true,
     });
-    const policy = makePolicy(approval, async (name) => (await run.get(name)).body);
+    const policy = makePolicy(
+      approval,
+      async (name) => (await run.get(name)).body,
+      () => {
+        check(equal(readApproval(process.env), approval), 'Approval changed before Service Usage');
+        validatePlan(approval);
+      }
+    );
     const preview = policy.preview;
     policy.preview = async (...args) => {
       check(equal(readApproval(process.env), approval), 'Approval changed before upload');

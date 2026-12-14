@@ -39,6 +39,23 @@
 4. После Functions проверить весь fleet включая SKIP, build reference/SA/SUCCESS, Run ready и traffic 100%, revision labels, image digest, options, triggers и jobs. Проверка выполняет до четырёх параллельных чтений с кэшированием build по ref. Сверка digest результата Cloud Build доступна при наличии results.images. После каждой Rules фазы сравнить серверное содержимое с согласованным hash. При отсутствии критического evidence остановиться.
 5. Primary deploy использует единственный Hosting public dist без site/target override. Проверить смену live version только primary и совпадение build-info с локальным артефактом, включая timestamp. Непосредственно перед clone повторить контроль версий. Существующий hosting:clone ski-school-8f3ca:live → carveacademy:live и повторная проверка обоих сайтов завершают выпуск. Для full дополнительно проверяются Functions. Различные version ID сайтов допустимы. DNS не изменяется.
 
+### Service Usage при подготовке Functions (CA-SEC-07H-06)
+
+Firebase CLI 15.34.1 для Gen 2 всегда вызывает `generateServiceIdentity` до планирования. Эти POST могут создать service agent. Каждый новый approval с Functions, включая normal, должен содержать `baseline.projectIamEtag` и точный массив `serviceIdentityOperations` в указанном порядке. Для выпусков без Functions поле запрещено.
+
+```json
+[
+  "POST /v1beta1/projects/782358732601/services/pubsub.googleapis.com:generateServiceIdentity",
+  "POST /v1beta1/projects/782358732601/services/eventarc.googleapis.com:generateServiceIdentity"
+]
+```
+
+Только `https://serviceusage.googleapis.com`, по одному вызову с пустым JSON. До и после каждого POST Guard читает project IAM и обе учётные записи через IAM `projects/-/serviceAccounts/{email}`. Обязательны существующие активные агенты, безусловные `roles/pubsub.serviceAgent` и `roles/eventarc.serviceAgent`, стабильные uniqueId и политика проекта. Недоступное чтение, незавершённая операция, иной ответ или drift останавливают выпуск. При потере ответа проверить состояние до нового решения о выпуске. Автоматического повтора нет.
+
+При initial переходе CLI запрашивает подтверждение retry только для шести новых manifest Eventarc triggers. План доступа нового runtime к `GUEST_ACTION_TOKEN_SECRET` допустим только при подтверждённом существующем binding и совпадающем `baseline.iamPolicyEtags.secret`. Запросы на выдачу доступа и настройку очистки Artifact Registry не разрешены.
+
+Локальная репетиция запускается через `node scripts/productionCliReplay.cjs <retry-root> <approval-live-baseline.json>`. Используются сохранённые ответы из debug log и проверенные по transport JSONL пути. Состояния после остановки, ответы на новые чтения и недостающие поля сокращённых снимков моделируются только в тесте. Репетиция не подтверждает live-доступ к Google-managed accounts.
+
 ### Manifest и переход
 
 [scripts/productionIdentity.json](../../scripts/productionIdentity.json) задаёт один общий runtime R, builder B, Node.js 22, регион и семь профилей CPU, memory, timeout, concurrency, ingress и max instances. Для каждой из 67 целей зафиксированы профиль, секрет и trigger. 46 HTTP, 14 Eventarc (eur3, default DB и namespace, фильтр документа, retry), 7 Scheduler (OIDC R). 42 ссылки GUEST_ACTION_TOKEN_SECRET версии 1 в Production. Исключений для default SA нет. Service accounts и custom role по снимку отсутствуют.

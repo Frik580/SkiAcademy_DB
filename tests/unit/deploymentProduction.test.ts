@@ -70,6 +70,7 @@ function fixture(scope: Scope = 'full') {
   const has = phases.includes('functions');
   const operations = Object.fromEntries(has ? ids.map((id) => [id, 'PATCH']) : []);
   const baseline = {
+    projectIamEtag: 'approved-etag',
     functions: Object.fromEntries(
       has
         ? ids.map((id) => [id, { revision: id.toLowerCase().slice(0, 53) + '-00001-abc', sha }])
@@ -91,6 +92,9 @@ function fixture(scope: Scope = 'full') {
     project,
     sha,
     mode: 'normal',
+    serviceIdentityOperations: phases.includes('functions')
+      ? [...require('../../scripts/productionServiceIdentity.cjs').operations]
+      : undefined,
     scope,
     phases,
     operations,
@@ -874,6 +878,8 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
   const run = require('firebase-tools/lib/gcp/run');
   const originals = {
     request: Client.prototype.request,
+    cleanup: require('firebase-tools/lib/functions/artifacts').checkCleanupPolicy,
+    retry: require('firebase-tools/lib/deploy/functions/prompts').promptForFailurePolicies,
     upload: gcf.generateUploadUrl,
     resolve: require('firebase-tools/lib/deploy/functions/build').resolveBackend,
     createJob: scheduler.createOrReplaceJob,
@@ -911,6 +917,10 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
       uploadUrl: 'https://storage.googleapis.com/upload',
     });
     policy.install();
+    const prompts = require('firebase-tools/lib/deploy/functions/prompts');
+    expect(() =>
+      prompts.promptForFailurePolicies({}, { endpoints: {} }, { endpoints: {} })
+    ).toThrow('unexpected retry policy');
     await gcf.generateUploadUrl(project, region);
     for (const id of [
       ...Object.keys(approval.baseline.jobs),
@@ -1024,6 +1034,9 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
     }
   } finally {
     Client.prototype.request = originals.request;
+    require('firebase-tools/lib/functions/artifacts').checkCleanupPolicy = originals.cleanup;
+    require('firebase-tools/lib/deploy/functions/prompts').promptForFailurePolicies =
+      originals.retry;
     gcf.generateUploadUrl = originals.upload;
     require('firebase-tools/lib/deploy/functions/build').resolveBackend = originals.resolve;
     scheduler.createOrReplaceJob = originals.createJob;
@@ -1513,6 +1526,191 @@ describe('metadata gates with mocked read-only APIs', () => {
   });
 });
 
+describe('Production Service Usage exception', () => {
+  const { identityGuard } = require('../../scripts/productionServiceIdentity.cjs');
+  const { check } = require('../../scripts/productionFunctions.cjs');
+  const { Client } = require('firebase-tools/lib/apiv2');
+  const client = new Client({
+    urlPrefix: 'https://serviceusage.googleapis.com',
+    apiVersion: 'v1beta1',
+  });
+  const agents = ['pubsub', 'eventarc'].map((service, i) => ({
+    service,
+    uniqueId: String(i + 1),
+    email: `service-${number}@gcp-sa-${service}.iam.gserviceaccount.com`,
+    path: `projects/${number}/services/${service}.googleapis.com:generateServiceIdentity`,
+  }));
+  const post = (i: number) => ({
+    method: 'POST',
+    path: agents[i].path,
+    headers: { 'x-goog-user-project': number },
+    body: {},
+  });
+  it.each(['initial', 'normal'])('requires exact explicit scope even for %s', (mode) => {
+    const a = mode === 'initial' ? initialFixture().approval : fixture('functions').approval;
+    const exact = agents.map(({ path }) => 'POST /v1beta1/' + path);
+    expect(a.serviceIdentityOperations).toEqual(exact);
+    for (const scope of [
+      undefined,
+      [],
+      exact.slice(0, 1),
+      [...exact, exact[0]],
+      [exact[1], exact[0]],
+    ]) {
+      expect(() => validatePlan({ ...a, serviceIdentityOperations: scope })).toThrow(
+        /Service Usage/
+      );
+    }
+    expect(() =>
+      validatePlan({ ...fixture('hosting').approval, serviceIdentityOperations: exact })
+    ).toThrow();
+  });
+  it('rejects other projects, services, methods, query, body, headers, origins and versions before transport', () => {
+    const guard = identityGuard(initialFixture().approval, check, vi.fn());
+    const valid = post(0);
+    for (const change of [
+      { path: valid.path.replace(number, '100') },
+      { path: valid.path.replace('pubsub', 'run') },
+      { path: valid.path + '?alt=json' },
+      { path: '/' + valid.path },
+      { method: 'DELETE' },
+      { headers: {} },
+      { body: { extra: true } },
+      { queryParams: {} },
+      { redirect: 'follow' },
+    ])
+      expect(() => guard.send(client, { ...valid, ...change }, vi.fn())).toThrow(/unexpected/);
+    for (const change of [
+      { apiVersion: 'v1' },
+      { urlPrefix: 'https://example.invalid' },
+      { auth: false },
+    ]) {
+      expect(() => guard.send(new Client({ ...client.opts, ...change }), valid, vi.fn())).toThrow(
+        /unexpected/
+      );
+    }
+    expect(() => guard.complete()).toThrow(/incomplete/);
+  });
+  it.each([
+    'ok',
+    'missing',
+    'disabled',
+    'wrong email',
+    'missing binding',
+    'conditional',
+    'before etag',
+    'after etag',
+    'after binding',
+    'between calls',
+    'expired',
+    'expired during check',
+    'expired in flight',
+    'pending',
+    'error',
+    'wrong response',
+    'wrong id',
+    'wrong type',
+    'HTTP error',
+    'timeout',
+  ])('serializes and verifies live results (%s)', async (fault) => {
+    const a = initialFixture().approval;
+    const guard = identityGuard(a, check, vi.fn());
+    let snapshots = 0;
+    const read = vi.spyOn(Client.prototype, 'request').mockImplementation((...args: unknown[]) => {
+      const { method, path } = args[0] as { method: string; path: string };
+      if (method === 'POST') {
+        expect(path).toBe('projects/' + project + ':getIamPolicy');
+        snapshots++;
+        const bindings = agents.map((x) => ({
+          role: 'roles/' + x.service + '.serviceAgent',
+          members: ['serviceAccount:' + x.email],
+        }));
+        if (fault === 'missing binding') bindings.pop();
+        if (fault === 'conditional') Object.assign(bindings[1], { condition: {} });
+        if (fault === 'after binding' && snapshots === 2) bindings[0].members.push('allUsers');
+        const etag =
+          fault === 'before etag' || (fault === 'after etag' && snapshots === 2)
+            ? 'changed'
+            : a.baseline.projectIamEtag;
+        return { body: { etag, bindings } };
+      }
+      const agent = agents.find((x) => path === 'projects/-/serviceAccounts/' + x.email)!;
+      if (fault === 'expired during check') a.expiresAt = '2000-01-01';
+      return {
+        body:
+          fault === 'missing'
+            ? {}
+            : {
+                email: fault === 'wrong email' ? 'other' : agent.email,
+                disabled: fault === 'disabled',
+                uniqueId: fault === 'between calls' && snapshots === 3 ? '99' : agent.uniqueId,
+              },
+      };
+    });
+    const send = vi.fn(async (options: ReturnType<typeof post>) => {
+      const i = agents.findIndex((x) => x.path === options.path);
+      expect(options).toEqual({ ...post(i), retries: 0, redirect: 'error' });
+      if (fault === 'timeout') throw Error('timeout');
+      if (fault === 'expired in flight') a.expiresAt = '2000-01-01';
+      return {
+        status: fault === 'HTTP error' ? 500 : 200,
+        body: {
+          name: 'operations/finished.DONE_OPERATION',
+          done: fault !== 'pending',
+          ...(fault === 'error' ? { error: { code: 1 } } : {}),
+          response: {
+            '@type':
+              fault === 'wrong type'
+                ? 'other'
+                : 'type.googleapis.com/google.api.serviceusage.v1beta1.ServiceIdentity',
+            email: fault === 'wrong response' ? agents[1].email : agents[i].email,
+            uniqueId: fault === 'wrong id' ? '999' : agents[i].uniqueId,
+          },
+        },
+      };
+    });
+    try {
+      if (fault === 'expired') {
+        a.expiresAt = '2000-01-01';
+        expect(() => guard.send(client, post(0), send)).toThrow(/expired/);
+        expect(read).not.toHaveBeenCalled();
+        return;
+      }
+      const result = Promise.allSettled([
+        guard.send(client, post(0), send),
+        guard.send(client, post(1), send),
+      ]);
+      expect(() => guard.send(client, post(0), send)).toThrow();
+      const statuses = (await result).map((r) => r.status);
+      if (fault === 'ok') {
+        expect(statuses).toEqual(['fulfilled', 'fulfilled']);
+        expect(send).toHaveBeenCalledTimes(2);
+        expect(snapshots).toBe(4);
+        guard.complete();
+      } else {
+        expect(statuses[1]).toBe('rejected');
+        expect(() => guard.complete()).toThrow();
+        expect(send).toHaveBeenCalledTimes(
+          [
+            'missing',
+            'disabled',
+            'wrong email',
+            'missing binding',
+            'conditional',
+            'before etag',
+            'expired during check',
+          ].includes(fault)
+            ? 0
+            : 1
+        );
+        if (fault === 'timeout' || fault === 'expired in flight') expect(snapshots).toBe(2);
+      }
+    } finally {
+      read.mockRestore();
+    }
+  });
+});
+
 it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writes without a network client', async () => {
   const scheduler = require('firebase-tools/lib/gcp/cloudscheduler');
   const run = require('firebase-tools/lib/gcp/run');
@@ -1520,6 +1718,7 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
   const { Client } = require('firebase-tools/lib/apiv2');
   const originals = {
     request: Client.prototype.request,
+    cleanup: require('firebase-tools/lib/functions/artifacts').checkCleanupPolicy,
     resolve: build.resolveBackend,
     generate: gcf.generateUploadUrl,
     remove: scheduler.deleteJob,
@@ -1615,6 +1814,16 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
     }
     const client = new Client({ urlPrefix: 'https://serviceusage.googleapis.com' });
     expect(() => client.post('/target:enable', {})).toThrow();
+    expect(() => client.post('/target:batchEnable', {})).toThrow();
+    expect(() => client.delete('/target')).toThrow();
+    expect(() => client.post('/target:generateServiceIdentity', {})).toThrow();
+    const iam = new Client({ urlPrefix: 'https://iam.googleapis.com', apiVersion: 'v1' });
+    expect(() =>
+      iam.post('projects/' + project + '/serviceAccounts/' + runtime + '/keys', {})
+    ).toThrow();
+    expect(() =>
+      new Client({ urlPrefix: 'https://unknown.googleapis.com' }).post('unknown', {})
+    ).toThrow();
     expect(() => client.post('/target:setIamPolicy', {})).toThrow();
     expect(() => scheduler.deleteJob('job')).toThrow();
     expect(request).not.toHaveBeenCalled();
@@ -1623,6 +1832,7 @@ it('guards the pinned SDK upload, CREATE/PATCH payloads, and unapproved API writ
     expect(request.mock.calls.every(([options]) => options.method === 'GET')).toBe(true);
   } finally {
     Client.prototype.request = originals.request;
+    require('firebase-tools/lib/functions/artifacts').checkCleanupPolicy = originals.cleanup;
     gcf.generateUploadUrl = originals.generate;
     build.resolveBackend = originals.resolve;
     scheduler.deleteJob = originals.remove;

@@ -56,7 +56,7 @@ P[n] — Function ID, регион, generation, runtime, updated (последн
 
 ## 7. Release candidate
 
-Функциональный кандидат **b55ed27ffc4ffe8a0fb0f03a0648deb6400a6b22**. git diff b55ed27f..97d9c966 содержит только отчёты 07F/G. После acceptance новых runtime changes нет. Для старших групп S сравнивались файлы по фактическим SHA, не ancestry. В G.changedStage нет изменённых достижимых модулей, shared-domain/src и functions/package* совпадают с кандидатом, различия index.ts старых групп — staging runtime options, уже проверенные по ревизиям. Это доказательство соответствия по исходникам, не требование пересобрать S. Будущий guard и настройка Production SA требуют отдельного проверенного release SHA, wire tests и staging-репетиции. Не выкладывать b55ed27f как есть.
+Принятый функциональный Staging SHA — **b55ed27ffc4ffe8a0fb0f03a0648deb6400a6b22**. git diff b55ed27f..97d9c966 содержит только отчёты 07F/G. В G.changedStage нет изменённых достижимых модулей. Shared domain и Functions package совпадают, различия index.ts старых групп относятся к staging runtime options, проверенным по ревизиям. Кандидат на Production с initial guard и результатами wire tests указан в [приёмке 05](ca-sec-07h-05-release-candidate-acceptance.md#git-и-ci).
 
 ## 8. Production vs Staging vs Git
 
@@ -208,7 +208,7 @@ $service = $old.run.latestReadyRevision.Split('/')[-3]
 gcloud run services update-traffic $service --project=ski-school-8f3ca --region=us-central1 --to-revisions="$revision=100"
 ```
 
-После переключения проверить trafficStatuses 100%, digest, ошибки и права. Дождаться завершения in-flight. Следующий Functions deploy способен перезаписать routing. Это не откат trigger, IAM, builder или метки Function. Перед окном подтвердить применимость к управляемому service в rehearsal. Если старая revision недоступна, только отдельно проверенный guarded PATCH из чистого 14695f71 с согласованными options и SA. Пересборка не обещает прежний digest. Без этих доказательств quick rollback UNKNOWN.
+После переключения проверить trafficStatuses 100%, digest, ошибки и права. Дождаться завершения in-flight. Следующий Functions deploy способен перезаписать routing. Настройки управляемой Function, trigger, IAM и builder восстанавливаются отдельно по runbook. Если старая revision недоступна, оценить адресный guarded PATCH прежней source generation и конфигурации из snapshot. Пересборка может дать другой digest. Владелец снял требование предварительной облачной репетиции. Применимость in-place восстановления в Production остаётся `LIVE_ROLLBACK: NOT VERIFIED`.
 
 **R2.** У новых 12 нет старой revision. Закрыть доступ новым HTTP через заранее утверждённое снятие только добавленного public invoker при отсутствии иных grants, проверить deny. Для шести signals до CREATE обязателен испытанный способ остановки или безопасного сосуществования с прежним backend. Снятие invoker с Eventarc порождает retries и не является выключателем. Не удалять функции или subscriptions. Для 8 старых восстановить trigger SA, filters и transport по I.event только подтверждённым in-place путём, для 7 jobs вернуть OIDC/URI по I.jobs. Проверить natural ticks и backlog, затем IAM §10. Если нужен recreate или отсутствует способ изоляции — NO-GO до отдельного runbook.
 
@@ -263,14 +263,16 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 
 | Блокер | Условие закрытия |
 | --- | --- |
-| Production effective IAM acceptance | Для всех 15 существующих Run services подтверждён `run.routes.invoke`. До rollout остаются PAB для `actAs`, service agents и D, а также resource-specific проверки Firestore и другие диагностические ограничения. См. [матрицу 04B и механизм закрытия](ca-sec-07h-04b-cloud-preparation.md). |
-| Первый переход и rollback | Проверенный scoped CREATE/PATCH, политики invoker для 12 новых сервисов, сохранение Eventarc transport без recreation, Scheduler OIDC и исполнимое восстановление по свежему baseline. |
-| Release approval | Приёмка утверждённого кандидата, evidence для guard и отдельное разрешение на rollout. Включение `carve.academy` требует устранения HOST_MISMATCH / OWNERSHIP_MISSING. |
+| Production effective IAM acceptance | Единственный открытый технический gate. Прямые проверки D и существующие Runtime invoker grants подтверждены. Оставшиеся обязательные tuples и минимальный способ их закрытия перечислены в [финальной оценке 05](ca-sec-07h-05-release-candidate-acceptance.md#final-iam-and-rollback-assessment). |
 
 ## 22. Owner decisions required
 
-Владелец утвердил ограниченный scope IAM и LIVE-индекса для 04B и назначил deploy principal. Для выпуска требуется назначенный recovery principal и отдельное разрешение. На 04B ограниченные агрегаты подтвердили прежнее отсутствие канонических коммерческих обязательств. Перед rollout повторить эту проверку. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Аварийные мутации требуют отдельного разрешения.
+Владелец утвердил ограниченный scope IAM и LIVE-индекса для 04B и назначил deploy principal. В 05 владелец принял локальную репетицию и риск временной недоступности при первоначальном выпуске. После закрытия IAM потребуется отдельное разрешение на rollout и указание ответственного за recovery. Перед rollout повторить ограниченную проверку коммерческих обязательств по действующему preflight. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Аварийные мутации требуют отдельного разрешения.
 
 ## 23. Final readiness verdict
 
-**04A MERGED · Infrastructure configuration COMPLETE · Effective IAM acceptance PARTIAL · Production readiness BLOCKED · rollout NOT AUTHORIZED.** Initial guard принят в PR #247. [Отчёт 04B](ca-sec-07h-04b-cloud-preparation.md) фиксирует 27 записей A–D, F и G, отсутствие SA-level grant на E и итоговую сверку baseline. LIVE-индекс `CICAgJil_p8K` в состоянии `READY`, 69 прежних индексов сохранены, TEST delta 0. Миграция по проверенному снимку не требуется. AUTHENTICATED WORKFLOW: NOT VERIFIED. CA-SEC-07H-05 — Release candidate acceptance, включая открытые IAM-проверки до отдельного допуска к rollout.
+**Release candidate acceptance BLOCKED по Effective IAM · Infrastructure configuration COMPLETE · Production rollout NOT AUTHORIZED.** [CA-SEC-07H-05](ca-sec-07h-05-release-candidate-acceptance.md) привязывает приёмку к `6eb7282e90a0d7ce1188df06b599b1c753674f16`. `quality` и `Playwright E2E` прошли на этом SHA. Dedicated Runtime/Build identities и LIVE-индекс `CICAgJil_p8K` READY. Initial transition IMPLEMENTED, TEST index delta 0, migration NOT REQUIRED.
+
+`LOCAL_REHEARSAL: PASS` · `CLOUD_REHEARSAL: WAIVED_BY_OWNER` · `LIVE_ROLLBACK: NOT VERIFIED`. При частичном выпуске сначала рассмотреть контролируемое завершение после устранения причины. При необходимости использовать адресное восстановление или изоляцию по действующему runbook. `AUTHENTICATED WORKFLOW: NOT VERIFIED`.
+
+Локальный initial guard поддерживает адресное принятие диагностического риска после проверки точного IAM baseline и прямого actAs. Заранее подтвердить IAM для Runtime Firestore и OIDC service agents. Решение владельца по конкретным допустимым UNKNOWN и CI для фактического нового SHA остаются открыты. Перед CA-SEC-07H-06 закрыть [оставшиеся обязательные IAM-проверки](ca-sec-07h-05-release-candidate-acceptance.md#final-iam-and-rollback-assessment) и получить отдельное разрешение владельца, привязанное к фактическому deploy SHA и свежему baseline. [Контракт и команды approval](ca-sec-07h-05-release-candidate-acceptance.md#шаблон-owner-approval-для-ca-sec-07h-06).

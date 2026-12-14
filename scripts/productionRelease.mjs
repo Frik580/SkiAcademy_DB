@@ -13,6 +13,12 @@ import {
 } from './deploymentProvenance.mjs';
 import guard from './productionFunctions.cjs';
 import initial from './productionInitial.cjs';
+import {
+  residualIamStatus,
+  validateInitialIamApproval,
+  validateInitialIamEvidence,
+  verifyInitialIamBaseline,
+} from './productionInitialIam.mjs';
 import manifest from './productionIdentity.json' with { type: 'json' };
 
 const require = createRequire(import.meta.url);
@@ -53,25 +59,35 @@ export function readApproval(env) {
     const file = readFileSync(join(dirname(env.CARVE_PRODUCTION_APPROVAL), key + '.json'));
     check(hash(file) === proof?.digest, 'wrong evidence digest ' + key);
     const record = JSON.parse(file);
+    const residualIam = key === 'iam' && proof.status === residualIamStatus;
     check(
       record.project === project &&
         record.sha === approval.sha &&
         record.scope === approval.scope &&
-        record.status === 'PASS' &&
+        record.status === (residualIam ? residualIamStatus : 'PASS') &&
         record.kind === key &&
         equal(record.phases, approval.phases) &&
         record.baselineHash === hash(JSON.stringify(approval.baseline)),
       'unbound evidence ' + key
     );
-    if (key === 'iam')
+    if (key === 'iam') {
       check(
         record.manifestHash === approval.manifestHash &&
           record.principal === proof.principal &&
           record.method === proof.method &&
           record.bindings === 'PASS' &&
-          record.effective === 'PASS',
+          record.effective === (residualIam ? residualIamStatus : 'PASS'),
         'incomplete IAM evidence'
       );
+      if (residualIam) validateInitialIamEvidence(approval, record);
+      else
+        check(
+          proof.acceptedRisks === undefined &&
+            record.acceptedRisks === undefined &&
+            record.checks === undefined,
+          'unexpected residual IAM evidence in PASS approval'
+        );
+    }
     if (key === 'initialInfrastructure')
       check(
         record.manifestHash === approval.manifestHash &&
@@ -177,6 +193,14 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
 
 export function validatePlan(a, now = Date.now()) {
   const { phases, baseline, operations, evidence, scope } = a;
+  const iam = evidence?.iam;
+  const residualIam = iam?.status === residualIamStatus;
+  if (residualIam) validateInitialIamApproval(a);
+  else
+    check(
+      iam?.acceptedRisks === undefined && iam?.effective !== residualIamStatus,
+      'unapproved residual IAM risk'
+    );
   if (a.mode === 'initial') {
     initial.validateInitial(a, check);
     check(
@@ -231,12 +255,13 @@ export function validatePlan(a, now = Date.now()) {
     return check(equal(operations, {}) && equal(a.managed, {}), 'Functions scope expansion');
   check(
     a.manifestHash === hash(JSON.stringify(manifest)) &&
-      evidence.iam?.status === 'PASS' &&
-      ['troubleshooter', 'owner-approved-alternative'].includes(evidence.iam.method) &&
-      /^[a-f0-9]{64}$/.test(evidence.iam.digest) &&
-      evidence.iam.principal &&
-      evidence.iam.bindings === 'PASS' &&
-      evidence.iam.effective === 'PASS',
+      iam?.status === (residualIam ? residualIamStatus : 'PASS') &&
+      ['troubleshooter', 'owner-approved-alternative'].includes(iam.method) &&
+      /^[a-f0-9]{64}$/.test(iam.digest) &&
+      typeof iam.principal === 'string' &&
+      iam.principal.trim() &&
+      iam.bindings === 'PASS' &&
+      iam.effective === (residualIam ? residualIamStatus : 'PASS'),
     'IAM UNKNOWN or manifest mismatch'
   );
   check(
@@ -273,7 +298,11 @@ export async function productionReader() {
   const { Client } = require('firebase-tools/lib/apiv2');
   const account = require('firebase-tools/lib/auth').selectAccount(undefined, process.cwd());
   check(account?.user?.email && !process.env.FIREBASE_TOKEN, 'explicit Firebase user required');
-  await require('firebase-tools/lib/requireAuth').requireAuth({ ...account, project });
+  const authenticated = await require('firebase-tools/lib/requireAuth').requireAuth(
+    { ...account, project },
+    true
+  );
+  check(authenticated === account.user.email, 'explicit Firebase user required');
   const get = async (service, path, allowPage = false) => {
     try {
       const client = new Client({
@@ -297,7 +326,16 @@ export async function productionReader() {
     });
     return body;
   };
-  return { get, projectPolicy, principal: account.user.email };
+  const testActAs = async (resource) => {
+    // The CLI informational IAM helper can be disabled by environment.
+    const client = new Client({ urlPrefix: 'https://iam.googleapis.com', auth: true });
+    const permission = 'iam.serviceAccounts.actAs';
+    const { body } = await client.post('/v1/' + resource + ':testIamPermissions', {
+      permissions: [permission],
+    });
+    return body.permissions?.includes(permission) === true;
+  };
+  return { get, projectPolicy, testActAs, principal: account.user.email };
 }
 
 async function hostingVersions(get) {
@@ -476,6 +514,11 @@ async function managedInfrastructure(get, a, after, current) {
         'v2/' + service + ':getIamPolicy?options.requestedPolicyVersion=3'
       );
       check(run.name === service, 'unexpected Cloud Run service ' + id);
+      if (transitioning && !after && a.evidence.iam.status === residualIamStatus)
+        check(
+          policy.etag === a.baseline.iamPolicyEtags.existingInvokers[id],
+          'existing invoker IAM baseline changed ' + id
+        );
       initial.verifyInvoker(
         run,
         policy,
@@ -492,6 +535,8 @@ export async function liveGate(a, reader, phase, report) {
   if (!phase || phase === 'child') {
     const target = await get('cloudresourcemanager', 'v1/projects/' + project);
     check(target.projectId === project && target.projectNumber === number, 'wrong live project');
+    if (a.evidence.iam?.status === residualIamStatus)
+      check(!target.parent, 'Production IAM ancestry changed');
   }
   const hosting = await hostingVersions(get);
   const versions = await ruleVersions(get);
@@ -529,6 +574,8 @@ export async function liveGate(a, reader, phase, report) {
   if (a.mode === 'initial') {
     const iam = await reader.projectPolicy();
     check(iam.etag === a.baseline.projectIamEtag, 'project IAM baseline changed');
+    if (!phase && a.evidence.iam.status === residualIamStatus)
+      await verifyInitialIamBaseline(a, iam, reader);
   }
 
   const inventory = await get(

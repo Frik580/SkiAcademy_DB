@@ -5,6 +5,9 @@ const path = require('node:path');
 const { Readable } = require('node:stream');
 const [root, file] = process.argv.slice(2);
 
+// Responses modeled by this process must never be mistaken for live release evidence.
+const diagnostic = console.error;
+console.error = (...args) => diagnostic('[OFFLINE REPLAY]', ...args);
 const rejected = [];
 function reject(key) {
   rejected.push(key);
@@ -101,7 +104,11 @@ const policy = makePolicy(
     sha,
     scope: 'full',
     phases: ['functions', 'firestore', 'storage', 'hosting'],
-    baseline,
+    projectNumber: number,
+    baseline: { ...baseline, serviceAgentUniqueIds: {} },
+    serviceIdentityWithoutHistoricalUniqueId: ['pubsub', 'eventarc'].map(
+      (s) => 'service-' + number + '@gcp-sa-' + s + '.iam.gserviceaccount.com'
+    ),
     operations,
     invokers: invokerPlan(),
     serviceIdentityOperations: scope.operations,
@@ -164,7 +171,7 @@ function respond(method, url, body, query) {
             '.googleapis.com'
       )
     )
-      return { state: 'ENABLED' };
+      return { name: url.split('/v1/')[1], state: 'ENABLED' };
   }
   if (key === 'POST ' + crm + project + ':getIamPolicy')
     return { ...infra.iam, etag: baseline.projectIamEtag };
@@ -196,8 +203,6 @@ function respond(method, url, body, query) {
   )
     return infra.repos.repositories.find((r) => r.name === parent + '/repositories/gcf-artifacts');
   for (const [i, agent] of mockAgents.entries()) {
-    if (key === 'GET https://iam.googleapis.com/v1/projects/-/serviceAccounts/' + agent.email)
-      return agent;
     if (key === scope.operations[i].replace(' /', ' https://serviceusage.googleapis.com/'))
       return {
         name: 'operations/finished.DONE_OPERATION',
@@ -362,6 +367,8 @@ async function replay() {
   assert.deepEqual(rejected, []);
   assert.deepEqual(used, new Set(recorded.keys()));
   assert.equal(polls.size, 67);
+  for (const agent of mockAgents)
+    assert(!trace.some((x) => x.includes('/serviceAccounts/' + agent.email)));
   assert.equal(trace.filter((x) => x.includes(':generateServiceIdentity')).length, 2);
   assert.equal(trace.filter((x) => x.includes(':setIamPolicy')).length, 12);
   assert.equal(trace.filter((x) => x.startsWith('PUT ')).length, 1);

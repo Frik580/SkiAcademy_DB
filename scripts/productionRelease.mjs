@@ -254,7 +254,10 @@ export function validatePlan(a, now = Date.now()) {
   );
   if (!phases.includes('functions'))
     return check(
-      equal(operations, {}) && equal(a.managed, {}) && a.serviceIdentityOperations === undefined,
+      equal(operations, {}) &&
+        equal(a.managed, {}) &&
+        a.serviceIdentityOperations === undefined &&
+        a.serviceIdentityWithoutHistoricalUniqueId === undefined,
       'Functions scope expansion'
     );
   require('./productionServiceIdentity.cjs').validateScope(a, check);

@@ -12,6 +12,10 @@ const {
 const { project, number, runtime, builder, region, functions } = manifest;
 const parent = `projects/${project}/locations/${region}`;
 const nameOf = (id) => `${parent}/functions/${id}`;
+const runServicesOf = (id) => [
+  serviceOf(id),
+  `projects/${number}/locations/${region}/services/${id.toLowerCase()}`,
+];
 const ids = Object.keys(functions);
 function check(ok, reason) {
   if (!ok) throw new Error('Production guard: ' + reason);
@@ -128,6 +132,7 @@ function makePolicy(approval, readRevision) {
         fn.environment === 'GEN_2' &&
         fn.state === 'ACTIVE' &&
         fn.serviceConfig?.revision === baseline.functions[id].revision &&
+        runServicesOf(id).includes(fn.serviceConfig?.service) &&
         (!initial || fn.updateTime === baseline.functions[id].updateTime) &&
         fn.buildConfig?.serviceAccount === (initial ? oldBuilder : builder) &&
         fn.serviceConfig?.serviceAccountEmail === (initial ? oldRuntime : runtime),
@@ -235,11 +240,7 @@ function makePolicy(approval, readRevision) {
       );
       const resource = run.latestReadyRevision;
       check(
-        [project, number].some(
-          (p) =>
-            resource ===
-            `projects/${p}/locations/${region}/services/${id.toLowerCase()}/revisions/${revision}`
-        ),
+        runServicesOf(id).some((service) => resource === `${service}/revisions/${revision}`),
         'unexpected revision ' + id
       );
       const live = await readRevision(resource);

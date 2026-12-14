@@ -47,6 +47,7 @@ const {
   invokerPlan,
   oldRuntime,
   oldBuilder,
+  serviceOf,
   verifyInvoker,
 } = require('../../scripts/productionInitial.cjs');
 // Keep cold SDK loading out of individual test deadlines, regardless of test order.
@@ -70,7 +71,9 @@ function fixture(scope: Scope = 'full') {
   const operations = Object.fromEntries(has ? ids.map((id) => [id, 'PATCH']) : []);
   const baseline = {
     functions: Object.fromEntries(
-      has ? ids.map((id) => [id, { revision: id.toLowerCase() + '-00001-abc', sha }]) : []
+      has
+        ? ids.map((id) => [id, { revision: id.toLowerCase().slice(0, 53) + '-00001-abc', sha }])
+        : []
     ),
     rules: {
       firestore: 'projects/' + project + '/rulesets/old',
@@ -663,6 +666,7 @@ describe('initial production transition', () => {
       state: 'ACTIVE',
       updateTime: '2026-11-17T21:22:45Z',
       serviceConfig: {
+        service: serviceOf(id),
         revision: approval.baseline.functions[id].revision,
         serviceAccountEmail: oldRuntime,
       },
@@ -677,6 +681,93 @@ describe('initial production transition', () => {
       'baseline drift'
     );
   });
+
+  it('validates the initial scope with all 55 recorded Production revisions', () => {
+    const { approval } = initialFixture();
+    const current = new Map(
+      Object.entries(prod).map(([id, recorded]) => {
+        const name = nameOf(id);
+        const revision = recorded.options.revision;
+        const service = recorded.run.latestReadyRevision.split('/revisions/')[0];
+        expect(recorded.run.latestReadyRevision).toBe(`${serviceOf(id)}/revisions/${revision}`);
+        Object.assign(approval.baseline.functions[id], {
+          revision,
+          sha: recorded.sha,
+          updateTime: recorded.updated,
+        });
+        return [
+          name,
+          {
+            name,
+            environment: recorded.generation,
+            state: recorded.state,
+            updateTime: recorded.updated,
+            serviceConfig: { service, revision, serviceAccountEmail: recorded.revisionSA },
+            buildConfig: { serviceAccount: recorded.serviceAccount },
+          },
+        ];
+      })
+    );
+    expect(current.size).toBe(55);
+    expect(
+      approval.baseline.functions.queryInstructorParticipantRecommendationHistoryReadModels.revision
+    ).toBe('queryinstructorparticipantrecommendationhistoryreadmo-00003-hab');
+    expect(Object.values(approval.operations).sort()).toEqual([
+      ...Array(12).fill('CREATE'),
+      ...Array(55).fill('PATCH'),
+    ]);
+    expect(() => validatePlan(approval)).not.toThrow();
+    expect(() => makePolicy(approval).baseline(current)).not.toThrow();
+  });
+
+  it.each([
+    ['bookingChatMedia', 'bookingchatmedia-00001-abc'],
+    [
+      'queryInstructorParticipantRecommendationHistoryReadModels',
+      'queryinstructorparticipantrecommendationhistoryreadmo-00003-hab',
+    ],
+  ])('accepts the exact baseline label for %s from the expected service', (id, revision) => {
+    const { approval } = initialFixture();
+    const name = nameOf(id);
+    const old = approval.baseline.functions[id];
+    old.revision = revision;
+    const existing = {
+      name,
+      environment: 'GEN_2',
+      state: 'ACTIVE',
+      updateTime: '2026-11-17T21:22:45Z',
+      serviceConfig: { revision, service: serviceOf(id), serviceAccountEmail: oldRuntime },
+      buildConfig: { serviceAccount: oldBuilder },
+    };
+    const policy = makePolicy(approval);
+    expect(() => validatePlan(approval)).not.toThrow();
+    expect(() => policy.existing(existing, name)).not.toThrow();
+    const { serviceConfig } = existing;
+    for (const service of [
+      serviceOf('optimizeImage'),
+      serviceOf(id).replace(project, 'other-project'),
+      serviceOf(id).replace(region, 'europe-west1'),
+    ]) {
+      expect(() =>
+        policy.existing({ ...existing, serviceConfig: { ...serviceConfig, service } }, name)
+      ).toThrow('baseline drift');
+    }
+    expect(() =>
+      policy.existing(
+        { ...existing, serviceConfig: { ...serviceConfig, revision: 'different-00001-abc' } },
+        name
+      )
+    ).toThrow('baseline drift');
+  });
+
+  it.each(['', 'Bad-Revision', 'revision-', 'revision/name', 'revision\n', 'a'.repeat(64)])(
+    'rejects malformed baseline revision %j',
+    (revision) => {
+      const { approval } = initialFixture();
+      approval.baseline.functions.bookingChatMedia.revision = revision;
+      expect(() => validatePlan(approval)).toThrow('operation/rollback bookingChatMedia');
+    }
+  );
 });
 
 describe('initial invoker policy', () => {
@@ -1078,6 +1169,16 @@ describe('production manifest and pinned Firebase boundaries', () => {
         { readBuild: () => build, readRun: () => run }
       );
     await expect(verify()).resolves.toBeUndefined();
+    const approvedRevision = run.latestReadyRevision;
+    for (const wrongService of [
+      serviceOf('optimizeImage'),
+      service.replace(project, 'other-project'),
+      service.replace(region, 'europe-west1'),
+    ]) {
+      run.latestReadyRevision = `${wrongService}/revisions/${revision}`;
+      await expect(verify()).rejects.toThrow('unexpected revision');
+    }
+    run.latestReadyRevision = approvedRevision;
     run.trafficStatuses[0].percent = 50;
     await expect(verify()).rejects.toThrow();
     run.trafficStatuses[0].percent = 100;
@@ -1271,6 +1372,7 @@ describe('metadata gates with mocked read-only APIs', () => {
                   },
                   serviceConfig: {
                     ...manifest.profiles[x.profile],
+                    service: serviceOf(id),
                     ...(transitioning &&
                       id === 'optimizeImage' && { maxInstanceRequestConcurrency: 80 }),
                     serviceAccountEmail: identity,

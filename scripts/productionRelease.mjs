@@ -28,6 +28,7 @@ const ids = Object.keys(functions);
 const json = (path) => JSON.parse(readFileSync(path, 'utf8'));
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const exactKeys = (obj, keys) => equal(Object.keys(obj ?? {}).sort(), [...keys].sort());
+const revisionLabel = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const sites = [project, 'carveacademy'];
 const rules = {
   firestore: 'cloud.firestore',
@@ -284,7 +285,8 @@ export function validatePlan(a, now = Date.now()) {
         (op === 'CREATE'
           ? evidence.newFunctionsRollback?.status === 'PASS' &&
             /^[a-f0-9]{64}$/.test(evidence.newFunctionsRollback.digest)
-          : old?.revision?.startsWith(id.toLowerCase() + '-') &&
+          : typeof old?.revision === 'string' &&
+            revisionLabel.test(old.revision) &&
             COMMIT_SHA_PATTERN.test(old.sha) &&
             (op !== 'SKIP' || old.sha === a.sha)),
       'operation/rollback ' + id

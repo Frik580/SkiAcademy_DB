@@ -39,7 +39,11 @@ const resources = {
   functions: ['functions'],
   rules: ['firestore'],
   full: ['functions', 'firestore', 'storage', 'hosting'],
+  // Finishes an accepted partial full release: Functions stay as deployed, never redeployed.
+  completion: ['firestore', 'storage', 'hosting'],
 };
+// A completion checkout may differ from the deployed Functions SHA only in release tooling.
+const completionTooling = /^(scripts|tests|docs)\//;
 
 export function readApproval(env) {
   check(
@@ -110,7 +114,31 @@ export function checkout(env) {
     rc: json('.firebaserc'),
     config: json('firebase.json'),
     env,
+    changedSince: (from) =>
+      // Renames must list both paths, or moving runtime code into scripts/ would pass.
+      runGit(cwd, ['diff', '--name-only', '--no-renames', from + '..HEAD'])
+        .split('\n')
+        .filter(Boolean),
+    fileAt: (rev, path) => runGit(cwd, ['show', rev + ':' + path]),
   };
+}
+
+function checkCompletionCheckout(a, local) {
+  check(
+    a.mode === 'normal' && COMMIT_SHA_PATTERN.test(a.functionsSha ?? ''),
+    'completion requires normal mode and the deployed Functions SHA'
+  );
+  if (a.functionsSha === a.sha) return;
+  const changed = local.changedSince(a.functionsSha);
+  const outside = changed.filter((p) => !completionTooling.test(p) && p !== 'package.json');
+  check(outside.length === 0, 'completion changes runtime code: ' + outside.join(', '));
+  if (changed.includes('package.json')) {
+    const { scripts: _before, ...before } = JSON.parse(
+      local.fileAt(a.functionsSha, 'package.json')
+    );
+    const { scripts: _after, ...after } = json('package.json');
+    check(equal(before, after), 'completion changes package dependencies');
+  }
 }
 
 export function validateCheckout(a, scope, env, local = checkout(env)) {
@@ -133,6 +161,7 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
       /^(https:\/\/github\.com\/|git@github\.com:)Frik580\/SkiAcademy_DB(?:\.git)?$/.test(origin),
     'wrong repository, SHA or dirty checkout'
   );
+  if (scope === 'completion') checkCompletionCheckout(a, local);
   check(
     require('firebase-tools/package.json').version === '15.34.1' &&
       rc.projects.prod === project &&
@@ -252,6 +281,23 @@ export function validatePlan(a, now = Date.now()) {
     ) && Object.entries(a.ruleHashes).every(([p, h]) => h === hash(readFileSync(p + '.rules'))),
     'unapproved rules'
   );
+  if (scope === 'completion')
+    check(
+      exactKeys(baseline.functions, ids) &&
+        ids.every(
+          (id) =>
+            revisionLabel.test(baseline.functions[id]?.revision ?? '') &&
+            baseline.functions[id].sha === a.functionsSha
+        ) &&
+        exactKeys(
+          baseline.events,
+          ids.filter((id) => functions[id].type === 'eventarc')
+        ) &&
+        Object.values(baseline.events).every((e) => e?.name && e.uid && e.transport?.pubsub) &&
+        typeof baseline.projectIamEtag === 'string' &&
+        Array.isArray(baseline.indexes),
+      'completion requires the accepted post-Functions snapshot'
+    );
   if (!phases.includes('functions'))
     return check(
       equal(operations, {}) &&
@@ -586,6 +632,41 @@ async function managedInfrastructure(get, a, after, current) {
   }
 }
 
+// The live fleet must still be exactly the accepted post-Functions state.
+async function completionSnapshot(a, reader, current) {
+  const { get } = reader;
+  for (const id of ids) {
+    const fn = current.get(nameOf(id));
+    check(
+      fn?.serviceConfig?.revision === a.baseline.functions[id].revision &&
+        fn.labels?.commit_sha === a.functionsSha,
+      'completion Functions drift ' + id
+    );
+  }
+  const events =
+    (await get('eventarc', 'v1/projects/' + project + '/locations/-/triggers?pageSize=100'))
+      .triggers ?? [];
+  check(events.length === Object.keys(a.baseline.events).length, 'completion Eventarc drift');
+  for (const [id, old] of Object.entries(a.baseline.events)) {
+    const event = events.find((x) => x.destination?.cloudFunction === nameOf(id));
+    check(
+      event?.name === old.name && event.uid === old.uid && equal(event.transport, old.transport),
+      'completion Eventarc drift ' + id
+    );
+  }
+  const iam = await reader.projectPolicy();
+  check(iam.etag === a.baseline.projectIamEtag, 'project IAM baseline changed');
+  const indexes = await get(
+    'firestore',
+    'v1/projects/' + project + '/databases/(default)/collectionGroups/-/indexes'
+  );
+  check(
+    equal(indexes.indexes.map((x) => x.name).sort(), a.baseline.indexes) &&
+      indexes.indexes.every((x) => x.state === 'READY'),
+    'LIVE index not READY or unexpected index delta'
+  );
+}
+
 export async function liveGate(a, reader, phase, report) {
   const { get, principal } = reader;
   if (!phase || phase === 'child') {
@@ -657,6 +738,7 @@ export async function liveGate(a, reader, phase, report) {
         'initial fleet transition required'
       );
       await managedInfrastructure(get, a, false, current);
+      if (a.scope === 'completion') await completionSnapshot(a, reader, current);
       return;
     }
     // The pinned CLI attempts an IAM write *after* creating HTTP/callable or scheduled services.

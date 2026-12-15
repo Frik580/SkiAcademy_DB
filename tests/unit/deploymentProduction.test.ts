@@ -64,8 +64,14 @@ const phasesByScope = {
   functions: ['functions'],
   hosting: ['hosting'],
   rules: ['firestore'],
+  completion: ['firestore', 'storage', 'hosting'],
 };
 type Scope = keyof typeof phasesByScope;
+const completionEvent = (id: string) => ({
+  name: 'projects/' + project + '/locations/eur3/triggers/' + id,
+  uid: 'uid-' + id,
+  transport: { pubsub: { topic: 'projects/' + project + '/topics/t' } },
+});
 function fixture(scope: Scope = 'full') {
   const phases = [...phasesByScope[scope]];
   const has = phases.includes('functions');
@@ -74,7 +80,7 @@ function fixture(scope: Scope = 'full') {
     serviceAgentUniqueIds: {} as Record<string, string>,
     projectIamEtag: 'approved-etag',
     functions: Object.fromEntries(
-      has
+      has || scope === 'completion'
         ? ids.map((id) => [id, { revision: id.toLowerCase().slice(0, 53) + '-00001-abc', sha }])
         : []
     ),
@@ -129,6 +135,7 @@ function fixture(scope: Scope = 'full') {
         .map((p) => [p, digest(readFileSync(p + '.rules'))])
     ),
     indexDelta: [] as string[],
+    functionsSha: scope === 'completion' ? sha : undefined,
     managed: Object.fromEntries(
       has
         ? ids
@@ -137,7 +144,15 @@ function fixture(scope: Scope = 'full') {
         : []
     ),
   };
+  if (scope === 'completion')
+    Object.assign(baseline, {
+      events: Object.fromEntries(
+        ids.filter((id) => functions[id].type === 'eventarc').map((id) => [id, completionEvent(id)])
+      ),
+    });
   const local = {
+    changedSince: vi.fn((_from: string): string[] => []),
+    fileAt: vi.fn((_rev: string, path: string) => readFileSync(path, 'utf8')),
     rc: JSON.parse(readFileSync('.firebaserc', 'utf8')),
     config: structuredClone(config),
     gitHead: sha,
@@ -179,6 +194,7 @@ function fixture(scope: Scope = 'full') {
     functions: 'deploy:functions:prod',
     hosting: 'deploy:prod',
     rules: 'deploy:rules:prod',
+    completion: 'deploy:prod:complete',
   } as const;
   const script = pkg.scripts[command[scope]];
   const run = () => runReleaseCommand(script.split(' '), options);
@@ -213,6 +229,88 @@ describe('production release entrypoints', () => {
       'check:clone',
       '--environment production --functions',
     ]);
+  });
+  it('routes completion through Rules and dual Hosting without Functions writes', async () => {
+    const { run, calls, script } = fixture('completion');
+    expect(script).toBe('node scripts/runReleaseCommand.mjs completion:prod');
+    expect((await run()).report.status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(calls).toEqual([
+      'check:null',
+      'npm run build:prod',
+      'check:null',
+      'firebase deploy --project prod --only firestore:rules',
+      'check:firestore',
+      'firebase deploy --project prod --only storage',
+      'check:storage',
+      'firebase deploy --project prod --only hosting',
+      'check:hosting',
+      '--environment production --primary-only',
+      'check:beforeClone',
+      'firebase hosting:clone ski-school-8f3ca:live carveacademy:live --project ski-school-8f3ca',
+      'check:clone',
+      '--environment production',
+    ]);
+  });
+  const completionRejects: [string, (f: Fixture) => void][] = [
+    ['initial mode', (f) => (f.approval.mode = 'initial')],
+    ['Functions phase', (f) => f.approval.phases.unshift('functions')],
+    ['Functions operation', (f) => (f.approval.operations = { [ids[0]]: 'PATCH' })],
+    ['managed change', (f) => (f.approval.managed = { [ids[0]]: 'eventarc:PATCH' })],
+    [
+      'Service Usage POST',
+      (f) => (f.approval.serviceIdentityOperations = ['POST generateServiceIdentity']),
+    ],
+    ['index delta', (f) => f.approval.indexDelta.push('create LIVE')],
+    ['missing Functions SHA', (f) => delete f.approval.functionsSha],
+    [
+      'foreign Functions revision',
+      (f) => (f.approval.baseline.functions[ids[0]].sha = 'c'.repeat(40)),
+    ],
+    [
+      'missing Eventarc snapshot',
+      (f) => delete f.approval.baseline.events.deliverDomainOutboxOnCreate,
+    ],
+    [
+      'runtime code change',
+      (f) => {
+        f.approval.functionsSha = 'c'.repeat(40);
+        f.local.changedSince.mockReturnValue(['scripts/x.mjs', 'functions/src/index.ts']);
+      },
+    ],
+    [
+      'Hosting code change',
+      (f) => {
+        f.approval.functionsSha = 'c'.repeat(40);
+        f.local.changedSince.mockReturnValue(['src/App.tsx']);
+      },
+    ],
+    [
+      'dependency change',
+      (f) => {
+        f.approval.functionsSha = 'c'.repeat(40);
+        f.local.changedSince.mockReturnValue(['package.json']);
+        f.local.fileAt.mockReturnValue(JSON.stringify({ ...pkg, dependencies: {} }));
+      },
+    ],
+  ];
+  it.each(completionRejects)('rejects completion with %s before any write', async (_, change) => {
+    const f = fixture('completion');
+    change(f);
+    expect((await f.run()).exitCode).not.toBe(0);
+    expect(f.spawnDeploy).not.toHaveBeenCalled();
+    expect(f.liveGate).not.toHaveBeenCalled();
+  });
+  it('accepts completion on a tooling-only SHA after the deployed Functions SHA', async () => {
+    const f = fixture('completion');
+    f.approval.functionsSha = 'c'.repeat(40);
+    for (const id of ids) f.approval.baseline.functions[id].sha = 'c'.repeat(40);
+    f.local.changedSince.mockReturnValue([
+      'scripts/productionRelease.mjs',
+      'tests/unit/x.ts',
+      'package.json',
+    ]);
+    expect((await f.run()).report.status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(f.local.changedSince).toHaveBeenCalledWith('c'.repeat(40));
   });
   it.each(['rules', 'hosting', 'functions'] as const)(
     'limits %s to its requested scope',
@@ -1399,6 +1497,7 @@ describe('metadata gates with mocked read-only APIs', () => {
               return [
                 {
                   name: 'projects/' + project + '/locations/eur3/triggers/' + id,
+                  uid: 'uid-' + id,
                   serviceAccount: identity,
                   destination: { cloudFunction: nameOf(id) },
                   transport: { pubsub: { topic: 'projects/' + project + '/topics/t' } },
@@ -1511,7 +1610,10 @@ describe('metadata gates with mocked read-only APIs', () => {
           get,
           principal: 'test',
           projectPolicy: () => ({
-            etag: fault === 'IAM drift' ? 'changed' : initialBaseline?.projectIamEtag,
+            etag:
+              fault === 'IAM drift'
+                ? 'changed'
+                : (initialBaseline?.projectIamEtag ?? a.baseline.projectIamEtag),
           }),
         }),
       },
@@ -1568,6 +1670,24 @@ describe('metadata gates with mocked read-only APIs', () => {
       }
     }
   );
+  it('accepts the accepted post-Functions snapshot for completion and stops at failed local build', async () => {
+    const { result, f } = await exercise('', 'completion');
+    expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });
+    expect(f.spawnDeploy.mock.calls.map(([c]) => c)).toEqual(['npm run build:prod']);
+  });
+  it.each([
+    ['revision', 'completion Functions drift'],
+    ['trigger replacement', 'completion Eventarc drift'],
+    ['IAM drift', 'project IAM baseline changed'],
+    ['compute', 'identity transition'],
+    ['legacy scheduler', ''],
+    ['public managed service', ''],
+  ])('blocks completion on %s before any write', async (fault, reason) => {
+    const { result, f } = await exercise(fault, 'completion');
+    expect(result.report.status).toBe('PRECONDITION_FAILED');
+    expect(result.report.reason).toContain(reason);
+    expect(f.spawnDeploy).not.toHaveBeenCalled();
+  });
   it('accepts the exact initial legacy fleet with project IAM and managed service prerequisites', async () => {
     const { result } = await exercise('', 'full', true);
     expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });

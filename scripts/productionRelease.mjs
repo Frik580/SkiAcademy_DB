@@ -115,7 +115,8 @@ export function checkout(env) {
     config: json('firebase.json'),
     env,
     changedSince: (from) =>
-      runGit(cwd, ['diff', '--name-only', from + '..HEAD'])
+      // Renames must list both paths, or moving runtime code into scripts/ would pass.
+      runGit(cwd, ['diff', '--name-only', '--no-renames', from + '..HEAD'])
         .split('\n')
         .filter(Boolean),
     fileAt: (rev, path) => runGit(cwd, ['show', rev + ':' + path]),

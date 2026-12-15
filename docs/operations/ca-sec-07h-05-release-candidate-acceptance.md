@@ -139,6 +139,8 @@ npm run deploy:prod:full
 
 Следующий этап после допуска — **CA-SEC-07H-06 · Controlled Production Full Deployment**.
 
+**Обновление 15.12.2026.** Выпуск выполнен двумя запусками: Functions на `9264bf5b` с принятым отклонением D-1, затем completion Rules и Hosting на `f1270750`. Smoke выполнен владельцем, коммерческие операции и изоляция данных NOT VERIFIED. См. [закрытие CA-SEC-07H](ca-sec-07h-closure.md).
+
 ## Final IAM and rollback assessment
 
 Этот проход переиспользует подтверждённые проверки 04B/05. Кандидат и CI run 49139261119 совпадают с исходной приёмкой. Локально прошли 46 synthetic tests по initial, partial failure и IAM из `deploymentProduction.test.ts`. Узкий запрос Cloud Audit Logs вернул шесть записей `cloudbuild.builds.create` от `service-782358732601@gcf-admin-robot.iam.gserviceaccount.com` на `projects/ski-school-8f3ca` за 17 ноября 2026 UTC. Последняя — **21:22:10.857946Z**, `granted=true`, build в `us-central1`. Это историческое подтверждение той же parent-пары. Оно не подтверждает выдачу токена для нового B или текущую применимость PAB. В ограниченную выборку другие permission/principal не попали.

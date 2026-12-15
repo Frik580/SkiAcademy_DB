@@ -6,6 +6,8 @@
 
 13 декабря 2026. **04B Infrastructure configuration COMPLETE · Effective IAM acceptance PARTIAL.** Подтверждены две SA без пользовательских ключей, `CarveRuntimeAuth`, восемь исходных grants, 15 Run invoker grants и один LIVE-индекс READY. Владелец принял положительный прямой `actAs` на обеих SA только для подготовки. Результат Troubleshooter остаётся `UNKNOWN_INFO` по PAB. [Фактический журнал и effective IAM](ca-sec-07h-04b-cloud-preparation.md).
 
+15 декабря 2026. **CA-SEC-07H — DONE.** Functions 67/67 на `9264bf5b`, Rules и оба Hosting sites на `f1270750`, отклонение D-1 (замена восьми Eventarc triggers) принято владельцем. `AUTHENTICATED UI SMOKE — PASS, OWNER VERIFIED`. Коммерческие операции и изоляция данных в Production — NOT VERIFIED. IAM cleanup вынесен в CA-SEC-07I. [Итоговый baseline и приёмка](ca-sec-07h-closure.md). Разделы ниже сохраняют состояние на момент аудита и подготовки.
+
 ## 2. Audit scope
 
 Чтение Git/GitHub, Functions v2, Run services/revisions и IAM, Build, Registry, Scheduler, Eventarc, Firestore Admin, Storage, Rules, Hosting live и публичного build-info, Auth, Secret Manager metadata, Monitoring и Logging. Снимки последовательные, не атомарные. Права Troubleshooter ограничены. Нет подмены identity, чтения secret payload, полного обхода документов, объектных ACL, пользовательских сообщений или реальных smoke-операций. Даже чтение приложения может писать admission counters. Deploy, dry-run, создание fixtures, изменения IAM, данных и обработка очередей исключены.
@@ -270,6 +272,8 @@ firebase hosting:clone 'ski-school-8f3ca:@11beb5df338530da' 'ski-school-8f3ca:li
 Владелец утвердил ограниченный scope IAM и LIVE-индекса для 04B и назначил deploy principal. В 05 владелец принял локальную репетицию и риск временной недоступности при первоначальном выпуске. После закрытия IAM потребуется отдельное разрешение на rollout и указание ответственного за recovery. Перед rollout повторить ограниченную проверку коммерческих обязательств по действующему preflight. Решения о карточках старого формата, исторических связях LIVE Account–Instructor и двух старых уведомлениях остаются в backlog коммерческого запуска. Аварийные мутации требуют отдельного разрешения.
 
 ## 23. Final readiness verdict
+
+**Итог 15.12.2026: CA-SEC-07H DONE, Production выпущен и принят.** Блокер §21 закрыт выпуском. Вердикт ниже — исторический, на момент приёмки кандидата. Актуальное состояние, ограничения проверки и следующий этап — в [закрытии CA-SEC-07H](ca-sec-07h-closure.md).
 
 **Release candidate acceptance BLOCKED по Effective IAM · Infrastructure configuration COMPLETE · Production rollout NOT AUTHORIZED.** [CA-SEC-07H-05](ca-sec-07h-05-release-candidate-acceptance.md) привязывает приёмку к `6eb7282e90a0d7ce1188df06b599b1c753674f16`. `quality` и `Playwright E2E` прошли на этом SHA. Dedicated Runtime/Build identities и LIVE-индекс `CICAgJil_p8K` READY. Initial transition IMPLEMENTED, TEST index delta 0, migration NOT REQUIRED.
 

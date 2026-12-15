@@ -358,6 +358,11 @@ export const RELEASE_TARGET_SPECS = {
     scope: 'full',
     deploy: null, // Ordered phases only, never a bare Firebase deploy.
   },
+  'completion:prod': {
+    environment: 'production',
+    scope: 'completion',
+    deploy: null, // Rules and Hosting phases of an accepted partial full release.
+  },
   'rules:prod': {
     environment: 'production',
     scope: 'rules',

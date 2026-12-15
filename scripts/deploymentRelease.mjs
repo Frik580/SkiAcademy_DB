@@ -87,7 +87,9 @@ export async function runRelease(key, options = {}) {
     report.status = 'PLAN_REJECTED';
     validatePlan(approval);
     report.status = 'PRECONDITION_FAILED';
-    reader = await (production.reader ?? productionReader)();
+    reader = await (production.reader ?? productionReader)({
+      isFresh: () => Date.parse(approval.expiresAt) > Date.now(),
+    });
     await gate(approval, reader, null, report);
     report.completed.push('preflight');
     for (const phase of approval.phases.filter((p) => p === 'hosting' || p === 'functions')) {

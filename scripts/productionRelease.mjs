@@ -303,7 +303,55 @@ export function validatePlan(a, now = Date.now()) {
   }
 }
 
-export async function productionReader() {
+// Only read-only GET evidence is retried, and only for explicit transient network failures.
+const TRANSIENT_NETWORK_CODES = new Set([
+  'UND_ERR_CONNECT_TIMEOUT',
+  'UND_ERR_HEADERS_TIMEOUT',
+  'UND_ERR_SOCKET',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'EAI_AGAIN',
+]);
+const RETRY_DELAYS_MS = [1000, 3000];
+const networkCodes = (err) =>
+  [err?.original, err?.original?.cause, err?.cause]
+    .map((e) => e?.code)
+    .filter((code) => typeof code === 'string');
+
+export async function readEvidence(
+  read,
+  where,
+  allowPage = false,
+  { isFresh = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}
+) {
+  for (let attempt = 1; ; attempt++) {
+    let body;
+    try {
+      ({ body } = await read());
+    } catch (err) {
+      const codes = networkCodes(err);
+      const code = codes.find((c) => TRANSIENT_NETWORK_CODES.has(c)) ?? codes[0];
+      if (TRANSIENT_NETWORK_CODES.has(code) && attempt <= RETRY_DELAYS_MS.length) {
+        await sleep(RETRY_DELAYS_MS[attempt - 1]);
+        check(isFresh(), 'approval expired during retry ' + where);
+        continue;
+      }
+      const detail = code ?? (err?.status ? 'HTTP ' + err.status : 'UNCLASSIFIED');
+      throw new Error(
+        'Missing or incomplete evidence ' + where + ' (' + detail + ', attempt ' + attempt + ')'
+      );
+    }
+    if (
+      !body ||
+      typeof body !== 'object' ||
+      !((allowPage || !body.nextPageToken) && !body.unreachable?.length)
+    )
+      throw new Error('Missing or incomplete evidence ' + where + ' (incomplete response)');
+    return body;
+  }
+}
+
+export async function productionReader({ isFresh = () => true } = {}) {
   const { Client } = require('firebase-tools/lib/apiv2');
   const account = require('firebase-tools/lib/auth').selectAccount(undefined, process.cwd());
   check(account?.user?.email && !process.env.FIREBASE_TOKEN, 'explicit Firebase user required');
@@ -312,18 +360,17 @@ export async function productionReader() {
     true
   );
   check(authenticated === account.user.email, 'explicit Firebase user required');
-  const get = async (service, path, allowPage = false) => {
-    try {
-      const client = new Client({
-        urlPrefix: 'https://' + service + '.googleapis.com',
-        auth: true,
-      });
-      const { body } = await client.get('/' + path);
-      check((allowPage || !body.nextPageToken) && !body.unreachable?.length, 'incomplete response');
-      return body;
-    } catch {
-      throw new Error('Missing or incomplete evidence ' + service + ' ' + path.split('?')[0]);
-    }
+  const get = (service, path, allowPage = false) => {
+    const client = new Client({
+      urlPrefix: 'https://' + service + '.googleapis.com',
+      auth: true,
+    });
+    return readEvidence(
+      () => client.get('/' + path),
+      service + ' ' + path.split('?')[0],
+      allowPage,
+      { isFresh }
+    );
   };
   const projectPolicy = async () => {
     const client = new Client({

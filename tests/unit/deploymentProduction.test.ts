@@ -17,6 +17,7 @@ import { renderFunctionsProvenanceModule } from '../../scripts/deploymentProvena
 import {
   liveGate,
   productionReader,
+  readEvidence,
   validatePlan,
   readApproval,
   verifyCompiledProvenance,
@@ -502,6 +503,61 @@ describe('initial residual IAM acceptance', () => {
       const env = writeResidualApproval(f, dir);
       if (fault === 'changed digest') writeFileSync(join(dir, 'iam.json'), '{}');
       expect(() => validatePlan(readApproval(env))).toThrow(error);
+    });
+  });
+
+  describe('read-only evidence retries', () => {
+    const network = (code: string) =>
+      Object.assign(new Error('fetch failed'), { original: { code } });
+    const run = (read: () => Promise<unknown>, isFresh = () => true) => {
+      const sleep = vi.fn(async () => undefined);
+      return { sleep, result: readEvidence(read, 'svc path', true, { isFresh, sleep }) };
+    };
+
+    it('retries an explicit transient network error with 1s and 3s delays', async () => {
+      const read = vi
+        .fn()
+        .mockRejectedValueOnce(network('UND_ERR_CONNECT_TIMEOUT'))
+        .mockRejectedValueOnce(network('ECONNRESET'))
+        .mockResolvedValue({ body: { releases: [] } });
+      const { sleep, result } = run(read);
+      await expect(result).resolves.toEqual({ releases: [] });
+      expect(read).toHaveBeenCalledTimes(3);
+      expect(sleep.mock.calls).toEqual([[1000], [3000]]);
+    });
+
+    it('fails closed after three attempts and keeps the original code', async () => {
+      const read = vi.fn().mockRejectedValue(network('UND_ERR_CONNECT_TIMEOUT'));
+      const { result } = run(read);
+      await expect(result).rejects.toThrow(
+        'Missing or incomplete evidence svc path (UND_ERR_CONNECT_TIMEOUT, attempt 3)'
+      );
+      expect(read).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      [Object.assign(new Error('denied'), { status: 403 }), 'HTTP 403'],
+      [network('ECONNREFUSED'), 'ECONNREFUSED'],
+      [new Error('unknown'), 'UNCLASSIFIED'],
+    ])('does not retry non-transient errors (%#)', async (error, detail) => {
+      const read = vi.fn().mockRejectedValue(error);
+      const { sleep, result } = run(read);
+      await expect(result).rejects.toThrow('(' + detail + ', attempt 1)');
+      expect(read).toHaveBeenCalledTimes(1);
+      expect(sleep).not.toHaveBeenCalled();
+    });
+
+    it('stops retrying when the approval has expired', async () => {
+      const read = vi.fn().mockRejectedValue(network('ETIMEDOUT'));
+      const { result } = run(read, () => false);
+      await expect(result).rejects.toThrow('approval expired during retry svc path');
+      expect(read).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not retry an incomplete response', async () => {
+      const read = vi.fn().mockResolvedValue({ body: { unreachable: ['x'] } });
+      await expect(run(read).result).rejects.toThrow('(incomplete response)');
+      expect(read).toHaveBeenCalledTimes(1);
     });
   });
 

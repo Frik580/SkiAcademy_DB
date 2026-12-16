@@ -84,6 +84,8 @@ Approval completion-запуска: один запуск, TTL до 17:41:24Z, `
 
 До закрытия CA-SEC-07I parity с 07F по удалению прежних широких ролей не заявляется.
 
+**Update 16.12.2026:** CA-SEC-07I — DONE, итог и сохранённые privileges — в [закрытии 07I](ca-sec-07i-closure.md).
+
 ## 7. Roadmap
 
 | Этап                                                                                                                      | Статус                                                                                                        |
@@ -91,7 +93,7 @@ Approval completion-запуска: один запуск, TTL до 17:41:24Z, `
 | CA-SEC-07F · Staging release acceptance                                                                                   | DONE                                                                                                          |
 | CA-SEC-07G · Functional release acceptance                                                                                | DONE                                                                                                          |
 | CA-SEC-07H · Production readiness, guarded release, acceptance                                                            | **DONE**                                                                                                      |
-| CA-SEC-07I · Production IAM cleanup (§6)                                                                                  | NEXT, требует approval владельца                                                                              |
+| CA-SEC-07I · Production IAM cleanup (§6)                                                                                  | **DONE**, [закрытие](ca-sec-07i-closure.md)                                                                   |
 | Коммерческая проверка и изоляция данных в Production (§5)                                                                 | BACKLOG, решение владельца о scope без тестовых данных или с согласованными fixtures                          |
 | Backlog коммерческого запуска: три LIVE-курса старого формата, две pending obligations, непарная связь Account–Instructor | BACKLOG, решения владельца ([§22 готовности](ca-sec-07h-production-readiness.md#22-owner-decisions-required)) |
 

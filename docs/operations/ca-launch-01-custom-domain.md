@@ -4,9 +4,9 @@ Date: 2026-12-17. Project `ski-school-8f3ca`. Hosting site `ski-school-8f3ca` (c
 
 ## Status
 
-`CUSTOM_DOMAIN_VERIFIED` for infrastructure, HTTPS, redirect, media, Cloud Functions reachability and build provenance.
+`CUSTOM_DOMAIN_VERIFIED`.
 
-`AUTHENTICATED WORKFLOW: NOT VERIFIED` by the release agent. Google/email sign-in and the student, instructor and admin cabinets need real credentials and were left to the owner. This document does not record their result.
+Infrastructure, HTTPS, redirect, media, Cloud Functions reachability and build provenance were verified by the release agent. Google/email sign-in and the student, instructor and admin cabinets need real credentials: the owner confirmed in chat on 2026-12-17 that they work on `https://carve.academy`. The agent did not exercise them.
 
 ## Configuration
 

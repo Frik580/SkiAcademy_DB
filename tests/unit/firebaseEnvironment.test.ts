@@ -225,6 +225,40 @@ describe('firebase environment guard', () => {
     }
   });
 
+  it('accepts the production custom domain only with the production project', () => {
+    expect(() =>
+      assertFirebaseEnvironment({
+        hostname: 'carve.academy',
+        projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+        useEmulators: false,
+      })
+    ).not.toThrow();
+    expect(() =>
+      assertFirebaseEnvironment({
+        hostname: 'carve.academy',
+        projectId: STAGING_FIREBASE_PROJECT_ID,
+        useEmulators: false,
+      })
+    ).toThrow(FirebaseEnvironmentGuardError);
+  });
+
+  it('keeps the existing Firebase Hosting production hosts allowed', () => {
+    for (const hostname of [
+      'ski-school-8f3ca.web.app',
+      'ski-school-8f3ca.firebaseapp.com',
+      'carveacademy.web.app',
+      'carveacademy.firebaseapp.com',
+    ]) {
+      expect(() =>
+        assertFirebaseEnvironment({
+          hostname,
+          projectId: PRODUCTION_FIREBASE_PROJECT_ID,
+          useEmulators: false,
+        })
+      ).not.toThrow();
+    }
+  });
+
   it('rejects localhost when the Firebase project is production', () => {
     expect(() =>
       assertFirebaseEnvironment({

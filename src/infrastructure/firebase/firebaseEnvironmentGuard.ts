@@ -8,6 +8,7 @@ const PRODUCTION_HOSTS = new Set([
   'ski-school-8f3ca.firebaseapp.com',
   'carveacademy.web.app',
   'carveacademy.firebaseapp.com',
+  'carve.academy',
 ]);
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);

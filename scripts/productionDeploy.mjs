@@ -57,6 +57,7 @@ import {
   confirmOwner,
   createRelease,
   findRelease,
+  markLatest,
   journalState,
   readJournal,
   releaseHome,
@@ -233,9 +234,17 @@ function withLock(home, fn) {
   try {
     fd = openSync(path, 'wx');
   } catch {
-    throw new Error(
-      'another Production release holds ' + path + ' (remove it only if no release is running)'
-    );
+    // A lock left by a killed process (Ctrl+C, closed terminal) is stale once its pid is gone.
+    const pid = Number(readFileSync(path, 'utf8'));
+    let alive = false;
+    try {
+      alive = Number.isInteger(pid) && pid > 0 && process.kill(pid, 0);
+    } catch {
+      alive = false;
+    }
+    if (alive) throw new Error('another Production release (pid ' + pid + ') holds ' + path);
+    unlinkSync(path);
+    fd = openSync(path, 'wx');
   }
   writeFileSync(fd, String(process.pid));
   closeSync(fd);
@@ -343,6 +352,7 @@ async function execute(
   });
   const bundle = writeBundle(release.dir, approval, records);
   journal({ type: 'approved', approval, path: bundle.path, digest: bundle.digest });
+  markLatest(home, release.id);
   deps.log('Approval ' + bundle.path + ' · sha256 ' + bundle.digest);
 
   const env = {
@@ -554,6 +564,33 @@ export function journalDrift({ approval, snapshot, candidate }) {
   return drift;
 }
 
+// Merges a release with the releases it continued: earliest baseline, union of changes.
+export function chainApproval(home, found) {
+  const chain = [];
+  const seen = new Set();
+  for (let current = found; current && !seen.has(current.id);) {
+    seen.add(current.id);
+    const state = journalState(readJournal(current.dir));
+    if (!state.approval) break;
+    chain.unshift(state.approval.approval);
+    const previous = state.approval.approval.continuationOf;
+    current = previous ? findRelease(home, previous) : null;
+  }
+  const [first, ...rest] = chain;
+  const merged = structuredClone(first);
+  for (const next of rest) {
+    for (const [id, op] of Object.entries(next.operations ?? {}))
+      if (op !== 'SKIP') merged.operations[id] = op;
+    merged.functionTargets = [
+      ...new Set([...(merged.functionTargets ?? []), ...(next.functionTargets ?? [])]),
+    ];
+    merged.sites = [...new Set([...(merged.sites ?? []), ...(next.sites ?? [])])];
+    merged.phases = [...new Set([...(merged.phases ?? []), ...(next.phases ?? [])])];
+    merged.indexDelta = [...(merged.indexDelta ?? []), ...(next.indexDelta ?? [])];
+  }
+  return merged;
+}
+
 export function withinOriginal(remaining, original) {
   const fnBefore = original.components.functions?.targets ?? [];
   const keys = (plan) => (plan.components.indexes?.create ?? []).map(indexKey);
@@ -665,7 +702,8 @@ async function commandRollback(deps, options, home) {
     const state = journalState(readJournal(found.dir));
     if (!state.approval)
       throw new Error('release ' + found.id + ' has no approval; nothing it could have changed');
-    ({ actions, kept } = planRollback({ approval: state.approval.approval, snapshot }));
+    // A completed continuation chain is rolled back to the baseline of its first release.
+    ({ actions, kept } = planRollback({ approval: chainApproval(home, found), snapshot }));
   }
   deps.log((options.releasePins ? 'Release traffic pins' : 'Rollback of ' + found.id) + ':');
   for (const action of actions) deps.log('  ' + describe(action));
@@ -679,12 +717,14 @@ async function commandRollback(deps, options, home) {
   );
   const phrase = options.releasePins ? 'RELEASE PINS' : 'ROLLBACK';
   const confirmation = await deps.confirm({ phrases: [phrase], env: deps.env });
+  // Pin operations get their own journal and never become the `latest` release.
   const dir =
     found?.dir ??
     createRelease(
       home,
       runGit(process.cwd(), ['rev-parse', 'HEAD']) ?? '0'.repeat(40),
-      new Date(deps.now())
+      new Date(deps.now()),
+      'pins'
     ).dir;
   appendJournal(dir, { type: 'rollback-start', actions, confirmation });
   let executed = [];
@@ -693,6 +733,7 @@ async function commandRollback(deps, options, home) {
     executed = await executeRollback({
       actions,
       writer: deps.writer(),
+      reader,
       spawn: deps.spawn,
       env: deps.env,
       log: deps.log,

@@ -210,18 +210,27 @@ export function writeBundle(dir, approval, records) {
 }
 
 // ---------- Journal ----------
-export function createRelease(root, sha, now = new Date()) {
-  const id =
-    now
-      .toISOString()
-      .replace(/[-:]/g, '')
-      .replace(/\.\d+Z$/, 'Z') +
-    '-' +
-    sha.slice(0, 8);
-  const dir = join(root, 'releases', id);
-  mkdirSync(dir, { recursive: true });
+// A release directory becomes `latest` only once it is approved (markLatest). Releases that
+// stopped before approval and pin operations never hide an interrupted approved release.
+export function createRelease(root, sha, now = new Date(), kind = 'releases') {
+  // Every journal gets its own directory: a continuation started in the same second as the
+  // release it continues must not append into (and point back at) that release.
+  for (let t = now.getTime(); ; t += 1000) {
+    const id =
+      new Date(t)
+        .toISOString()
+        .replace(/[-:]/g, '')
+        .replace(/\.\d+Z$/, 'Z') +
+      '-' +
+      sha.slice(0, 8);
+    const dir = join(root, kind, id);
+    if (existsSync(dir)) continue;
+    mkdirSync(dir, { recursive: true });
+    return { id, dir };
+  }
+}
+export function markLatest(root, id) {
   writeFileSync(join(root, 'latest'), id + '\n');
-  return { id, dir };
 }
 export function appendJournal(dir, event) {
   appendFileSync(

@@ -95,9 +95,11 @@ Approval: TTL 60 мин с момента подтверждения, привя
 
 Журнал `journal.jsonl`: план, approval (путь и digest), начало и проверка каждой фазы, итог.
 
+Каждый запуск пишет журнал в свой каталог `~/.carve-release/ski-school-8f3ca/releases/<id>`. Указатель `latest` перемещается только после подтверждения владельцем; выпуск без подтверждения и снятие закреплений (`pins/<id>`) его не трогают. Параллельный запуск блокирует `release.lock`; lock процесса, которого уже нет (Ctrl+C, закрытый терминал), заменяется автоматически.
+
 `deploy:prod:complete`: тот же SHA кандидата; drift-проверка (каждый live-ресурс равен baseline или результату этого выпуска, иначе `DRIFT` и остановка); повторное планирование от live-состояния, поэтому выполняются только незавершённые операции. Подтверждение переиспользуется, только если остаток — подмножество подтверждённого плана и исходный approval действует ещё ≥ 5 мин; срок не продлевается. Иначе — новое подтверждение.
 
-`deploy:prod:rollback`: порядок Hosting → Functions → Rules. Hosting — `firebase hosting:clone <site>:@<baseline version> <site>:live`, Functions — 100% трафика на baseline revision (Cloud Run API), Rules — release на baseline ruleset. Подтверждение `ROLLBACK`. Статус `ROLLBACK_VERIFIED` только после чтения Production обратно, иначе `ROLLBACK_INCOMPLETE`. Атомарного отката нет; данные не восстанавливаются; созданные индексы и новые Functions остаются. Закреплённый трафик блокирует следующий выпуск этих Functions (`PINNED_TRAFFIC`) до `deploy:prod:rollback -- --release-pins`.
+`deploy:prod:rollback`: порядок Hosting → Functions → Rules. Hosting — `firebase hosting:clone <site>:@<baseline version> <site>:live`, Functions — 100% трафика на baseline revision (Cloud Run API), Rules — release на baseline ruleset. Для выпуска, завершённого через `complete`, откат охватывает всю цепочку `continuationOf` и возвращает к baseline первого выпуска. Functions — PATCH полного ресурса Cloud Run Service с его `etag`, меняется только `traffic`. Подтверждение `ROLLBACK`. Статус `ROLLBACK_VERIFIED` только после чтения Production обратно, иначе `ROLLBACK_INCOMPLETE`. Атомарного отката нет; данные не восстанавливаются; созданные индексы и новые Functions остаются. Закреплённый трафик блокирует следующий выпуск этих Functions (`PINNED_TRAFFIC`) до `deploy:prod:rollback -- --release-pins`.
 
 ## 9. Post-deploy verification
 

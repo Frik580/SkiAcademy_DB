@@ -2,7 +2,7 @@
 // CA-OPS-01: end-to-end runner scenarios against an emulated Production. The generated approval
 // bundle is checked by the real Deploy Guard readApproval and validatePlan.
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import manifest from '../../scripts/productionIdentity.json';
@@ -79,6 +79,9 @@ function harness(
         const pinned = prod.traffic[id];
         const revision = pinned ?? prod.functions[id].revision;
         return {
+          name: path.slice(3),
+          etag: '"svc-etag"',
+          template: { containers: [{ image: 'gcf-artifacts/' + id.toLowerCase() }] },
           traffic: pinned
             ? [{ type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_REVISION', revision: pinned, percent: 100 }]
             : [{ type: 'TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST', percent: 100 }],
@@ -107,6 +110,8 @@ function harness(
       writes.push('PATCH ' + service + ' ' + path);
       if (service === 'run') {
         const id = ids.find((x) => path.endsWith('/services/' + x.toLowerCase()))!;
+        // Run v2 replaces the whole Service: a partial body would wipe the template.
+        if (!body.template || body.etag !== '"svc-etag"') throw new Error('partial Service PATCH');
         const t = body.traffic[0];
         prod.traffic[id] = t.revision ?? null;
         prod.functions[id].allTrafficOnLatestRevision = !t.revision;
@@ -389,6 +394,53 @@ describe('CA-OPS-01 runner', () => {
     const unpin = await h.run('rollback', '--release-pins');
     expect(unpin.status).toBe('ROLLBACK_VERIFIED');
     expect(h.prod.functions.protectedImages.allTrafficOnLatestRevision).toBe(true);
+    h.cleanup();
+  });
+
+  it('rolls back a completed continuation chain to the first baseline', async () => {
+    const h = harness({ changed: ['protectedImages'], paths: ['src/App.tsx'] });
+    h.failAt('hosting');
+    await h.run('release');
+    h.failAt(null);
+    await h.run('complete', '--observe', '0');
+    const first = findRelease(h.home)!;
+    const continued = journalState(readJournal(first.dir)).approval.approval;
+    expect(continued.continuationOf).toBeTruthy(); // `latest` is the continuation
+    expect(continued.continuationOf).not.toBe(first.id);
+    const base = h.approvals[0].baseline;
+    const result = await h.run('rollback');
+    expect(result.status).toBe('ROLLBACK_VERIFIED');
+    // Hosting came from the continuation, the Function from the original release.
+    expect(h.spawn).toHaveBeenCalledTimes(2);
+    expect(h.prod.traffic.protectedImages).toBe(base.functions.protectedImages.revision);
+    h.cleanup();
+  });
+
+  it('moves `latest` only for approved releases, never for pins or refused confirmations', async () => {
+    const h = harness({ changed: ['protectedImages'] });
+    await h.run('release', '--observe', '0');
+    const released = findRelease(h.home)!.id;
+    await h.run('rollback');
+    await h.run('rollback', '--release-pins');
+    expect(findRelease(h.home)!.id).toBe(released);
+    h.prod.functions.protectedImages.revision = 'protectedimages-00007-x'; // new change to plan
+    h.prod.functions.protectedImages.sha = OLD;
+    h.deps.confirm = async () => {
+      throw new Error('not given');
+    };
+    await expect(h.run('release')).rejects.toThrow(/not given/);
+    expect(findRelease(h.home)!.id).toBe(released);
+    h.cleanup();
+  });
+
+  it('replaces a release lock left by a process that no longer exists', async () => {
+    const h = harness();
+    mkdirSync(h.home, { recursive: true });
+    writeFileSync(join(h.home, 'release.lock'), '999999999');
+    expect((await h.run('release')).status).toBe('NO_CHANGES');
+    expect(existsSync(join(h.home, 'release.lock'))).toBe(false);
+    writeFileSync(join(h.home, 'release.lock'), String(process.pid)); // a live holder
+    await expect(h.run('release')).rejects.toThrow(/holds/);
     h.cleanup();
   });
 

@@ -157,6 +157,15 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
     const type = manifest.functions[id].type;
     let op;
     let reason;
+    if (!wants('functions')) {
+      // Other scopes never touch Functions: every live Function keeps its own commit.
+      if (live) {
+        functionsPlan.operations[id] = 'SKIP';
+        functionsPlan.reasons[id] = 'not in scope ' + scope;
+        functionsPlan.expectedSha[id] = live.sha;
+      }
+      continue;
+    }
     if (!live) {
       op = 'CREATE';
       reason = 'absent in Production';
@@ -203,7 +212,7 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
     if (op === 'CREATE' && (manifest.initialCreates ?? []).includes(id))
       block(plan, 'GUARD_INITIAL_CREATE', id + ': initial managed service transition required');
   }
-  for (const id of liveIds)
+  for (const id of wants('functions') ? liveIds : [])
     if (!Object.hasOwn(manifest.functions, id)) functionsPlan.deletes.push(id);
 
   // Explicit Function selection may narrow the plan, never widen it or split a shared change.

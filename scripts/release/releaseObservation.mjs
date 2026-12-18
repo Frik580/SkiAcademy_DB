@@ -81,16 +81,25 @@ export function errorFilter({ services, from, to }) {
   return parts.join(' AND ');
 }
 
-export function logQuery(writer) {
-  return async (filter) =>
-    (
-      await writer.post('logging', 'v2/entries:list', {
+export function logQuery(writer, maxPages = 20) {
+  return async (filter) => {
+    const entries = [];
+    let pageToken;
+    for (let page = 0; page < maxPages; page++) {
+      const body = await writer.post('logging', 'v2/entries:list', {
         resourceNames: ['projects/' + PROJECT],
         filter,
         orderBy: 'timestamp desc',
-        pageSize: 200,
-      })
-    ).entries ?? [];
+        pageSize: 1000,
+        ...(pageToken ? { pageToken } : {}),
+      });
+      entries.push(...(body.entries ?? []));
+      pageToken = body.nextPageToken;
+      if (!pageToken) return entries;
+    }
+    // Never conclude PASS from a truncated window.
+    throw new Error('error log window exceeds ' + maxPages + ' pages');
+  };
 }
 
 // New error signatures during the window, compared with an equally long window before release.

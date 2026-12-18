@@ -264,6 +264,22 @@ describe('CA-OPS-01 planner scenarios', () => {
     expect(narrowed.deferred).toEqual(['claimGuestProfile']);
   });
 
+  it('never touches Functions from a Hosting, Rules or indexes scope', () => {
+    const analysis = analysisOf({
+      changed: ['protectedImages'],
+      paths: ['src/App.tsx', 'functions/src/security/protectedImagesHttp.ts'],
+    });
+    for (const scope of ['hosting', 'rules', 'indexes']) {
+      const p = plan({ analysis, options: { scope } });
+      expect(p.phases).not.toContain('functions');
+      expect(p.components.functions.targets).toEqual([]);
+      expect(Object.values(p.components.functions.operations).every((op) => op === 'SKIP')).toBe(
+        true
+      );
+    }
+    expect(plan({ analysis, options: { scope: 'hosting' } }).phases).toEqual(['hosting']);
+  });
+
   it('renders a compact human plan', () => {
     const text = renderPlan(
       plan({ analysis: analysisOf({ changed: ['protectedImages'], paths: ['src/a.ts'] }) })

@@ -54,7 +54,7 @@ export function planPinRelease(snapshot) {
 const trafficTo = (revision) =>
   revision ? [{ type: REVISION, revision, percent: 100 }] : [{ type: LATEST, percent: 100 }];
 
-export async function executeRollback({ actions, writer, spawn, env, log = console.log }) {
+export async function executeRollback({ actions, writer, reader, spawn, env, log = console.log }) {
   const done = [];
   for (const action of actions) {
     log('Rollback ' + describe(action));
@@ -66,12 +66,15 @@ export async function executeRollback({ actions, writer, spawn, env, log = conso
       if (result.status !== 0)
         throw Object.assign(new Error('Hosting rollback failed ' + action.site), { done });
     } else if (action.kind === 'function' || action.kind === 'unpin') {
-      await writer.patch(
-        'run',
-        'v2/' + action.service,
-        { traffic: trafficTo(action.revision) },
-        { updateMask: 'traffic' }
-      );
+      // Run v2 UpdateService replaces the whole Service: send the current resource with its
+      // etag and change only traffic.
+      const current = await reader.get('run', 'v2/' + action.service);
+      if (current?.name !== action.service || !current.etag || !current.template)
+        throw Object.assign(new Error('unreadable Cloud Run service ' + action.service), { done });
+      await writer.patch('run', 'v2/' + action.service, {
+        ...current,
+        traffic: trafficTo(action.revision),
+      });
     } else if (action.kind === 'rules') {
       const name = 'projects/' + PROJECT + '/releases/' + RULES[action.key];
       await writer.patch('firebaserules', 'v1/' + name, {

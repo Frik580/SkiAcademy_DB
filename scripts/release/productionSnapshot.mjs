@@ -1,0 +1,127 @@
+// CA-OPS-01: read-only observation of Production, normalized for the planner.
+// Every read reuses the release reader (explicit Firebase user, retried GET evidence only).
+import { createRequire } from 'node:module';
+import { hostingVersions, ruleVersions } from '../productionRelease.mjs';
+import { HOSTING_ENVIRONMENTS, parseHostingBuildInfo } from '../deploymentProvenance.mjs';
+import { PROJECT, SITES, collectionGroupOf, normalizeRules } from './releasePlanner.mjs';
+
+const require = createRequire(import.meta.url);
+const prefix = 'projects/' + PROJECT;
+const ORIGINS = {
+  [PROJECT]: HOSTING_ENVIRONMENTS.production.origin,
+  carveacademy: HOSTING_ENVIRONMENTS.production.secondaryOrigin,
+};
+export const SMOKE_ORIGINS = [...Object.values(ORIGINS), 'https://carve.academy'];
+
+export async function fetchBuildInfo(origin, fetchImpl = fetch) {
+  try {
+    const response = await fetchImpl(origin + '/build-info.json?ca-ops-01=' + Date.now(), {
+      cache: 'no-store',
+      headers: { 'cache-control': 'no-cache' },
+    });
+    if (!response.ok) return null;
+    return parseHostingBuildInfo(await response.json());
+  } catch {
+    return null;
+  }
+}
+
+export async function collectSnapshot(reader, { fetchImpl = fetch } = {}) {
+  const { get } = reader;
+  const inventory = await get(
+    'cloudfunctions',
+    'v2/' + prefix + '/locations/-/functions?pageSize=100'
+  );
+  const functions = {};
+  for (const fn of inventory.functions ?? []) {
+    const id = fn.name.split('/').at(-1);
+    if (Object.hasOwn(functions, id)) throw new Error('duplicate Function ' + id);
+    functions[id] = {
+      name: fn.name,
+      state: fn.state,
+      revision: fn.serviceConfig?.revision ?? null,
+      service: fn.serviceConfig?.service ?? null,
+      sha: fn.labels?.commit_sha ?? null,
+      dirty: fn.labels?.commit_dirty === 'false' ? false : true,
+      allTrafficOnLatestRevision: fn.serviceConfig?.allTrafficOnLatestRevision !== false,
+    };
+  }
+  const versions = await hostingVersions(get);
+  const builds = {};
+  for (const site of SITES) builds[site] = await fetchBuildInfo(ORIGINS[site], fetchImpl);
+  const rulesets = await ruleVersions(get);
+  const rules = {};
+  for (const [key, ruleset] of Object.entries(rulesets)) {
+    const set = await get('firebaserules', 'v1/' + ruleset);
+    if (set.source?.files?.length !== 1) throw new Error('unexpected ruleset files ' + key);
+    rules[key] = { ruleset, hash: normalizeRules(set.source.files[0].content) };
+  }
+  const listed = await get(
+    'firestore',
+    'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes'
+  );
+  const indexes = (listed.indexes ?? []).map((index) => ({
+    name: index.name,
+    state: index.state,
+    collectionGroup: collectionGroupOf(index.name),
+    queryScope: index.queryScope,
+    fields: index.fields,
+  }));
+  const policy = await reader.projectPolicy();
+  return {
+    project: PROJECT,
+    capturedAt: new Date().toISOString(),
+    principal: reader.principal,
+    functions,
+    hosting: { versions, builds },
+    rules,
+    indexes,
+    projectIamEtag: policy.etag,
+  };
+}
+
+// Narrow write client for the release runner's own operations. Every path is allowlisted:
+// index create/delete, Cloud Run traffic for rollback and Rules release rollback.
+const WRITE_RULES = [
+  [
+    'POST',
+    'firestore',
+    /^v1\/projects\/ski-school-8f3ca\/databases\/\(default\)\/collectionGroups\/[A-Za-z0-9_]+\/indexes$/,
+  ],
+  [
+    'DELETE',
+    'firestore',
+    /^v1\/projects\/ski-school-8f3ca\/databases\/\(default\)\/collectionGroups\/[A-Za-z0-9_]+\/indexes\/[A-Za-z0-9_-]+$/,
+  ],
+  [
+    'PATCH',
+    'run',
+    /^v2\/projects\/ski-school-8f3ca\/locations\/us-central1\/services\/[a-z0-9-]+$/,
+  ],
+  [
+    'PATCH',
+    'firebaserules',
+    /^v1\/projects\/ski-school-8f3ca\/releases\/(cloud\.firestore|firebase\.storage\/ski-school-8f3ca\.firebasestorage\.app)$/,
+  ],
+  ['POST', 'logging', /^v2\/entries:list$/],
+];
+export function assertAllowedWrite(method, service, path) {
+  if (!WRITE_RULES.some(([m, s, pattern]) => m === method && s === service && pattern.test(path)))
+    throw new Error(
+      'CA-OPS-01: unapproved Production request ' + method + ' ' + service + ' ' + path
+    );
+}
+export function productionWriter() {
+  const { Client } = require('firebase-tools/lib/apiv2');
+  const call = async (method, service, path, body, queryParams) => {
+    assertAllowedWrite(method, service, path);
+    const client = new Client({ urlPrefix: 'https://' + service + '.googleapis.com', auth: true });
+    const { body: result } = await client.request({ method, path: '/' + path, body, queryParams });
+    return result;
+  };
+  return {
+    post: (service, path, body) => call('POST', service, path, body),
+    patch: (service, path, body, queryParams) => call('PATCH', service, path, body, queryParams),
+    delete: (service, path) => call('DELETE', service, path),
+  };
+}

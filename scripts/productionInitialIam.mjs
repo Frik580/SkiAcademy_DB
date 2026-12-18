@@ -232,3 +232,39 @@ export async function verifyInitialIamBaseline(a, iam, { get, testActAs }) {
   for (const account of [serviceAccount(runtime), builder])
     check(await testActAs(account), 'direct actAs denied or unverified on ' + account);
 }
+
+// CA-OPS-01: automated read-only IAM evidence for a normal release. The same mandatory grants,
+// scoped grants, deny policies and direct actAs checks as the initial baseline, but without the
+// historical etag pins of the initial transition. The deploy principal's actAs is tested by IAM
+// itself (testIamPermissions evaluates inherited allow and deny for the caller).
+export async function automatedIamEvidence({ get, projectPolicy, testActAs, principal }) {
+  const checks = [];
+  const iam = await projectPolicy();
+  check(typeof iam?.etag === 'string' && iam.etag.length > 0, 'project IAM policy unreadable');
+  for (const role of bindings.runtime.project) {
+    requireGrant(iam, runtime, role);
+    checks.push('project ' + role + ' -> runtime');
+  }
+  for (const role of bindings.builder.project) {
+    requireGrant(iam, builder.split('/').at(-1), role);
+    checks.push('project ' + role + ' -> builder');
+  }
+  for (const agent of Object.values(agents)) {
+    requireGrant(iam, agentEmail(agent), 'roles/' + agent[0] + '.serviceAgent');
+    checks.push('service agent ' + agent[0]);
+  }
+  for (const [key, [service, path, email, role]] of Object.entries(scopedPolicies)) {
+    requireGrant(await get(service, path), email, role);
+    checks.push('scoped ' + key + ' ' + role);
+  }
+  const attachment = encodeURIComponent('cloudresourcemanager.googleapis.com/projects/' + number);
+  const deny = await get('iam', 'v2/policies/' + attachment + '/denypolicies?pageSize=10');
+  check((deny.policies ?? []).length === 0, 'unexpected Production IAM deny policy');
+  checks.push('no project deny policy');
+  for (const account of [serviceAccount(runtime), builder]) {
+    check(await testActAs(account), 'direct actAs denied or unverified on ' + account);
+    checks.push('actAs ' + account.split('/').at(-1));
+  }
+  check(nonempty(principal), 'unknown deploy principal');
+  return { projectIamEtag: iam.etag, principal, checks, bindings: 'PASS', effective: 'PASS' };
+}

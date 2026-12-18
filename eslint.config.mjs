@@ -170,6 +170,7 @@ export default tseslint.config(
       '.scratch/**',
       'coverage',
       'scripts/*.mjs',
+      'scripts/release/*.mjs',
       'e2e/**',
       'playwright.config.ts',
     ],

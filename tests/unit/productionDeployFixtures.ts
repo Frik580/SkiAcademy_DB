@@ -1,0 +1,162 @@
+// CA-OPS-01 test fixtures: an emulated Production snapshot and planner inputs.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import manifest from '../../scripts/productionIdentity.json';
+import testOnly from '../../scripts/release/testOnlyIndexes.json';
+import {
+  canonicalIndex,
+  desiredIndexes,
+  normalizeRules,
+} from '../../scripts/release/releasePlanner.mjs';
+import { buildApproval } from '../../scripts/release/releaseApproval.mjs';
+
+const require = createRequire(import.meta.url);
+const { nameOf } = require('../../scripts/productionFunctions.cjs');
+const project = manifest.project;
+const ids = Object.keys(manifest.functions) as (keyof typeof manifest.functions)[];
+const repoIndexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8'));
+const sha256 = (v: string | Buffer) => createHash('sha256').update(v).digest('hex');
+
+export const OLD = 'a'.repeat(40);
+export const NEW = 'b'.repeat(40);
+
+export function liveIndexes() {
+  const { live } = desiredIndexes(repoIndexes.indexes, testOnly.indexes);
+  return live.map((index: { collectionGroup: string }, n: number) => ({
+    ...canonicalIndex(index),
+    name: `projects/${project}/databases/(default)/collectionGroups/${index.collectionGroup}/indexes/i${n}`,
+    state: 'READY',
+  }));
+}
+
+export function snapshotOf({
+  fnSha = OLD,
+  hostingSha = OLD,
+  shas = {} as Record<string, string>,
+} = {}) {
+  const build = (sha: string) => ({
+    commitSha: sha,
+    buildTimestamp: '2026-12-01T00:00:00.000Z',
+    environment: 'production',
+    dirty: false,
+    firebaseProjectId: project,
+  });
+  return {
+    project,
+    principal: 'owner@example.com',
+    functions: Object.fromEntries(
+      ids.map((id) => [
+        id,
+        {
+          name: nameOf(id),
+          state: 'ACTIVE',
+          revision: id.toLowerCase().slice(0, 50) + '-00001-abc',
+          service: `projects/${project}/locations/us-central1/services/${id.toLowerCase()}`,
+          sha: shas[id] ?? fnSha,
+          dirty: false,
+          allTrafficOnLatestRevision: true,
+        },
+      ])
+    ) as Record<string, any>,
+    hosting: {
+      versions: { [project]: 'a'.repeat(16), carveacademy: 'b'.repeat(16) },
+      builds: { [project]: build(hostingSha), carveacademy: build(hostingSha) } as Record<
+        string,
+        any
+      >,
+    },
+    rules: {
+      firestore: {
+        ruleset: `projects/${project}/rulesets/f1`,
+        hash: normalizeRules(readFileSync('firestore.rules')),
+      },
+      storage: {
+        ruleset: `projects/${project}/rulesets/s1`,
+        hash: normalizeRules(readFileSync('storage.rules')),
+      },
+    } as Record<string, any>,
+    indexes: liveIndexes() as any[],
+    projectIamEtag: 'etag-1',
+  };
+}
+
+export function candidateOf(sha = NEW, overrides: Record<string, unknown> = {}) {
+  return {
+    sha,
+    manifest: structuredClone(manifest),
+    rules: {
+      firestore: normalizeRules(readFileSync('firestore.rules')),
+      storage: normalizeRules(readFileSync('storage.rules')),
+    },
+    indexes: {
+      repo: repoIndexes.indexes,
+      testOnly: testOnly.indexes,
+      fieldOverrides: repoIndexes.fieldOverrides,
+    },
+    ...overrides,
+  };
+}
+
+// changed: Functions whose source differs at NEW. files: shared modules per Function.
+export function analysisOf({
+  changed = [] as string[],
+  paths = [] as string[],
+  global = false,
+  files = {} as Record<string, string[]>,
+  missing = [] as string[],
+} = {}) {
+  return {
+    fingerprints: (sha: string) =>
+      missing.includes(sha)
+        ? null
+        : {
+            sha,
+            global: global && sha === NEW ? 'g2' : 'g1',
+            functions: Object.fromEntries(
+              ids.map((id) => [
+                id,
+                {
+                  hash: sha256((sha === NEW && (changed.includes(id) || global) ? 'n' : 'o') + id),
+                  files: files[id] ?? ['functions/src/' + id + '.ts'],
+                },
+              ])
+            ),
+          },
+    changedPaths: (from: string) => (missing.includes(from) ? null : paths),
+    manifestAt: () => structuredClone(manifest),
+    fileAt: (_sha: string, path: string) =>
+      path === 'firestore.indexes.json' ? readFileSync(path, 'utf8') : null,
+  };
+}
+
+// ---------- guard extensions ----------
+const proof = { status: 'PASS', digest: 'c'.repeat(64) };
+export function releaseApproval(p: any, snapshot: any, extra: Record<string, unknown> = {}) {
+  const approval: any = buildApproval({
+    plan: p,
+    snapshot,
+    confirmation: {
+      phrases: p.confirmations,
+      confirmedAt: new Date().toISOString(),
+      channel: 'injected',
+    },
+    now: Date.now() - 1000,
+  });
+  approval.evidence = {
+    candidateReview: proof,
+    compatibility: proof,
+    rollback: proof,
+    transitionOrder: proof,
+    isolation: proof,
+    newFunctionsRollback: proof,
+    iam: {
+      ...proof,
+      method: 'automated-iam-check',
+      principal: 'owner@example.com',
+      bindings: 'PASS',
+      effective: 'PASS',
+    },
+  };
+  return Object.assign(approval, extra);
+}

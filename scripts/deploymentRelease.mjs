@@ -14,14 +14,15 @@ import {
 const scriptsDir = dirname(fileURLToPath(import.meta.url));
 const verifyScriptPath = join(scriptsDir, 'verifyDeployment.mjs');
 
-export function releaseKeyToVerificationArgv(releaseKey, spec) {
+export function releaseKeyToVerificationArgv(releaseKey, spec, functionTargets) {
   const environment = spec.environment;
   if (spec.scope === 'full') return ['--environment', environment, '--functions'];
   if (spec.scope === 'hosting') {
     return ['--environment', environment];
   }
   const argv = ['--environment', environment, '--functions-only'];
-  const targets = parseFunctionTargetsFromDeployCommand(spec.deploy);
+  // CA-OPS-01: after a selective release only the deployed targets carry the release commit.
+  const targets = functionTargets ?? parseFunctionTargetsFromDeployCommand(spec.deploy);
   if (targets && targets.length > 0) {
     argv.push('--function', targets.join(','));
   }
@@ -55,7 +56,12 @@ export async function runRelease(key, options = {}) {
     }
     return runVerifiedPhase(key, options);
   }
-  const { spawnDeploy = defaultSpawnDeploy, env = process.env, production = {} } = options;
+  const {
+    spawnDeploy = defaultSpawnDeploy,
+    env = process.env,
+    production = {},
+    onEvent = () => {},
+  } = options;
   const {
     readApproval,
     validateCheckout,
@@ -92,7 +98,11 @@ export async function runRelease(key, options = {}) {
     });
     await gate(approval, reader, null, report);
     report.completed.push('preflight');
-    for (const phase of approval.phases.filter((p) => p === 'hosting' || p === 'functions')) {
+    onEvent({ type: 'phase-done', phase: 'preflight' });
+    const syncOnly = approval.hostingMode === 'sync';
+    for (const phase of approval.phases.filter(
+      (p) => (p === 'hosting' && !syncOnly) || p === 'functions'
+    )) {
       report.failedPhase = 'build:' + phase;
       report.status = 'BUILD_FAILED';
       const build = spawnDeploy(
@@ -102,6 +112,7 @@ export async function runRelease(key, options = {}) {
       if (build.status !== 0) throw new Error(report.failedPhase);
       (production.checkArtifact ?? checkArtifact)(phase, approval.sha);
       report.completed.push(report.failedPhase);
+      onEvent({ type: 'phase-done', phase: report.failedPhase });
     }
     report.status = 'PRECONDITION_FAILED';
     report.failedPhase = 'baseline';
@@ -111,23 +122,35 @@ export async function runRelease(key, options = {}) {
       report.status = deployed ? 'PARTIAL_DEPLOYMENT' : 'PRECONDITION_FAILED';
       recheck();
       validatePlan(approval);
-      if (phase === 'hosting' || phase === 'functions')
+      if ((phase === 'hosting' && !syncOnly) || phase === 'functions')
         (production.checkArtifact ?? checkArtifact)(phase, approval.sha);
       report.status = deployed ? 'PARTIAL_DEPLOYMENT' : 'DEPLOYMENT_FAILED';
+      onEvent({ type: 'phase-start', phase });
       const verifyPhase = async (name) => {
         deployed = true;
         report.completed.push(name);
+        onEvent({ type: 'phase-done', phase: name });
         report.failedPhase = 'verify:' + name;
         report.status = 'VERIFICATION_FAILED';
         await gate(approval, reader, name, report);
       };
-      if (phase === 'hosting' || phase === 'functions') {
+      if (phase === 'indexes') {
+        // Additive index creation, then READY. Deletion only when separately confirmed.
+        if (!production.applyIndexes) throw new Error('index phase requires the CA-OPS-01 runner');
+        await production.applyIndexes(approval, reader, report);
+        await verifyPhase('indexes');
+        report.completed.push('verify:indexes');
+      } else if (phase === 'hosting' || phase === 'functions') {
         const result = await runVerifiedPhase(phase + ':prod', {
           ...options,
           spawnDeploy: (command, environment) => spawnDeploy(command, environment),
           env: phase === 'functions' ? { ...env, CARVE_FUNCTION_PHASE: approval.sha } : env,
           verifyPhase,
           full: spec.scope === 'full',
+          functionTargets: spec.scope === 'release' ? approval.functionTargets : undefined,
+          cloneOnly: phase === 'hosting' && syncOnly,
+          // In SYNC mode the expected artifact is the live primary build, not a local build.
+          syncVerify: production.syncVerify && ((o) => production.syncVerify(approval, o)),
           beforeClone: async () => {
             report.completed.push('verify:hosting');
             report.failedPhase = 'clone';
@@ -142,6 +165,7 @@ export async function runRelease(key, options = {}) {
           throw new Error(report.failedPhase);
         }
         report.completed.push(phase === 'hosting' ? 'verify:clone' : 'verify:functions');
+        onEvent({ type: 'phase-verified', phase, report: structuredClone(report) });
       } else {
         const command =
           phase === 'firestore'
@@ -151,6 +175,7 @@ export async function runRelease(key, options = {}) {
         if (result.status !== 0) throw new Error(phase);
         await verifyPhase(phase);
         report.completed.push('verify:' + phase);
+        onEvent({ type: 'phase-verified', phase, report: structuredClone(report) });
       }
     }
     return {
@@ -165,7 +190,9 @@ export async function runRelease(key, options = {}) {
     if (
       reader &&
       ['DEPLOYMENT_FAILED', 'PARTIAL_DEPLOYMENT', 'HOSTING_SYNC_FAILED'].includes(report.status) &&
-      ['functions', 'hosting', 'clone', 'firestore', 'storage'].includes(report.failedPhase)
+      ['indexes', 'functions', 'hosting', 'clone', 'firestore', 'storage'].includes(
+        report.failedPhase
+      )
     ) {
       try {
         await gate(approval, reader, report.failedPhase, report);
@@ -198,6 +225,9 @@ export async function runVerifiedPhase(
     verifyPhase,
     beforeClone,
     full = false,
+    functionTargets,
+    cloneOnly = false,
+    syncVerify,
   } = {}
 ) {
   const spec = RELEASE_TARGET_SPECS[releaseKey];
@@ -207,24 +237,27 @@ export async function runVerifiedPhase(
 
   if (spec.environment === 'production' && spawnDeploy === defaultSpawnDeploy)
     throw new Error('Production preflight required');
-  const deployResult = spawnDeploy(spec.deploy, env);
-  if (deployResult.status !== 0) {
-    return { exitCode: deployResult.status === null ? 1 : deployResult.status, deployed: false };
+  // CA-OPS-01 SYNC: the primary site already serves the release; only the clone is missing.
+  if (!cloneOnly || spec.scope !== 'hosting' || spec.environment !== 'production') {
+    if (cloneOnly) return { exitCode: 2, error: 'clone-only requires production Hosting' };
+    const deployResult = spawnDeploy(spec.deploy, env);
+    if (deployResult.status !== 0) {
+      return { exitCode: deployResult.status === null ? 1 : deployResult.status, deployed: false };
+    }
+    await verifyPhase?.(spec.scope);
   }
-
-  await verifyPhase?.(spec.scope);
   const verifyArgv = releaseKeyToVerificationArgv(
     releaseKey,
-    full && spec.scope === 'hosting' ? RELEASE_TARGET_SPECS['full:prod'] : spec
+    full && spec.scope === 'hosting' ? RELEASE_TARGET_SPECS['full:prod'] : spec,
+    functionTargets
   );
+  if (cloneOnly && !syncVerify) return { exitCode: 2, error: 'clone-only requires syncVerify' };
   const syncHosting = spec.environment === 'production' && spec.scope !== 'functions';
   if (syncHosting) {
     // Verify only the source before cloning: the destination still has the previous release.
-    const primary = await runPostVerify({
-      verifyArgv: [...verifyArgv, '--primary-only'],
-      spec,
-      env,
-    });
+    const primary = cloneOnly
+      ? await syncVerify({ primaryOnly: true })
+      : await runPostVerify({ verifyArgv: [...verifyArgv, '--primary-only'], spec, env });
     if (primary.exitCode !== 0) {
       console.error(
         'Partial production release: primary deployment completed, verification failed; carveacademy was not updated.'
@@ -244,7 +277,9 @@ export async function runVerifiedPhase(
     }
     await verifyPhase?.('clone');
   }
-  const verifyResult = await runPostVerify({ verifyArgv, spec, env });
+  const verifyResult = cloneOnly
+    ? await syncVerify({ primaryOnly: false })
+    : await runPostVerify({ verifyArgv, spec, env });
   if (verifyResult.exitCode !== 0) {
     console.error(
       syncHosting

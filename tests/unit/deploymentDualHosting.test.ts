@@ -158,7 +158,10 @@ describe('dual production Hosting release', () => {
 
   it('routes full release through safeguards without enabling multisite deploy', () => {
     const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-    expect(pkg.scripts['deploy:prod:full']).toBe('node scripts/runReleaseCommand.mjs full:prod');
+    // CA-OPS-01: the npm command plans first; the guarded full release stays release key full:prod.
+    expect(pkg.scripts['deploy:prod:full']).toBe(
+      'node --use-system-ca scripts/productionDeploy.mjs full'
+    );
     const config = JSON.parse(readFileSync('firebase.json', 'utf8'));
     expect(Array.isArray(config.hosting)).toBe(false);
     expect(config.hosting.site).toBeUndefined();

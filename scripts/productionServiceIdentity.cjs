@@ -30,8 +30,10 @@ function validateScope(a, check) {
     a.project === project &&
       a.projectNumber === number &&
       ['normal', 'initial'].includes(a.mode) &&
-      ['full', 'functions'].includes(a.scope) &&
-      a.phases[0] === 'functions' &&
+      (['full', 'functions'].includes(a.scope)
+        ? a.phases[0] === 'functions'
+        : // CA-OPS-01: additive index creation may precede the Functions phase.
+          a.scope === 'release' && a.phases.filter((p) => p !== 'indexes')[0] === 'functions') &&
       typeof a.baseline?.projectIamEtag === 'string' &&
       a.baseline.projectIamEtag.length > 0 &&
       equal(a.serviceIdentityOperations, operations),

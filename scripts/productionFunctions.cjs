@@ -114,6 +114,11 @@ function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
 
 function makePolicy(approval, readRevision, revalidate = () => {}) {
   const { operations, baseline, sha } = approval;
+  // CA-OPS-01: a skipped Function keeps its own deployed commit. Every other target gets sha.
+  const expected = (id) => (operations[id] === 'SKIP' ? baseline.functions[id].sha : sha);
+  // A planned release passes only its targets to Firebase. Skipped Functions are not in the plan.
+  const selective = approval.scope === 'release';
+  const required = ids.filter((id) => operations[id] !== 'SKIP');
   const initial = approval.mode === 'initial';
   const attempted = new Set();
   const cliInvokers = new Set();
@@ -205,8 +210,11 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
           !plan.rolesToRemove?.length &&
           (!Object.keys(plan.secretAccessPlan ?? {}).length ||
             (initial && secretVerified && equal(plan.secretAccessPlan, expectedSecret))) &&
-          approved.size === ids.length &&
-          ids.every((id) => approved.has(nameOf(id))),
+          (selective
+            ? approved.size === required.length &&
+              required.every((id) => approved.has(nameOf(id))) &&
+              equal(approval.functionTargets, required)
+            : approved.size === ids.length && ids.every((id) => approved.has(nameOf(id)))),
         'expanded or incomplete plan'
       );
     },
@@ -239,7 +247,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
     },
     async revision(fn, run, build) {
       const id = fn.name.split('/').at(-1);
-      checkConfig(fn, id, sha, { live: true });
+      checkConfig(fn, id, expected(id), { live: true });
       const revision = fn.serviceConfig.revision;
       check(
         (operations[id] === 'SKIP') === (baseline.functions[id]?.revision === revision),
@@ -255,7 +263,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
       check(
         live.name === resource &&
           live.serviceAccount === runtime &&
-          live.labels?.commit_sha === sha &&
+          live.labels?.commit_sha === expected(id) &&
           live.labels.commit_dirty === 'false' &&
           image?.startsWith(`${region}-docker.pkg.dev/${project}/gcf-artifacts/`) &&
           /@sha256:[a-f0-9]{64}$/.test(image) &&
@@ -596,7 +604,20 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
   };
 }
 
-module.exports = { makePolicy, checkConfig, checkJob, nameOf, check };
+// Firebase --only selector. A planned release deploys exactly its approved targets.
+function functionsOnly(approval) {
+  if (approval.scope !== 'release') return 'functions';
+  const targets = approval.functionTargets;
+  check(
+    Array.isArray(targets) &&
+      targets.length > 0 &&
+      targets.every((id) => Object.hasOwn(functions, id) && /^[A-Za-z][A-Za-z0-9_-]*$/.test(id)),
+    'missing Function targets'
+  );
+  return targets.map((id) => 'functions:' + id).join(',');
+}
+
+module.exports = { makePolicy, checkConfig, checkJob, nameOf, check, functionsOnly };
 
 if (require.main === module) {
   (async () => {
@@ -610,7 +631,7 @@ if (require.main === module) {
     } = await import('./productionRelease.mjs');
     const approval = readApproval(process.env);
     check(
-      ['full', 'functions'].includes(approval.scope) &&
+      ['full', 'functions', 'release'].includes(approval.scope) &&
         process.env.CARVE_FUNCTION_PHASE === approval.sha &&
         process.argv.length === 2,
       'use runReleaseCommand'
@@ -641,7 +662,7 @@ if (require.main === module) {
       checkArtifact('functions', approval.sha);
       return preview(...args);
     };
-    require('./stagingFunctionsDeploy.cjs').launch('functions', policy);
+    require('./stagingFunctionsDeploy.cjs').launch(functionsOnly(approval), policy);
   })().catch((error) => {
     console.error(error.message);
     process.exitCode = 1;

@@ -384,7 +384,9 @@ function launch(only, policy) {
     Fabricator,
     prepareModule,
     gcf,
-    selectedName: only === 'functions' ? undefined : `${PARENT}/functions/${process.argv[3]}`,
+    // Production selection is enforced by the approved plan, never by a CLI argument.
+    selectedName:
+      policy || only === 'functions' ? undefined : `${PARENT}/functions/${process.argv[3]}`,
     listFunctions: () => gcf.listAllFunctions(PROJECT),
     readBuild: async (name) => (await build.get(name)).body,
     readRun: async (name) => (await run.get(name)).body,

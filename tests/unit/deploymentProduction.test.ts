@@ -189,14 +189,15 @@ function fixture(scope: Scope = 'full') {
       liveGate,
     },
   };
-  const command = {
-    full: 'deploy:prod:full',
-    functions: 'deploy:functions:prod',
-    hosting: 'deploy:prod',
-    rules: 'deploy:rules:prod',
-    completion: 'deploy:prod:complete',
+  // CA-OPS-01: npm commands now plan first; the external-approval release keys are unchanged.
+  const releaseKey = {
+    full: 'full:prod',
+    functions: 'functions:prod',
+    hosting: 'hosting:prod',
+    rules: 'rules:prod',
+    completion: 'completion:prod',
   } as const;
-  const script = pkg.scripts[command[scope]];
+  const script = 'node scripts/runReleaseCommand.mjs ' + releaseKey[scope];
   const run = () => runReleaseCommand(script.split(' '), options);
   return { approval, local, calls, options, run, script, spawnDeploy, verify, liveGate };
 }

@@ -166,3 +166,13 @@ allUsers описывает намерение SDK на уровне транс�
 Промежуточные совместные прогоны — 134/134 каждый, последовательно, с перемешиванием seed 701 и с двумя workers seed 244. Время указанного теста 11, 8 и 12 мс соответственно. Проверка initialCreates дополнительно покрывает частичный переход с одной отсутствующей signal Function.
 
 Финальный прогон с перемешиванием seed 712 и двумя workers — 135/135 deployment tests, из них 68 Production. Отдельно 5/5 Functions provenance. Обе проверки без обращений к Firestore. Test manifest и repository preflight пройдены. Независимое повторное ревью проверило изменения preflight, approval, provenance и изоляцию тестов. Локальных блокеров не обнаружено. Production live readiness остаётся BLOCKED до отдельной подготовки инфраструктуры, 07H-02/03, испытания rollback и приёмки конкретного кандидата. Облачных операций не выполнялось.
+
+## Дополнение CA-OPS-01 (19.12.2026)
+
+Контракт guard расширен, существующие проверки не удалены. Подробно: [CA-OPS-01](ca-ops-01-production-release.md).
+
+- Новый scope `release` с фазами — упорядоченным подмножеством `indexes → functions → firestore → storage → hosting`. Bundle пишет runner `scripts/productionDeploy.mjs` после подтверждения владельца в TTY.
+- `SKIP` Function с live SHA, отличным от SHA выпуска, допустим только в `release` и только с evidence `isolation` (равные fingerprint). Firebase получает `--only functions:<targets>`, `plan()` требует ровно утверждённые цели. После выпуска каждая Function проверяется против своего ожидаемого SHA.
+- `indexDelta` в `release` может содержать только канонические LIVE-индексы репозитория, TEST-only отклоняются. Удаление индексов — только с фразой `DELETE <n> INDEXES` в approval.
+- Метод IAM evidence `automated-iam-check` добавлен к `troubleshooter` и `owner-approved-alternative`.
+- Npm-команды Production теперь ведут в runner. Внешний approval (`CARVE_PRODUCTION_APPROVAL`) по-прежнему исполняет прежние ключи без изменений.

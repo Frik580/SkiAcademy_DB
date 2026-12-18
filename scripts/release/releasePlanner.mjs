@@ -30,6 +30,8 @@ const HOSTING_IRRELEVANT = [
   /^firestore\.indexes\.json$/,
   /^playwright\.[^/]+\.ts$/,
   /^vitest\.config\.ts$/,
+  /^eslint\.config\.mjs$/,
+  /^\.prettier(rc|ignore)[^/]*$/,
   /^[^/]+\.(md|log|txt)$/,
   /^packages\/shared-domain\/[^/]+\.md$/,
 ];
@@ -370,7 +372,18 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
         primary.commitSha === candidate.sha
           ? []
           : analysis.changedPaths(primary.commitSha, candidate.sha);
-      const relevant = changed === null ? null : changed.filter(hostingRelevant);
+      const relevant =
+        changed === null
+          ? null
+          : changed.filter(
+              (path) =>
+                hostingRelevant(path) &&
+                // Root package.json scripts are release tooling, not part of the client bundle.
+                !(
+                  path === 'package.json' &&
+                  sameWithoutScripts(analysis, primary.commitSha, candidate.sha)
+                )
+            );
       if (relevant === null)
         [hosting.action, hosting.reason] = ['DEPLOY', 'live Hosting commit unavailable locally'];
       else if (relevant.length)
@@ -517,6 +530,16 @@ function sharedChangeGroups({ snapshot, candidate, analysis, fingerprints, ids }
     groups.push(merged);
   }
   return groups;
+}
+
+function sameWithoutScripts(analysis, from, to) {
+  const strip = (raw) => {
+    if (raw === null) return null;
+    const { scripts: _scripts, ...rest } = JSON.parse(raw);
+    return stableStringify(rest);
+  };
+  const before = strip(analysis.fileAt(from, 'package.json'));
+  return before !== null && before === strip(analysis.fileAt(to, 'package.json'));
 }
 
 export function planDigest(plan) {

@@ -20,7 +20,7 @@ import {
   computeFunctionFingerprints,
   createGitTreeReader,
 } from '../../scripts/release/functionsFingerprint.mjs';
-import { validatePlan } from '../../scripts/productionRelease.mjs';
+import { approvedIndexSet, validatePlan } from '../../scripts/productionRelease.mjs';
 import {
   NEW,
   OLD,
@@ -62,6 +62,19 @@ describe('CA-OPS-01 planner scenarios', () => {
     expect(p.components.hosting.action).toBe('DEPLOY');
     expect(p.risk).toBe('STANDARD');
     expect(p.confirmations).toEqual(['DEPLOY']);
+  });
+
+  it('ignores root package.json script changes for Hosting but not dependency changes', () => {
+    const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+    const withFile = (next: unknown) => ({
+      ...analysisOf({ paths: ['package.json'] }),
+      fileAt: (sha: string, path: string) =>
+        path === 'package.json' ? JSON.stringify(sha === NEW ? next : pkg) : null,
+    });
+    const scriptsOnly = { ...pkg, scripts: { ...pkg.scripts, extra: 'node x' } };
+    expect(plan({ analysis: withFile(scriptsOnly) }).status).toBe('NO_CHANGES');
+    const dependency = { ...pkg, dependencies: { ...pkg.dependencies, leftpad: '1.0.0' } };
+    expect(plan({ analysis: withFile(dependency) }).components.hosting.action).toBe('DEPLOY');
   });
 
   it('deploys exactly one Function when only its source changed', () => {
@@ -268,6 +281,7 @@ describe('CA-OPS-01 path policy', () => {
     expect(hostingRelevant('src/App.tsx')).toBe(true);
     expect(hostingRelevant('packages/shared-domain/src/index.ts')).toBe(true);
     expect(hostingRelevant('package.json')).toBe(true);
+    expect(hostingRelevant('eslint.config.mjs')).toBe(false);
     expect(isMigrationPath('functions/scripts/backfillBookingAttendanceOutcomeWork.cjs')).toBe(
       true
     );
@@ -377,6 +391,21 @@ describe('CA-OPS-01 guard: planned release scope', () => {
     expect(() => validatePlan(test)).toThrow(/index delta/);
     const deleteUnconfirmed = { ...approval, indexDeletes: [s.indexes[0].name] };
     expect(() => validatePlan(deleteUnconfirmed)).toThrow(/index delta/);
+  });
+
+  it('lets every gate, including the Functions child, accept only the approved index change', () => {
+    const s = snapshotOf();
+    const removed = s.indexes.shift();
+    const approval = releaseApproval(plan({ snapshot: s }), s);
+    const created = { ...removed, name: removed.name.replace(/i0$/, 'created') };
+    const live = [...s.indexes, created];
+    expect(approvedIndexSet(approval, s.indexes, {})).toBe(true); // before the phase
+    expect(approvedIndexSet(approval, live, {})).toBe(true); // child: no report
+    expect(approvedIndexSet(approval, live, { createdIndexes: [created.name] })).toBe(true);
+    expect(approvedIndexSet(approval, live, { createdIndexes: ['other'] })).toBe(false);
+    const foreign = { ...s.indexes[0], name: s.indexes[0].name + 'x' };
+    expect(approvedIndexSet(approval, [...live, foreign], {})).toBe(false);
+    expect(approvedIndexSet(approval, live.slice(1), {})).toBe(false); // unconfirmed removal
   });
 
   it('lets the Functions guard accept exactly the approved targets, never a widened plan', () => {

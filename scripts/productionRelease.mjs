@@ -441,6 +441,28 @@ function validateIndexDelta(a) {
   );
 }
 
+// The live index set is the baseline, changed only by the approved index phase: every new index
+// matches exactly one approved LIVE delta entry and every missing one was confirmed for
+// deletion. The parent runner additionally knows the exact created names.
+export function approvedIndexSet(a, live, report) {
+  const names = live.map((x) => x.name);
+  const extra = live.filter((x) => !a.baseline.indexes.includes(x.name));
+  const missing = a.baseline.indexes.filter((name) => !names.includes(name));
+  const allowed = (a.indexDelta ?? []).map(indexKey);
+  const keys = extra.map((x) =>
+    indexKey({ ...x, collectionGroup: x.name.match(/\/collectionGroups\/([^/]+)\//)?.[1] })
+  );
+  return (
+    keys.every((key) => allowed.includes(key)) &&
+    new Set(keys).size === keys.length &&
+    missing.every((name) => (a.indexDeletes ?? []).includes(name)) &&
+    (report.createdIndexes === undefined ||
+      equal(extra.map((x) => x.name).sort(), [...report.createdIndexes].sort())) &&
+    (report.deletedIndexes === undefined ||
+      equal(missing.sort(), [...report.deletedIndexes].sort()))
+  );
+}
+
 // Only read-only GET evidence is retried, and only for explicit transient network failures.
 const TRANSIENT_NETWORK_CODES = new Set([
   'UND_ERR_CONNECT_TIMEOUT',
@@ -610,13 +632,8 @@ async function infrastructure(get, a, after, current, report = {}) {
     'firestore',
     'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes'
   );
-  const indexNames = indexes.indexes.map((x) => x.name).sort();
-  // After the approved index phase the live set is the baseline plus the created indexes.
-  const expectedIndexes = [...a.baseline.indexes, ...(report.createdIndexes ?? [])]
-    .filter((name) => !(report.deletedIndexes ?? []).includes(name))
-    .sort();
   check(
-    equal(indexNames, expectedIndexes) &&
+    approvedIndexSet(a, indexes.indexes, report) &&
       indexes.indexes.every((x) => x.state === 'READY') &&
       indexes.indexes.some(
         (x) =>

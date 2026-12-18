@@ -86,6 +86,7 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
     }
     const save = async (charge?: (uploads: number, bytes: number) => Promise<void>) => {
       const digest = charge ? mediaDigest(req.rawBody) : undefined;
+      const immutable = access.path.startsWith('kaspi-qr/');
       // Keep the existing TEST validation order and behavior.
       if (!charge) await assertImageContentMatchesType(req.rawBody, type);
       let generation = 0;
@@ -99,6 +100,7 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
           old.contentType === type
         )
           return;
+        if (immutable) throw new HttpsError('already-exists', 'QR upload already exists.');
         // Session misc uploads cannot overwrite a different actor's file.
         if (
           access.path.includes('/misc/') &&
@@ -125,15 +127,22 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
       if (latest.path !== access.path || latest.sessionId !== access.sessionId) {
         throw new HttpsError('permission-denied', 'Image scope changed.');
       }
-      await file.save(req.rawBody, {
-        resumable: false,
-        preconditionOpts: { ifGenerationMatch: generation },
-        metadata: {
-          contentType: type,
-          cacheControl: 'private, no-store',
-          metadata: { uploaderUid: identity.uid, ...(digest ? { digest } : {}) },
-        },
-      });
+      try {
+        await file.save(req.rawBody, {
+          resumable: false,
+          preconditionOpts: { ifGenerationMatch: generation },
+          metadata: {
+            contentType: type,
+            cacheControl: 'private, no-store',
+            metadata: { uploaderUid: identity.uid, ...(digest ? { digest } : {}) },
+          },
+        });
+      } catch (error) {
+        if (immutable && (error as { code?: unknown }).code === 412) {
+          throw new HttpsError('already-exists', 'QR upload already exists.');
+        }
+        throw error;
+      }
     };
     if (access.sessionId) await save();
     else {
@@ -148,13 +157,15 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
         ? 403
         : code === 'unauthenticated'
           ? 401
-          : code === 'invalid-argument' || code === 'failed-precondition'
-            ? 400
-            : code === 'resource-exhausted'
-              ? 429
-              : (error as { code?: unknown }).code === 404
-                ? 404
-                : 500;
+          : code === 'already-exists'
+            ? 409
+            : code === 'invalid-argument' || code === 'failed-precondition'
+              ? 400
+              : code === 'resource-exhausted'
+                ? 429
+                : (error as { code?: unknown }).code === 404
+                  ? 404
+                  : 500;
     res.status(status).json({
       error: status === 500 ? 'Image request failed.' : code || 'not-found',
       ...(status === 429 && error instanceof HttpsError ? { quota: error.details } : {}),

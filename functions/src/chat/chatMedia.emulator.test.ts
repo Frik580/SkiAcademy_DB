@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, afterAll, describe, expect, it, vi } from 'vitest';
 import { EventEmitter } from 'node:events';
+import { randomUUID } from 'node:crypto';
 import { initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
 import sharp from 'sharp';
 import { getAuth } from 'firebase-admin/auth';
@@ -1543,6 +1544,36 @@ describe('CA-SEC-06A media upload security', () => {
     await expect(
       request(STORAGE_USER_ID, 'POST', target, {}, JPEG, handleProtectedImages)
     ).resolves.toMatchObject({ status: 403 });
+  });
+
+  it('uploads and replaces an immutable Kaspi QR through a current admin session', async () => {
+    const account = getAdminFirestore().doc(`users/${STORAGE_ADMIN_ID}`);
+    await account.update({ adminSessionsRevokedThrough: 1 });
+    const original = `kaspi-qr/${STORAGE_ADMIN_ID}/${randomUUID()}`;
+    const replacement = `kaspi-qr/${STORAGE_ADMIN_ID}/${randomUUID()}`;
+    const file = getStorage(getOrInitApp()).bucket().file(original);
+    const upload = (uid: string | null, target = original, body = JPEG) =>
+      request(uid, 'POST', target, {}, body, handleProtectedImages);
+
+    expect((await upload(null)).status).toBe(401);
+    expect((await upload(STORAGE_USER_ID)).status).toBe(403);
+    await expect(
+      upload(STORAGE_ADMIN_ID, original.replace(STORAGE_ADMIN_ID, STORAGE_USER_ID))
+    ).resolves.toMatchObject({ status: 403 });
+    expect((await upload(STORAGE_ADMIN_ID, original, SVG)).status).toBe(400);
+    expect((await upload(STORAGE_ADMIN_ID)).status).toBe(201);
+    expect((await upload(STORAGE_ADMIN_ID)).status).toBe(201);
+    const second = await sharp(JPEG).resize(2, 2).jpeg().toBuffer();
+    expect((await upload(STORAGE_ADMIN_ID, original, second)).status).toBe(409);
+    expect((await upload(STORAGE_ADMIN_ID, replacement, second)).status).toBe(201);
+    expect((await file.download())[0]).toEqual(JPEG);
+    await expect(
+      request(STORAGE_ADMIN_ID, 'GET', original, {}, Buffer.alloc(0), handleProtectedImages)
+    ).resolves.toMatchObject({ status: 403 });
+    await account.update({ adminSessionsRevokedThrough: Math.floor(Date.now() / 1000) + 1 });
+    await expect(
+      upload(STORAGE_ADMIN_ID, `kaspi-qr/${STORAGE_ADMIN_ID}/${randomUUID()}`)
+    ).resolves.toMatchObject({ status: 401 });
   });
 
   it('denies GIF on LIVE public protected images', async () => {

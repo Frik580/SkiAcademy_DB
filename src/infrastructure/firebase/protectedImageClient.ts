@@ -27,7 +27,8 @@ export function protectedImageStoragePath(value: string): string | undefined {
 }
 export function serverImageUpload(path: string) {
   return (
-    !!protectedImageStoragePath(path) || /^(participant-avatars|courses|instructors)\//.test(path)
+    !!protectedImageStoragePath(path) ||
+    /^(participant-avatars|courses|instructors|kaspi-qr)\//.test(path)
   );
 }
 export function publicImageUrl(path: string): string {

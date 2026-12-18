@@ -30,7 +30,7 @@ export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const CHAT_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 /** Same bound the public image proxy already uses; header parsing only. */
 export const MAX_IMAGE_PIXELS = 40_000_000;
-const LIVE_PUBLIC_IMAGE_PREFIX = /^(participant-avatars|courses|instructors)\//;
+const LIVE_PUBLIC_IMAGE_PREFIX = /^(participant-avatars|courses|instructors|kaspi-qr)\//;
 
 const IMAGE_FORMAT_BY_TYPE: Record<string, 'jpeg' | 'png' | 'webp' | 'gif'> = {
   'image/jpeg': 'jpeg',

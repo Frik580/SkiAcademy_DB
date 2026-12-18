@@ -85,31 +85,32 @@ test('Kaspi merchant setup: immutable QR upload, verified settings OFF, separate
     await expect(toggle).toBeDisabled();
     await setting.getByLabel('Recipient name', { exact: true }).fill('EMULATOR MERCHANT ONLY');
     const sharp = requireFunctions('sharp') as typeof import('sharp');
-    const image = await sharp({
-      create: { width: 64, height: 64, channels: 3, background: '#162c3c' },
-    })
-      .png()
-      .toBuffer();
-    await setting
-      .getByLabel('QR image', { exact: true })
-      .setInputFiles({ name: 'test-qr.png', mimeType: 'image/png', buffer: image });
-    await expect(setting.getByRole('img', { name: 'QR image preview' })).toBeVisible();
+    const saveQr = async (width: number, background: string) => {
+      const image = await sharp({ create: { width, height: width, channels: 3, background } })
+        .png()
+        .toBuffer();
+      await setting.getByLabel('QR image', { exact: true }).setInputFiles({
+        name: `test-qr-${width}.png`,
+        mimeType: 'image/png',
+        buffer: image,
+      });
+      await setting
+        .getByLabel('I have checked that this QR code belongs to the specified payment recipient.', {
+          exact: true,
+        })
+        .check();
+      await setting.getByRole('button', { name: 'Save Kaspi QR settings', exact: true }).click();
+      await page
+        .getByRole('dialog', { name: 'Save Kaspi QR settings', exact: true })
+        .getByRole('button', { name: 'Confirm', exact: true })
+        .click();
+      await expect(setting.getByText('Kaspi QR payment setting saved.', { exact: true })).toBeVisible();
+      await expect(setting.getByLabel('QR image', { exact: true })).toHaveValue('');
+    };
     await setting
       .getByLabel('Wallet payment request validity (minutes)', { exact: true })
       .fill('90');
-    await setting
-      .getByLabel('I have checked that this QR code belongs to the specified payment recipient.', {
-        exact: true,
-      })
-      .check();
-    await setting.getByRole('button', { name: 'Save Kaspi QR settings', exact: true }).click();
-    await page
-      .getByRole('dialog', { name: 'Save Kaspi QR settings', exact: true })
-      .getByRole('button', { name: 'Confirm', exact: true })
-      .click();
-    await expect(
-      setting.getByText('Kaspi QR payment setting saved.', { exact: true })
-    ).toBeVisible();
+    await saveQr(64, '#162c3c');
     await expect(toggle).not.toBeChecked();
     await expect(toggle).toBeEnabled();
     const saved = (await configRef.get()).data()!;
@@ -124,6 +125,19 @@ test('Kaspi merchant setup: immutable QR upload, verified settings OFF, separate
     expect(saved.qrVerifiedAt).toBeTruthy();
     expect(saved.qrImageUrl).toMatch(/^https:\/\/firebasestorage.googleapis.com\//);
     expect(saved.qrStoragePath).toMatch(/^kaspi-qr\//);
+    await saveQr(96, '#315565');
+    const replaced = (await configRef.get()).data()!;
+    expect(replaced).toMatchObject({ merchantKey: saved.merchantKey, enabled: false, revision: 2 });
+    expect(replaced.qrStoragePath).not.toBe(saved.qrStoragePath);
+    await page.reload();
+    const showFinance = page.locator('#canonical_finance').getByRole('button', {
+      name: 'Show',
+      exact: true,
+    });
+    await expect(setting.or(showFinance)).toBeVisible();
+    if (await showFinance.isVisible()) await showFinance.click();
+    const preview = setting.getByRole('img', { name: 'QR image preview' });
+    await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(96);
     await toggle.click();
     await page
       .getByRole('dialog', { name: 'Enable Kaspi QR payments?', exact: true })
@@ -138,7 +152,9 @@ test('Kaspi merchant setup: immutable QR upload, verified settings OFF, separate
     await payment.getByRole('button', { name: 'Confirm amount', exact: true }).click();
     const qr = payment.getByRole('img', { name: 'Verified merchant Kaspi QR' });
     await expect(qr).toBeVisible();
-    await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(64);
+    await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(96);
+    await customer.reload();
+    await expect.poll(() => qr.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(96);
     await toggle.click();
     await page
       .getByRole('dialog', { name: 'Disable Kaspi QR payments?', exact: true })

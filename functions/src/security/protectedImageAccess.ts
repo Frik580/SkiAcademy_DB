@@ -5,6 +5,7 @@ import { HttpsError } from 'firebase-functions/v2/https';
 import {
   AccountIdSchema,
   InstructorIdSchema,
+  KaspiQrStoragePathSchema,
   ParticipantIdSchema,
   TestActorSchema,
   TestActorAssignmentSchema,
@@ -26,6 +27,8 @@ function forbidden(): never {
 }
 
 export function protectedImagePath(value: unknown): string {
+  const kaspiQr = KaspiQrStoragePathSchema.safeParse(value);
+  if (kaspiQr.success) return kaspiQr.data;
   if (
     typeof value !== 'string' ||
     value.length > 1024 ||
@@ -60,6 +63,18 @@ export async function authorizeProtectedImage(
   }
   const parts = path.split('/');
   const subjectId = parts[1];
+  if (parts[0] === 'kaspi-qr') {
+    if (
+      !write ||
+      subjectId !== uid ||
+      actor ||
+      profile?.role !== 'admin' ||
+      !documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile)
+    )
+      forbidden();
+    requireAdministratorAccountSessionPolicy(profile, token);
+    return { path, administrator: true, sessionId: undefined, uid };
+  }
   const participant =
     parts[0] === 'test-actors' ? await read(`participants/${subjectId}`) : undefined;
   const persistentParticipant =

@@ -20,6 +20,13 @@ import {
   verifyInitialIamBaseline,
 } from './productionInitialIam.mjs';
 import manifest from './productionIdentity.json' with { type: 'json' };
+import testOnlyIndexes from './release/testOnlyIndexes.json' with { type: 'json' };
+import {
+  PHASE_ORDER,
+  canonicalIndex,
+  desiredIndexes,
+  indexKey,
+} from './release/releasePlanner.mjs';
 
 const require = createRequire(import.meta.url);
 const { check, nameOf, checkJob } = guard;
@@ -41,7 +48,16 @@ const resources = {
   full: ['functions', 'firestore', 'storage', 'hosting'],
   // Finishes an accepted partial full release: Functions stay as deployed, never redeployed.
   completion: ['firestore', 'storage', 'hosting'],
+  // CA-OPS-01: a planned release. Phases are the owner-confirmed subset, in canonical order.
+  release: PHASE_ORDER,
 };
+// A SKIP whose live commit differs from the release commit needs proven source isolation.
+const foreignSkips = (a) =>
+  Object.keys(a.operations ?? {}).filter(
+    (id) => a.operations[id] === 'SKIP' && a.baseline?.functions?.[id]?.sha !== a.sha
+  );
+export const expectedFunctionSha = (a, id) =>
+  a.operations?.[id] === 'SKIP' ? a.baseline.functions[id].sha : a.sha;
 // A completion checkout may differ from the deployed Functions SHA only in release tooling.
 const completionTooling = /^(scripts|tests|docs)\//;
 
@@ -59,6 +75,7 @@ export function readApproval(env) {
   if (Object.values(approval.operations ?? {}).includes('CREATE'))
     keys.push('newFunctionsRollback');
   if (approval.mode === 'initial') keys.push('initialInfrastructure');
+  if (foreignSkips(approval).length) keys.push('isolation');
   for (const key of keys) {
     const proof = approval.evidence?.[key];
     const file = readFileSync(join(dirname(env.CARVE_PRODUCTION_APPROVAL), key + '.json'));
@@ -93,6 +110,19 @@ export function readApproval(env) {
           'unexpected residual IAM evidence in PASS approval'
         );
     }
+    if (key === 'isolation')
+      check(
+        equal(Object.keys(record.functions ?? {}).sort(), foreignSkips(approval).sort()) &&
+          Object.entries(record.functions).every(
+            ([id, f]) =>
+              f.liveSha === approval.baseline.functions[id].sha &&
+              /^[a-f0-9]{64}$/.test(f.fingerprint ?? '') &&
+              /^[a-f0-9]{64}$/.test(f.candidateFingerprint ?? '') &&
+              (f.fingerprint === f.candidateFingerprint ||
+                (f.deferred === true && (approval.deferredFunctions ?? []).includes(id)))
+          ),
+        'unbound isolation evidence'
+      );
     if (key === 'initialInfrastructure')
       check(
         record.manifestHash === approval.manifestHash &&
@@ -239,17 +269,35 @@ export function validatePlan(a, now = Date.now()) {
       'missing initial infrastructure evidence'
     );
   }
+  const planned = scope === 'release';
   check(
     Array.isArray(phases) &&
-      equal([...phases].sort(), [...resources[scope]].sort()) &&
+      (planned
+        ? phases.length > 0 &&
+          new Set(phases).size === phases.length &&
+          equal(
+            phases,
+            PHASE_ORDER.filter((p) => phases.includes(p))
+          )
+        : equal([...phases].sort(), [...resources[scope]].sort())) &&
       (!phases.includes('hosting') || phases.at(-1) === 'hosting') &&
       equal(a.sites, phases.includes('hosting') ? sites : []) &&
-      equal(a.indexDelta, []),
+      (planned ? validateIndexDelta(a) : equal(a.indexDelta, [])),
     'unapproved phases, Hosting or index delta'
   );
-  // The SDK preview runs inside Functions prepare. No other phase may write before it.
   check(
-    scope !== 'full' || phases[0] === 'functions',
+    planned
+      ? ['deploy', 'sync'].includes(a.hostingMode) || !phases.includes('hosting')
+      : a.hostingMode === undefined,
+    'unapproved Hosting mode'
+  );
+  // The SDK preview runs inside Functions prepare. No other phase may write before it.
+  // Index creation is additive and precedes Functions so that dependent code finds READY indexes.
+  check(
+    (scope !== 'full' || phases[0] === 'functions') &&
+      (!planned ||
+        !phases.includes('functions') ||
+        phases.filter((p) => p !== 'indexes')[0] === 'functions'),
     'cannot preview the Firebase Functions plan before earlier writes'
   );
   check(
@@ -264,6 +312,24 @@ export function validatePlan(a, now = Date.now()) {
       'missing evidence ' + key
     );
   }
+  if (foreignSkips(a).length)
+    check(
+      planned &&
+        evidence?.isolation?.status === 'PASS' &&
+        /^[a-f0-9]{64}$/.test(evidence.isolation.digest) &&
+        equal(
+          a.functionTargets,
+          ids.filter((id) => a.operations[id] !== 'SKIP')
+        ),
+      'SKIP of a Function at another commit requires isolation evidence'
+    );
+  check(
+    a.deferredFunctions === undefined ||
+      (planned &&
+        Array.isArray(a.deferredFunctions) &&
+        a.deferredFunctions.every((id) => foreignSkips(a).includes(id))),
+    'unapproved deferred Functions'
+  );
   check(
     baseline &&
       exactKeys(baseline.hosting, sites) &&
@@ -301,6 +367,7 @@ export function validatePlan(a, now = Date.now()) {
   if (!phases.includes('functions'))
     return check(
       equal(operations, {}) &&
+        (a.functionTargets === undefined || equal(a.functionTargets, [])) &&
         equal(a.managed, {}) &&
         a.serviceIdentityOperations === undefined &&
         a.serviceIdentityWithoutHistoricalUniqueId === undefined,
@@ -310,7 +377,9 @@ export function validatePlan(a, now = Date.now()) {
   check(
     a.manifestHash === hash(JSON.stringify(manifest)) &&
       iam?.status === (residualIam ? residualIamStatus : 'PASS') &&
-      ['troubleshooter', 'owner-approved-alternative'].includes(iam.method) &&
+      ['troubleshooter', 'owner-approved-alternative', 'automated-iam-check'].includes(
+        iam.method
+      ) &&
       /^[a-f0-9]{64}$/.test(iam.digest) &&
       typeof iam.principal === 'string' &&
       iam.principal.trim() &&
@@ -341,12 +410,35 @@ export function validatePlan(a, now = Date.now()) {
           : typeof old?.revision === 'string' &&
             revisionLabel.test(old.revision) &&
             COMMIT_SHA_PATTERN.test(old.sha) &&
-            (op !== 'SKIP' || old.sha === a.sha)),
+            (op !== 'SKIP' || old.sha === a.sha || planned)),
       'operation/rollback ' + id
     );
     if (Object.hasOwn(a.managed, id))
       check(a.managed[id] === functions[id].type + ':' + op, 'unexpected managed change ' + id);
   }
+}
+
+// CA-OPS-01: only LIVE indexes from the repository may be created. TEST-only never.
+function validateIndexDelta(a) {
+  const { live } = desiredIndexes(json('firestore.indexes.json').indexes, testOnlyIndexes.indexes);
+  const allowed = new Set(live.map(indexKey));
+  const testKeys = new Set(testOnlyIndexes.indexes.map(indexKey));
+  const deletes = a.indexDeletes ?? [];
+  return (
+    Array.isArray(a.indexDelta) &&
+    Array.isArray(deletes) &&
+    a.indexDelta.every(
+      (index) =>
+        equal(index, canonicalIndex(index)) &&
+        allowed.has(indexKey(index)) &&
+        !testKeys.has(indexKey(index))
+    ) &&
+    new Set(a.indexDelta.map(indexKey)).size === a.indexDelta.length &&
+    deletes.every((name) => a.baseline.indexes.includes(name)) &&
+    a.phases.includes('indexes') === a.indexDelta.length + deletes.length > 0 &&
+    (deletes.length === 0 ||
+      a.confirmation?.phrases?.includes('DELETE ' + deletes.length + ' INDEXES'))
+  );
 }
 
 // Only read-only GET evidence is retried, and only for explicit transient network failures.
@@ -440,7 +532,7 @@ export async function productionReader({ isFresh = () => true } = {}) {
   return { get, projectPolicy, testActAs, principal: account.user.email };
 }
 
-async function hostingVersions(get) {
+export async function hostingVersions(get) {
   const versions = {};
   for (const site of sites) {
     const path = 'sites/' + site;
@@ -455,7 +547,7 @@ async function hostingVersions(get) {
   return versions;
 }
 
-async function ruleVersions(get) {
+export async function ruleVersions(get) {
   const versions = {};
   for (const [key, id] of Object.entries(rules)) {
     const release = await get('firebaserules', 'v1/projects/' + project + '/releases/' + id);
@@ -468,7 +560,7 @@ async function ruleVersions(get) {
   return versions;
 }
 
-async function infrastructure(get, a, after, current) {
+async function infrastructure(get, a, after, current, report = {}) {
   const prefix = 'projects/' + project;
   if (a.mode === 'initial' && !after) {
     const database = prefix + '/databases/(default)';
@@ -519,8 +611,12 @@ async function infrastructure(get, a, after, current) {
     'v1/' + prefix + '/databases/(default)/collectionGroups/-/indexes'
   );
   const indexNames = indexes.indexes.map((x) => x.name).sort();
+  // After the approved index phase the live set is the baseline plus the created indexes.
+  const expectedIndexes = [...a.baseline.indexes, ...(report.createdIndexes ?? [])]
+    .filter((name) => !(report.deletedIndexes ?? []).includes(name))
+    .sort();
   check(
-    equal(indexNames, a.baseline.indexes) &&
+    equal(indexNames, expectedIndexes) &&
       indexes.indexes.every((x) => x.state === 'READY') &&
       indexes.indexes.some(
         (x) =>
@@ -758,7 +854,7 @@ export async function liveGate(a, reader, phase, report) {
         current.has(nameOf(id)) &&
         current.get(nameOf(id)).serviceConfig.revision !== a.baseline.functions[id]?.revision
     );
-  await infrastructure(get, a, !!phase, current);
+  await infrastructure(get, a, !!phase, current, report);
   const policy = guard.makePolicy(a, (name) => get('run', 'v2/' + name));
   if (!phase) {
     policy.baseline(current);
@@ -772,7 +868,7 @@ export async function liveGate(a, reader, phase, report) {
   } else {
     const { createGuard } = require('./stagingFunctionsDeploy.cjs');
     await createGuard(policy).verifyDeployment(
-      new Map(ids.map((id) => [nameOf(id), 'update'])),
+      new Map(ids.map((id) => [nameOf(id), a.operations[id] === 'SKIP' ? 'skip' : 'update'])),
       { ...inventory, unreachable: [] },
       {
         readBuild: (name) => get('cloudbuild', 'v1/' + name),

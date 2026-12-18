@@ -337,12 +337,15 @@ describe('deployment provenance', () => {
         headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
       };
     };
-    expect(pkg.scripts['deploy:prod']).toBe('node scripts/runReleaseCommand.mjs hosting:prod');
+    // CA-OPS-01: Production npm commands go through the planned release runner.
+    expect(pkg.scripts['deploy:prod']).toBe(
+      'node --use-system-ca scripts/productionDeploy.mjs release'
+    );
     expect(pkg.scripts['deploy:staging']).toBe(
       'node scripts/runReleaseCommand.mjs hosting:staging'
     );
     expect(pkg.scripts['deploy:functions:prod']).toBe(
-      'node scripts/runReleaseCommand.mjs functions:prod'
+      'node --use-system-ca scripts/productionDeploy.mjs functions'
     );
     expect(pkg.scripts['deploy:functions:staging']).toBe(
       'node scripts/runReleaseCommand.mjs functions:staging'

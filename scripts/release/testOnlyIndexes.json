@@ -1,0 +1,35 @@
+{
+  "description": "CA-OPS-01: composite indexes from firestore.indexes.json that exist only for TEST data (testSessionId scoped queries of Staging/E2E). They are never published to Production (07H-02/04B).",
+  "indexes": [
+    {
+      "collectionGroup": "notifications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "dataScope", "order": "ASCENDING" },
+        { "fieldPath": "testSessionId", "order": "ASCENDING" },
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "notifications",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "dataScope", "order": "ASCENDING" },
+        { "fieldPath": "testSessionId", "order": "ASCENDING" },
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "activity_logs",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "dataScope", "order": "ASCENDING" },
+        { "fieldPath": "testSessionId", "order": "ASCENDING" },
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "timestamp", "order": "DESCENDING" }
+      ]
+    }
+  ]
+}

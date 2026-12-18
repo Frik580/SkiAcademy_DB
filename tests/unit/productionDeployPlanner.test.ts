@@ -1,0 +1,420 @@
+// @vitest-environment node
+// CA-OPS-01: release planner, Function fingerprints and guard extensions.
+import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import manifest from '../../scripts/productionIdentity.json';
+import testOnly from '../../scripts/release/testOnlyIndexes.json';
+import {
+  canonicalIndex,
+  desiredIndexes,
+  hostingRelevant,
+  indexKey,
+  isMigrationPath,
+  normalizeRules,
+  planRelease,
+  renderPlan,
+} from '../../scripts/release/releasePlanner.mjs';
+import {
+  computeFunctionFingerprints,
+  createGitTreeReader,
+} from '../../scripts/release/functionsFingerprint.mjs';
+import { validatePlan } from '../../scripts/productionRelease.mjs';
+import {
+  NEW,
+  OLD,
+  analysisOf,
+  candidateOf,
+  releaseApproval,
+  snapshotOf,
+} from './productionDeployFixtures';
+
+const require = createRequire(import.meta.url);
+const { makePolicy, nameOf, functionsOnly } = require('../../scripts/productionFunctions.cjs');
+const { serviceOf } = require('../../scripts/productionInitial.cjs');
+const project = manifest.project;
+const ids = Object.keys(manifest.functions) as (keyof typeof manifest.functions)[];
+const repoIndexes = JSON.parse(readFileSync('firestore.indexes.json', 'utf8'));
+const plan = (args: { snapshot?: any; candidate?: any; analysis?: any; options?: any } = {}) =>
+  planRelease({
+    snapshot: args.snapshot ?? snapshotOf(),
+    candidate: args.candidate ?? candidateOf(),
+    analysis: args.analysis ?? analysisOf(),
+    options: args.options,
+  });
+
+describe('CA-OPS-01 planner scenarios', () => {
+  it('reports NO_CHANGES when every surface is equivalent (docs-only candidate)', () => {
+    const p = plan({ analysis: analysisOf({ paths: ['docs/x.md', 'tests/unit/x.test.ts'] }) });
+    expect(p.status).toBe('NO_CHANGES');
+    expect(p.phases).toEqual([]);
+    expect(Object.values(p.components.functions.operations).every((op) => op === 'SKIP')).toBe(
+      true
+    );
+    expect(p.confirmations).toEqual([]);
+  });
+
+  it('plans Hosting only for a client change', () => {
+    const p = plan({ analysis: analysisOf({ paths: ['src/App.tsx'] }) });
+    expect(p.status).toBe('READY');
+    expect(p.phases).toEqual(['hosting']);
+    expect(p.components.hosting.action).toBe('DEPLOY');
+    expect(p.risk).toBe('STANDARD');
+    expect(p.confirmations).toEqual(['DEPLOY']);
+  });
+
+  it('deploys exactly one Function when only its source changed', () => {
+    const p = plan({
+      analysis: analysisOf({
+        changed: ['protectedImages'],
+        paths: ['functions/src/security/protectedImagesHttp.ts'],
+      }),
+    });
+    expect(p.phases).toEqual(['functions']);
+    expect(p.components.functions.targets).toEqual(['protectedImages']);
+    expect(
+      Object.values(p.components.functions.operations).filter((op) => op === 'SKIP')
+    ).toHaveLength(ids.length - 1);
+    expect(p.components.functions.expectedSha.protectedImages).toBe(NEW);
+    expect(p.components.functions.expectedSha.optimizeImage).toBe(OLD);
+    expect(p.risk).toBe('STANDARD');
+  });
+
+  it('widens to every Function that transitively uses a changed shared module', () => {
+    const shared = ['protectedImages', 'optimizeImage', 'bookingChatMedia', 'mutateChatMessage'];
+    const p = plan({
+      analysis: analysisOf({
+        changed: shared,
+        paths: ['functions/src/security/mediaTypePolicy.ts'],
+        files: Object.fromEntries(
+          shared.map((id) => [id, ['functions/src/security/mediaTypePolicy.ts']])
+        ),
+      }),
+    });
+    expect(p.components.functions.targets.sort()).toEqual([...shared].sort());
+  });
+
+  it('widens to the whole fleet when a shared build input changes', () => {
+    const p = plan({
+      analysis: analysisOf({ global: true, paths: ['functions/package-lock.json'] }),
+    });
+    expect(p.components.functions.targets).toHaveLength(ids.length);
+    expect(p.riskReasons.some((r) => r.code === 'DEPENDENCIES' && r.level === 'ELEVATED')).toBe(
+      true
+    );
+  });
+
+  it('treats mixed live SHAs as normal and deploys nothing when all are equivalent', () => {
+    const mixed = Object.fromEntries(ids.slice(0, 10).map((id) => [id, 'c'.repeat(40)]));
+    const p = plan({ snapshot: snapshotOf({ shas: mixed }) });
+    expect(p.status).toBe('NO_CHANGES');
+  });
+
+  it('patches a Function whose deployed commit is unavailable or whose isolation is unknown', () => {
+    const p = plan({
+      snapshot: snapshotOf({ shas: { protectedImages: 'd'.repeat(40) } }),
+      analysis: analysisOf({ missing: ['d'.repeat(40)] }),
+    });
+    expect(p.components.functions.targets).toEqual(['protectedImages']);
+    expect(p.components.functions.reasons.protectedImages).toMatch(/unavailable/);
+  });
+
+  it('classifies a Rules change as ELEVATED and orders it after Functions', () => {
+    const snapshot = snapshotOf();
+    snapshot.rules.firestore.hash = 'other';
+    const p = plan({
+      snapshot,
+      analysis: analysisOf({ changed: ['protectedImages'], paths: ['firestore.rules'] }),
+    });
+    expect(p.phases).toEqual(['functions', 'firestore']);
+    expect(p.risk).toBe('ELEVATED');
+    expect(p.confirmations).toEqual(['DEPLOY']);
+  });
+
+  it('adds a LIVE index first and never publishes TEST-only indexes', () => {
+    const snapshot = snapshotOf();
+    const removed = snapshot.indexes.shift();
+    const p = plan({ snapshot });
+    expect(p.phases).toEqual(['indexes']);
+    expect(p.components.indexes.create).toEqual([canonicalIndex(removed)]);
+    expect(p.risk).toBe('ELEVATED');
+    const testKeys = new Set(testOnly.indexes.map(indexKey));
+    expect(p.components.indexes.create.some((i: any) => testKeys.has(indexKey(i)))).toBe(false);
+  });
+
+  it('blocks when a TEST-only index exists in Production', () => {
+    const snapshot = snapshotOf();
+    snapshot.indexes.push({
+      ...canonicalIndex(testOnly.indexes[0]),
+      name: 'projects/x/databases/(default)/collectionGroups/notifications/indexes/t',
+      state: 'READY',
+    });
+    expect(plan({ snapshot }).blocked.map((b) => b.code)).toContain('TEST_INDEX_IN_PRODUCTION');
+  });
+
+  it('keeps unmanaged live indexes and deletes only explicitly allowed ones as CRITICAL', () => {
+    const snapshot = snapshotOf();
+    const extra = {
+      collectionGroup: 'x',
+      queryScope: 'COLLECTION',
+      fields: [
+        { fieldPath: 'a', order: 'ASCENDING' },
+        { fieldPath: '__name__', order: 'ASCENDING' },
+      ],
+      name: 'projects/ski-school-8f3ca/databases/(default)/collectionGroups/x/indexes/extra',
+      state: 'READY',
+    };
+    snapshot.indexes.push(extra);
+    const kept = plan({ snapshot });
+    expect(kept.status).toBe('NO_CHANGES');
+    expect(kept.components.indexes.unmanagedLive).toEqual([extra.name]);
+    const deleting = plan({ snapshot, options: { allowIndexDeletion: [extra.name] } });
+    expect(deleting.risk).toBe('CRITICAL');
+    expect(deleting.confirmations).toEqual(['DEPLOY', 'DELETE 1 INDEXES']);
+    expect(plan({ snapshot, options: { allowIndexDeletion: ['projects/nope'] } }).status).toBe(
+      'BLOCKED'
+    );
+  });
+
+  it('plans the full release of every managed component', () => {
+    const p = plan({ options: { scope: 'full' } });
+    expect(p.phases).toEqual(['functions', 'firestore', 'storage', 'hosting']);
+    expect(p.components.functions.targets).toHaveLength(ids.length);
+  });
+
+  it('synchronizes carveacademy without rebuilding when only the clone differs', () => {
+    const snapshot = snapshotOf({ hostingSha: NEW });
+    snapshot.hosting.builds.carveacademy = {
+      ...snapshot.hosting.builds.carveacademy,
+      commitSha: OLD,
+    };
+    const p = plan({ snapshot });
+    expect(p.components.hosting.action).toBe('SYNC');
+    expect(p.phases).toEqual(['hosting']);
+  });
+
+  it('blocks Function deletion or rename', () => {
+    const snapshot = snapshotOf();
+    snapshot.functions.legacyThing = { ...snapshot.functions.protectedImages, name: 'x' };
+    const p = plan({ snapshot });
+    expect(p.status).toBe('BLOCKED');
+    expect(p.risk).toBe('CRITICAL');
+    expect(p.blocked.map((b) => b.code)).toContain('DELETE_FUNCTION');
+  });
+
+  it('blocks IAM, profile and Scheduler definition changes that need their own procedure', () => {
+    const iam = candidateOf();
+    iam.manifest.bindings.runtime.project.push('roles/owner');
+    expect(plan({ candidate: iam }).blocked.map((b) => b.code)).toContain('IAM_CHANGE');
+    const scheduled = candidateOf();
+    const id = ids.find((x) => manifest.functions[x].type === 'scheduler')!;
+    (scheduled.manifest.functions as any)[id].schedule = 'every 1 minutes';
+    expect(plan({ candidate: scheduled }).blocked.map((b) => b.code)).toContain(
+      'GUARD_MANAGED_CHANGE'
+    );
+  });
+
+  it('requires an explicit acknowledgement for data migrations', () => {
+    const p = plan({
+      analysis: analysisOf({
+        changed: ['protectedImages'],
+        paths: ['functions/scripts/guestConfirmationQueueMigration.cjs'],
+      }),
+    });
+    expect(p.risk).toBe('CRITICAL');
+    expect(p.confirmations).toContain('MIGRATION');
+  });
+
+  it('narrows by --function but refuses to split a shared change', () => {
+    const shared = ['protectedImages', 'optimizeImage'];
+    const analysis = analysisOf({
+      changed: [...shared, 'claimGuestProfile'],
+      paths: [
+        'functions/src/security/mediaTypePolicy.ts',
+        'functions/src/security/claimGuestProfile.ts',
+      ],
+      files: {
+        protectedImages: ['functions/src/security/mediaTypePolicy.ts'],
+        optimizeImage: ['functions/src/security/mediaTypePolicy.ts'],
+        claimGuestProfile: ['functions/src/security/claimGuestProfile.ts'],
+      },
+    });
+    const split = plan({
+      analysis,
+      options: { scope: 'functions', functions: ['protectedImages'] },
+    });
+    expect(split.blocked.map((b) => b.code)).toContain('SPLIT_SHARED_CHANGE');
+    const narrowed = plan({ analysis, options: { scope: 'functions', functions: shared } });
+    expect(narrowed.status).toBe('READY');
+    expect(narrowed.components.functions.targets.sort()).toEqual([...shared].sort());
+    expect(narrowed.deferred).toEqual(['claimGuestProfile']);
+  });
+
+  it('renders a compact human plan', () => {
+    const text = renderPlan(
+      plan({ analysis: analysisOf({ changed: ['protectedImages'], paths: ['src/a.ts'] }) })
+    );
+    expect(text).toMatch(/PATCH protectedImages/);
+    expect(text).toMatch(/Confirmations required: DEPLOY/);
+  });
+});
+
+describe('CA-OPS-01 path policy', () => {
+  it('keeps release tooling and docs out of the Hosting artifact decision', () => {
+    expect(hostingRelevant('docs/a.md')).toBe(false);
+    expect(hostingRelevant('scripts/productionRelease.mjs')).toBe(false);
+    expect(hostingRelevant('scripts/hostingBuildInfoPlugin.mjs')).toBe(true);
+    expect(hostingRelevant('src/App.tsx')).toBe(true);
+    expect(hostingRelevant('packages/shared-domain/src/index.ts')).toBe(true);
+    expect(hostingRelevant('package.json')).toBe(true);
+    expect(isMigrationPath('functions/scripts/backfillBookingAttendanceOutcomeWork.cjs')).toBe(
+      true
+    );
+    expect(isMigrationPath('functions/scripts/guestConfirmationQueueMigration.test.cjs')).toBe(
+      false
+    );
+  });
+
+  it('lists exactly the three TEST-only indexes that exist in the repository', () => {
+    const { excluded, missingTestOnly } = desiredIndexes(repoIndexes.indexes, testOnly.indexes);
+    expect(excluded).toHaveLength(3);
+    expect(missingTestOnly).toEqual([]);
+  });
+});
+
+describe('CA-OPS-01 Function fingerprints on the real repository', () => {
+  const reader = createGitTreeReader(process.cwd());
+  // 9264bf5b (Production Functions, 19.12) -> 2d63882b (Kaspi QR fix, CA-LAUNCH-02B).
+  const before = '9264bf5b3b0dcffef789fb943910b411fd1f8485';
+  const after = '2d63882bdba30ccaf3d29b9f1be1350fd72338c4';
+  const available = reader.hasCommit(before) && reader.hasCommit(after);
+
+  it.runIf(available)(
+    'isolates the Kaspi QR fix to the Functions that import the changed modules',
+    () => {
+      const a = computeFunctionFingerprints({ reader, sha: before, ids });
+      const b = computeFunctionFingerprints({ reader, sha: after, ids });
+      expect(a.global).toBe(b.global);
+      const changed = ids.filter((id) => a.functions[id].hash !== b.functions[id].hash);
+      expect(changed.sort()).toEqual([
+        'bookingChatMedia',
+        'mutateChatMessage',
+        'optimizeImage',
+        'protectedImages',
+      ]);
+      expect(ids.filter((id) => !b.functions[id].hash)).toEqual([]);
+    },
+    60000
+  );
+
+  it.runIf(available)(
+    'is stable for an identical tree',
+    () => {
+      const a = computeFunctionFingerprints({ reader, sha: after, ids });
+      const b = computeFunctionFingerprints({ reader, sha: after, ids });
+      expect(a).toEqual(b);
+    },
+    60000
+  );
+});
+
+describe('CA-OPS-01 guard: planned release scope', () => {
+  const single = () => plan({ analysis: analysisOf({ changed: ['protectedImages'] }) });
+
+  it('accepts a selective Functions release with mixed SHAs and isolation evidence', () => {
+    const s = snapshotOf();
+    const approval = releaseApproval(single(), s);
+    expect(approval.functionTargets).toEqual(['protectedImages']);
+    expect(() => validatePlan(approval)).not.toThrow();
+    expect(functionsOnly(approval)).toBe('functions:protectedImages');
+  });
+
+  it('rejects a foreign-commit SKIP without isolation evidence', () => {
+    const approval = releaseApproval(single(), snapshotOf());
+    delete approval.evidence.isolation;
+    expect(() => validatePlan(approval)).toThrow(/isolation evidence/);
+  });
+
+  it('rejects a legacy scope that tries to SKIP a Function at another commit', () => {
+    const approval = releaseApproval(single(), snapshotOf(), {
+      scope: 'functions',
+      phases: ['functions'],
+    });
+    delete approval.hostingMode;
+    expect(() => validatePlan(approval)).toThrow();
+  });
+
+  it('rejects phases out of canonical order, expired approvals and widened targets', () => {
+    const s = snapshotOf();
+    const p = plan({
+      snapshot: (() => {
+        s.rules.firestore.hash = 'x';
+        return s;
+      })(),
+      analysis: analysisOf({ changed: ['protectedImages'], paths: ['src/a.ts'] }),
+    });
+    const ok = releaseApproval(p, s);
+    expect(() => validatePlan(ok)).not.toThrow();
+    expect(() => validatePlan({ ...ok, phases: ['hosting', 'functions', 'firestore'] })).toThrow(
+      /phases/
+    );
+    expect(() =>
+      validatePlan({ ...ok, expiresAt: new Date(Date.now() - 1).toISOString() })
+    ).toThrow(/expired/);
+    expect(() =>
+      validatePlan({ ...ok, functionTargets: ['protectedImages', 'optimizeImage'] })
+    ).toThrow();
+  });
+
+  it('accepts only canonical LIVE index creation and never TEST-only', () => {
+    const s = snapshotOf();
+    s.indexes.shift();
+    const p = plan({ snapshot: s });
+    const approval = releaseApproval(p, s);
+    expect(() => validatePlan(approval)).not.toThrow();
+    const test = { ...approval, indexDelta: [canonicalIndex(testOnly.indexes[0])] };
+    expect(() => validatePlan(test)).toThrow(/index delta/);
+    const deleteUnconfirmed = { ...approval, indexDeletes: [s.indexes[0].name] };
+    expect(() => validatePlan(deleteUnconfirmed)).toThrow(/index delta/);
+  });
+
+  it('lets the Functions guard accept exactly the approved targets, never a widened plan', () => {
+    const s = snapshotOf();
+    const approval = releaseApproval(single(), s);
+    const policy = makePolicy(approval, async () => ({}));
+    const current = new Map(
+      ids.map((id) => [
+        nameOf(id),
+        {
+          name: nameOf(id),
+          environment: 'GEN_2',
+          state: 'ACTIVE',
+          serviceConfig: {
+            service: serviceOf(id),
+            revision: approval.baseline.functions[id].revision,
+            serviceAccountEmail: manifest.runtime,
+          },
+          buildConfig: { serviceAccount: manifest.builder },
+        },
+      ])
+    );
+    const target = new Map([[nameOf('protectedImages'), 'update']]);
+    expect(() => policy.plan({}, target, current)).not.toThrow();
+    const widened = new Map([...target, [nameOf('optimizeImage'), 'update']]);
+    expect(() => policy.plan({}, widened, current)).toThrow(/expanded or incomplete plan/);
+    expect(() => policy.plan({}, new Map(), current)).toThrow(/expanded or incomplete plan/);
+    expect(() => policy.endpoint(endpointOf('optimizeImage'), 'update')).toThrow(/unapproved plan/);
+  });
+});
+
+function endpointOf(id: string) {
+  return {
+    id,
+    platform: 'gcfv2',
+    project,
+    region: 'us-central1',
+    codebase: 'default',
+    serviceAccount: manifest.runtime,
+  };
+}

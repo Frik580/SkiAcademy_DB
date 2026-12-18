@@ -363,6 +363,11 @@ export const RELEASE_TARGET_SPECS = {
     scope: 'completion',
     deploy: null, // Rules and Hosting phases of an accepted partial full release.
   },
+  'release:prod': {
+    environment: 'production',
+    scope: 'release',
+    deploy: null, // CA-OPS-01 planned phases from scripts/productionDeploy.mjs only.
+  },
   'rules:prod': {
     environment: 'production',
     scope: 'rules',

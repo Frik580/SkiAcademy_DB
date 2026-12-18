@@ -2,7 +2,10 @@
 // CA-OPS-01: release planner, Function fingerprints and guard extensions.
 import { describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 import manifest from '../../scripts/productionIdentity.json';
 import testOnly from '../../scripts/release/testOnlyIndexes.json';
@@ -313,40 +316,63 @@ describe('CA-OPS-01 path policy', () => {
   });
 });
 
-describe('CA-OPS-01 Function fingerprints on the real repository', () => {
-  const reader = createGitTreeReader(process.cwd());
-  // 9264bf5b (Production Functions, 19.12) -> 2d63882b (Kaspi QR fix, CA-LAUNCH-02B).
-  const before = '9264bf5b3b0dcffef789fb943910b411fd1f8485';
-  const after = '2d63882bdba30ccaf3d29b9f1be1350fd72338c4';
-  const available = reader.hasCommit(before) && reader.hasCommit(after);
+describe('CA-OPS-01 Function fingerprints on git trees', () => {
+  // A throwaway repository with its own history: CI checks out a shallow clone, so the tests
+  // must not depend on historical commits of this repository.
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], {
+      cwd,
+      encoding: 'utf8',
+    }).trim();
+  const commit = (dir: string, files: Record<string, string>) => {
+    for (const [path, text] of Object.entries(files)) {
+      mkdirSync(join(dir, path, '..'), { recursive: true });
+      writeFileSync(join(dir, path), text);
+    }
+    git(dir, 'add', '-A');
+    git(dir, 'commit', '-q', '-m', 'x');
+    return git(dir, 'rev-parse', 'HEAD');
+  };
 
-  it.runIf(available)(
-    'isolates the Kaspi QR fix to the Functions that import the changed modules',
-    () => {
-      const a = computeFunctionFingerprints({ reader, sha: before, ids });
-      const b = computeFunctionFingerprints({ reader, sha: after, ids });
+  it('isolates a change to the Functions that import the changed module', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ca-ops-01-fp-'));
+    try {
+      git(dir, 'init', '-q');
+      const base = commit(dir, {
+        'functions/package.json': '{"name":"f","version":"1.0.0"}',
+        'functions/src/index.ts':
+          "export { alpha } from './alpha/alphaHttp';\nexport { beta } from './beta/betaHttp';\n",
+        'functions/src/alpha/alphaHttp.ts':
+          "import { shared } from '../shared/util';\nexport const alpha = () => shared;\n",
+        'functions/src/beta/betaHttp.ts': 'export const beta = () => 2;\n',
+        'functions/src/shared/util.ts': 'export const shared = 1;\n',
+      });
+      const shared = commit(dir, { 'functions/src/shared/util.ts': 'export const shared = 3;\n' });
+      const docs = commit(dir, { 'docs/note.md': 'text\n' });
+      const global = commit(dir, { 'functions/package.json': '{"name":"f","version":"1.0.1"}' });
+      const reader = createGitTreeReader(dir);
+      const ids = ['alpha', 'beta'];
+      const fp = (sha: string) => computeFunctionFingerprints({ reader, sha, ids });
+      const changed = (a: any, b: any) =>
+        ids.filter((id) => a.functions[id].hash !== b.functions[id].hash);
+      const [a, b, c, d] = [base, shared, docs, global].map(fp);
+      expect(ids.every((id) => a.functions[id].hash)).toBe(true);
+      expect(changed(a, b)).toEqual(['alpha']);
       expect(a.global).toBe(b.global);
-      const changed = ids.filter((id) => a.functions[id].hash !== b.functions[id].hash);
-      expect(changed.sort()).toEqual([
-        'bookingChatMedia',
-        'mutateChatMessage',
-        'optimizeImage',
-        'protectedImages',
-      ]);
-      expect(ids.filter((id) => !b.functions[id].hash)).toEqual([]);
-    },
-    60000
-  );
+      expect(changed(b, c)).toEqual([]);
+      expect(c.global).not.toBe(d.global);
+      expect(fp(base)).toEqual(a); // stable for an identical tree
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
 
-  it.runIf(available)(
-    'is stable for an identical tree',
-    () => {
-      const a = computeFunctionFingerprints({ reader, sha: after, ids });
-      const b = computeFunctionFingerprints({ reader, sha: after, ids });
-      expect(a).toEqual(b);
-    },
-    60000
-  );
+  it('resolves every Production Function at HEAD of this repository', () => {
+    const reader = createGitTreeReader(process.cwd());
+    const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+    const result = computeFunctionFingerprints({ reader, sha: head, ids });
+    expect(ids.filter((id) => !result.functions[id].hash)).toEqual([]);
+  }, 60000);
 });
 
 describe('CA-OPS-01 guard: planned release scope', () => {

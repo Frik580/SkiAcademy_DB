@@ -103,6 +103,8 @@ Kaspi работает через ручной QR-поток `payment_configurat
 3. **P1 · D1, D2, D4** — решения владельца и сверка каталога.
 4. **P2** — App Check в Production не включён (CA-LAUNCH-01). Это риск злоупотребления гостевыми заявками, а не блокер.
 
+План выпуска для B4, раскрытие D1, D2, D4 и план B2: [CA-LAUNCH-03A](ca-launch-03a-production-release-readiness.md).
+
 ## CA-LAUNCH-02A · функциональная приёмка Kaspi · 18.12.2026
 
 **VERDICT: PASS · B3 CLOSED.** Приёмка выполнена в `ski-school-staging`. Исходно `payment_configuration/kaspi_manual` был выключен, rev 3. Доступ к обоим тестовым кабинетам подтверждён. Реальных банковских переводов, изменений Production и deployment не было.

@@ -20,6 +20,10 @@ describe('admin interactive planner wiring', () => {
     'utf8'
   );
 
+  it('passes the live school operating hours into the calendar', () => {
+    expect(boardSource).toContain('operatingHours={school.operatingHours}');
+  });
+
   it('removes legacy planner creation from the active admin route', () => {
     expect(existsSync(join(process.cwd(), 'src/features/admin/useAdminActions.ts'))).toBe(false);
     expect(adminRouteSource).not.toContain('onAddBooking');

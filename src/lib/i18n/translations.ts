@@ -1877,6 +1877,9 @@ export const translations = {
 
     // Schedule calendar
     scheduleConflict: 'Schedule conflict',
+    scheduleOutsideResortHours: 'Existing entries outside resort operating hours',
+    scheduleMoveIntermediateConflict:
+      'The move and duration change cannot be applied together without an invalid intermediate interval. Choose another time or duration.',
     plannerOccupancyTruncated:
       'Planner occupancy was truncated for this window. Narrow the day/week view if a slot is missing.',
     scheduleBoardTitle: 'Instructor Timetable & Schedule Board',
@@ -1980,7 +1983,7 @@ export const translations = {
     lunchBreakPlaceholder: 'Lunch break, medical check...',
     fullDayOff: 'Full Day Off',
     fullDayOffDesc:
-      'This action will block the entire day (08:00 to 19:00) for this instructor. No clients will be able to book lessons on this day.',
+      'This action will block the entire working day for this instructor. No clients will be able to book lessons on this day.',
     selectClient: 'Select Client',
     chooseRegisteredClient: 'Choose from registered clients',
     skillLevel: 'Skill Level',
@@ -4627,6 +4630,9 @@ export const translations = {
 
     // Schedule calendar
     scheduleConflict: 'Конфликт расписания',
+    scheduleOutsideResortHours: 'Ранее созданные записи вне времени работы курорта',
+    scheduleMoveIntermediateConflict:
+      'Перенос и изменение длительности нельзя выполнить вместе без недопустимого промежуточного интервала. Выберите другое время или длительность.',
     plannerOccupancyTruncated:
       'Занятость планера для этого окна обрезана. Сузьте день/неделю, если слот отсутствует.',
     scheduleBoardTitle: 'Интерактивный планер и расписание инструкторов',
@@ -4734,7 +4740,7 @@ export const translations = {
     lunchBreakPlaceholder: 'Обед, личные дела...',
     fullDayOff: 'Полный выходной день',
     fullDayOffDesc:
-      'Это действие заблокирует весь день (с 08:00 до 19:00) для этого инструктора. Клиенты не смогут забронировать занятия на эту дату.',
+      'Это действие заблокирует весь рабочий день для этого инструктора. Клиенты не смогут забронировать занятия на эту дату.',
     selectClient: 'Выберите клиента',
     chooseRegisteredClient: 'Выберите из зарегистрированных клиентов',
     skillLevel: 'Уровень сложности',

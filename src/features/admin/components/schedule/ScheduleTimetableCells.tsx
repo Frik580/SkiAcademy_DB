@@ -5,7 +5,11 @@ import { ScheduleCourseCell } from './ScheduleCourseCell';
 import { ScheduleConflictDay } from './ScheduleConflictDay';
 import { scheduleDayEvents, scheduleDayNeedsList } from './scheduleDayViewPlacement';
 import { formatDateLocalYMD, hourToMinutes } from './scheduleUtils';
-import { SCHEDULE_TIME_SLOTS } from './scheduleOverlap';
+import {
+  DEFAULT_SCHEDULE_GRID,
+  scheduleCanOpenSlot,
+  type ScheduleTimeGrid,
+} from './scheduleOverlap';
 import { dayViewBookingForSlot, dayViewColSpanForBooking } from './scheduleDayViewPlacement';
 import { ScheduleBookingCell } from './ScheduleBookingCell';
 import type {
@@ -17,6 +21,7 @@ import type {
 import { useScheduleTranslations } from './useScheduleTranslations';
 
 export interface ScheduleTimetableCellsProps {
+  grid?: ScheduleTimeGrid;
   instructor: ScheduleInstructor;
   selectedDate: string;
   instructors: ScheduleInstructor[];
@@ -29,6 +34,7 @@ export interface ScheduleTimetableCellsProps {
 
 export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
   instructor: ins,
+  grid = DEFAULT_SCHEDULE_GRID,
   selectedDate,
   instructors,
   bookings,
@@ -39,11 +45,12 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
 }) => {
   const { t } = useScheduleTranslations();
   const events = scheduleDayEvents(bookings, courses, ins.id, selectedDate);
-  if (scheduleDayNeedsList(events)) {
+  if (scheduleDayNeedsList(events, grid)) {
     return (
-      <td colSpan={SCHEDULE_TIME_SLOTS.length} className="p-2 align-top">
+      <td colSpan={grid.slots.length} className="p-2 align-top">
         <ScheduleConflictDay
           events={events}
+          grid={grid}
           instructor={ins}
           instructors={instructors}
           bookings={bookings}
@@ -57,13 +64,13 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
   const cells = [];
   let skipCount = 0;
 
-  for (let i = 0; i < SCHEDULE_TIME_SLOTS.length; i++) {
+  for (let i = 0; i < grid.slots.length; i++) {
     if (skipCount > 0) {
       skipCount--;
       continue;
     }
 
-    const slotTime = SCHEDULE_TIME_SLOTS[i];
+    const slotTime = grid.slots[i];
 
     // Find if this instructor has a course on this date covering the current slot
     const courseOverlap = (courses || []).find((c) => {
@@ -82,7 +89,7 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
       const cStartMin = hourToMinutes(cStartTime);
       const cEndMin = hourToMinutes(cEndTime);
       const slotStart = hourToMinutes(slotTime);
-      const slotEnd = slotStart + 60;
+      const slotEnd = Math.min(slotStart + 60, grid.endMinutes);
 
       return slotStart < cEndMin && slotEnd > cStartMin;
     });
@@ -90,8 +97,8 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
     if (courseOverlap) {
       // Calculate consecutive slots that overlap with this course
       let span = 1;
-      for (let j = i + 1; j < SCHEDULE_TIME_SLOTS.length; j++) {
-        const checkSlotTime = SCHEDULE_TIME_SLOTS[j];
+      for (let j = i + 1; j < grid.slots.length; j++) {
+        const checkSlotTime = grid.slots[j];
         const {
           start: cStart,
           end: cEnd,
@@ -114,7 +121,7 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
         }
       }
 
-      span = Math.min(span, SCHEDULE_TIME_SLOTS.length - i);
+      span = Math.min(span, grid.slots.length - i);
       skipCount = span - 1;
 
       cells.push(
@@ -133,10 +140,10 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
         </td>
       );
     } else {
-      const slotBooking = dayViewBookingForSlot(bookings, ins.id, selectedDate, slotTime, i);
+      const slotBooking = dayViewBookingForSlot(bookings, ins.id, selectedDate, slotTime, i, grid);
 
       if (slotBooking?.startsHere) {
-        const span = dayViewColSpanForBooking(slotBooking.booking, i);
+        const span = dayViewColSpanForBooking(slotBooking.booking, i, grid);
         skipCount = span - 1;
 
         cells.push(
@@ -156,7 +163,7 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
         );
       } else if (slotBooking) {
         continue;
-      } else if (!ins.isAvailable) {
+      } else if (!ins.isAvailable || !scheduleCanOpenSlot(grid, slotTime)) {
         cells.push(
           <td
             key={slotTime}
@@ -164,7 +171,9 @@ export const ScheduleTimetableCells: React.FC<ScheduleTimetableCellsProps> = ({
           >
             <div
               className="w-full h-11 border border-slate-100/40 dark:border-slate-800/20 bg-slate-100/30 dark:bg-slate-900/10 rounded-xl flex items-center justify-center text-slate-350 dark:text-slate-650"
-              title={t('instructorUnavailableTitle')}
+              title={t(
+                !ins.isAvailable ? 'instructorUnavailableTitle' : 'resortOperatingHoursConflict'
+              )}
             >
               <Lock className="w-3 h-3 text-slate-300 dark:text-slate-700 opacity-60" />
             </div>

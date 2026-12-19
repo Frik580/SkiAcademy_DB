@@ -654,6 +654,7 @@
   "tests/unit/scheduleDayViewPlacement.test.ts": "app-unit",
   "tests/unit/scheduleOverlap.test.ts": "app-unit",
   "tests/unit/scheduleOverlapRendering.test.tsx": "app-unit",
+  "tests/unit/scheduleSlotActionModal.hours.test.tsx": "app-unit",
   "tests/unit/selectInstructorProposalPartyCandidates.test.ts": "app-unit",
   "tests/unit/sha256Hex.test.ts": "app-unit",
   "tests/unit/sharedDomainBooking.test.ts": "app-unit",

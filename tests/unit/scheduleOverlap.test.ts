@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  resolveScheduleTimeGrid,
+  scheduleCanOpenSlot,
+} from '../../src/features/admin/components/schedule/scheduleOverlap';
+import {
   getAvailableMoveTimeSlots,
   getAvailableScheduleDurations,
   hasScheduleOverlap,
@@ -217,5 +221,51 @@ describe('schedule constants', () => {
   it('defines hourly slots through 18:00 and closes at 19:00', () => {
     expect(SCHEDULE_TIME_SLOTS.at(-1)).toBe('18:00');
     expect(SCHEDULE_CLOSING_TIME_MINUTES).toBe(19 * 60);
+  });
+});
+
+describe('configured resort operating hours', () => {
+  const grid = resolveScheduleTimeGrid({ kind: 'configured', opensAt: '09:30', closesAt: '13:45' });
+  const common = { bookings: [], courses: [], instructorId: INSTRUCTOR_ID, date: DATE, grid };
+
+  it('uses exact opening and closing, including a non-bookable final fractional slot', () => {
+    expect(grid.slots).toEqual(['09:30', '10:30', '11:30', '12:30', '13:30']);
+    expect(getAvailableMoveTimeSlots({ ...common, durationHours: 1 })).toEqual([
+      '09:30',
+      '10:30',
+      '11:30',
+      '12:30',
+    ]);
+    expect(getAvailableScheduleDurations({ ...common, time: '09:30' })).toEqual([1, 2, 3, 4]);
+    expect(getAvailableScheduleDurations({ ...common, time: '12:45' })).toEqual([1]);
+    expect(getAvailableScheduleDurations({ ...common, time: '13:30' })).toEqual([]);
+    expect(getAvailableScheduleDurations({ ...common, time: '08:30' })).toEqual([]);
+  });
+
+  it('opens a short workday only for management, without offering an hour-long booking', () => {
+    const short = resolveScheduleTimeGrid({
+      kind: 'configured',
+      opensAt: '09:30',
+      closesAt: '10:00',
+    });
+    expect(scheduleCanOpenSlot(short, '09:30')).toBe(true);
+    expect(getAvailableScheduleDurations({ ...common, grid: short, time: '09:30' })).toEqual([]);
+    expect(scheduleCanOpenSlot(grid, '13:30')).toBe(false);
+  });
+
+  it('does not offer slots which intersect an old entry crossing opening time', () => {
+    const old = baseBooking({ time: '08:30', durationHours: 2 });
+    expect(getAvailableMoveTimeSlots({ ...common, bookings: [old], durationHours: 1 })).toEqual([
+      '10:30',
+      '11:30',
+      '12:30',
+    ]);
+  });
+
+  it('preserves the legacy view before configuration and blocks additions if invalid', () => {
+    expect(resolveScheduleTimeGrid({ kind: 'unconfigured' }).slots).toEqual(SCHEDULE_TIME_SLOTS);
+    const invalid = resolveScheduleTimeGrid({ kind: 'invalid' });
+    expect(getAvailableMoveTimeSlots({ ...common, grid: invalid, durationHours: 1 })).toEqual([]);
+    expect(getAvailableScheduleDurations({ ...common, grid: invalid, time: '10:00' })).toEqual([]);
   });
 });

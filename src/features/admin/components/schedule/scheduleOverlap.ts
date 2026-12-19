@@ -1,3 +1,4 @@
+import type { ResolvedResortOperatingHours } from '@ski-academy/shared-domain';
 import type { Booking, Course } from '../../../../types';
 import { parseCourseDates } from '../../../../app/providers/LanguageContext';
 import { formatDateLocalYMD, hourToMinutes, scheduleIntervalsOverlap } from './scheduleUtils';
@@ -17,6 +18,71 @@ export const SCHEDULE_TIME_SLOTS = [
 ] as const;
 
 export const SCHEDULE_CLOSING_TIME_MINUTES = 19 * 60;
+
+export interface ScheduleTimeGrid {
+  readonly slots: readonly string[];
+  readonly startMinutes: number;
+  readonly endMinutes: number;
+  readonly configured: boolean;
+  readonly canCreate: boolean;
+}
+
+export const DEFAULT_SCHEDULE_GRID: ScheduleTimeGrid = {
+  slots: SCHEDULE_TIME_SLOTS,
+  startMinutes: 8 * 60,
+  endMinutes: SCHEDULE_CLOSING_TIME_MINUTES,
+  configured: false,
+  canCreate: true,
+};
+
+function formatSlotTime(minutes: number): string {
+  return `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
+}
+
+export function resolveScheduleTimeGrid(hours?: ResolvedResortOperatingHours): ScheduleTimeGrid {
+  if (hours?.kind === 'invalid') return { ...DEFAULT_SCHEDULE_GRID, canCreate: false };
+  if (hours?.kind !== 'configured') return DEFAULT_SCHEDULE_GRID;
+  const startMinutes = hourToMinutes(hours.opensAt);
+  const endMinutes = hourToMinutes(hours.closesAt);
+  const slots: string[] = [];
+  for (let minute = startMinutes; minute < endMinutes; minute += 60) {
+    slots.push(formatSlotTime(minute));
+  }
+  return { slots, startMinutes, endMinutes, configured: true, canCreate: true };
+}
+
+export function scheduleIntervalWithinGrid(
+  grid: ScheduleTimeGrid,
+  start: number,
+  end: number
+): boolean {
+  return start >= grid.startMinutes && end <= grid.endMinutes && end > start;
+}
+
+export function scheduleCanCreateAt(
+  grid: ScheduleTimeGrid,
+  time: string,
+  durationHours = 1
+): boolean {
+  const start = hourToMinutes(time);
+  return grid.canCreate && scheduleIntervalWithinGrid(grid, start, start + durationHours * 60);
+}
+
+/** A sub-hour workday still needs an entry point for a full-working-day block. */
+export function scheduleCanOpenSlot(grid: ScheduleTimeGrid, time: string): boolean {
+  return (
+    scheduleCanCreateAt(grid, time) ||
+    (grid.canCreate && grid.endMinutes - grid.startMinutes < 60 && time === grid.slots[0])
+  );
+}
+
+export function isOutsideConfiguredHours(
+  grid: ScheduleTimeGrid,
+  start: number,
+  end: number
+): boolean {
+  return grid.configured && !scheduleIntervalWithinGrid(grid, start, end);
+}
 
 const SCHEDULE_DURATIONS = [1, 2, 3, 4] as const;
 
@@ -76,6 +142,7 @@ export function hasScheduleOverlap({
 }
 
 interface AvailableMoveTimesOptions {
+  grid?: ScheduleTimeGrid;
   bookings: Booking[];
   courses: Course[];
   instructorId: string;
@@ -91,10 +158,10 @@ export function getAvailableMoveTimeSlots({
   date,
   durationHours,
   excludeBookingId,
+  grid = DEFAULT_SCHEDULE_GRID,
 }: AvailableMoveTimesOptions): string[] {
-  return SCHEDULE_TIME_SLOTS.filter((time) => {
-    const endMinutes = hourToMinutes(time) + durationHours * 60;
-    if (endMinutes > SCHEDULE_CLOSING_TIME_MINUTES) return false;
+  return grid.slots.filter((time) => {
+    if (!scheduleCanCreateAt(grid, time, durationHours)) return false;
 
     return !hasScheduleOverlap({
       bookings,
@@ -109,6 +176,7 @@ export function getAvailableMoveTimeSlots({
 }
 
 interface AvailableDurationsOptions {
+  grid?: ScheduleTimeGrid;
   bookings: Booking[];
   courses: Course[];
   instructorId: string;
@@ -124,12 +192,10 @@ export function getAvailableScheduleDurations({
   date,
   time,
   excludeBookingId,
+  grid = DEFAULT_SCHEDULE_GRID,
 }: AvailableDurationsOptions): number[] {
-  const startMinutes = hourToMinutes(time);
-
   return SCHEDULE_DURATIONS.filter((durationHours) => {
-    const endMinutes = startMinutes + durationHours * 60;
-    if (endMinutes > SCHEDULE_CLOSING_TIME_MINUTES) return false;
+    if (!scheduleCanCreateAt(grid, time, durationHours)) return false;
 
     return !hasScheduleOverlap({
       bookings,

@@ -20,6 +20,9 @@ import { ActiveSlotMoveForm } from './../schedule/slot-modal/ActiveSlotMoveForm'
 import { ActiveSlotCreateForm } from './../schedule/slot-modal/ActiveSlotCreateForm';
 import type { PlannerCreateOccupancyInput } from './scheduleContracts';
 import {
+  DEFAULT_SCHEDULE_GRID,
+  scheduleCanCreateAt,
+  type ScheduleTimeGrid,
   getAvailableMoveTimeSlots,
   getAvailableScheduleDurations,
   hasScheduleOverlap,
@@ -56,6 +59,7 @@ export interface ScheduleSlotActionModalHandle {
 }
 
 interface ScheduleSlotActionModalProps {
+  grid?: ScheduleTimeGrid;
   activeSlot: ActiveScheduleSlot | null;
   selectedDate: string;
   instructors: Instructor[];
@@ -77,6 +81,7 @@ interface ScheduleSlotActionModalProps {
 }
 
 interface ActiveSlotDialogProps {
+  grid?: ScheduleTimeGrid;
   activeSlot: ActiveScheduleSlot;
   selectedDate: string;
   instructors: Instructor[];
@@ -105,6 +110,7 @@ const isReassignableBooking = (booking: Booking): boolean =>
   !booking.isDeleted;
 
 const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
+  grid = DEFAULT_SCHEDULE_GRID,
   activeSlot,
   selectedDate,
   instructors,
@@ -124,7 +130,9 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
 }) => {
   const { addNotification } = useNotifications();
   const { t } = useLanguage();
-  const [modalTab, setModalTab] = useState<'break' | 'day_off' | 'booking'>('break');
+  const [modalTab, setModalTab] = useState<'break' | 'day_off' | 'booking'>(
+    scheduleCanCreateAt(grid, activeSlot.time) ? 'break' : 'day_off'
+  );
   const [blockDuration, setBlockDuration] = useState(1);
   const [blockNotes, setBlockNotes] = useState('');
   const [createSelection, setCreateSelection] = useState<
@@ -150,14 +158,17 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
   const [newMoveTime, setNewMoveTime] = useState(activeSlot.booking?.time || activeSlot.time);
   const [newMoveDuration, setNewMoveDuration] = useState(activeSlot.booking?.durationHours || 1);
   const isLessonMove = Boolean(activeSlot.booking && isPlannerLessonBooking(activeSlot.booking));
-  const unchangedInterval =
-    isLessonMove &&
+  const sameInterval =
     newMoveDate === activeSlot.booking?.date &&
     newMoveTime === activeSlot.booking?.time &&
     newMoveDuration === activeSlot.booking?.durationHours;
-  const season = useLessonBookingSeason(undefined, { allowPastDates: true, unchangedInterval });
+  const season = useLessonBookingSeason(undefined, {
+    allowPastDates: true,
+    unchangedInterval: isLessonMove && sameInterval,
+  });
   const seasonMoveAllowed =
-    !isLessonMove || season.allows(newMoveDate, newMoveTime, newMoveDuration * 60);
+    (!isLessonMove || season.allows(newMoveDate, newMoveTime, newMoveDuration * 60)) &&
+    (sameInterval || scheduleCanCreateAt(grid, newMoveTime, newMoveDuration));
   const seasonCreateAllowed = season.allows(selectedDate, activeSlot.time, bookingDuration * 60);
   useEffect(() => {
     if (isLessonMove && newMoveDate && !season.dateAllowed(newMoveDate)) setNewMoveDate('');
@@ -210,7 +221,8 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
 
   const availableMoveTimeSlots = useMemo(() => {
     if (!activeSlot.booking) return [];
-    return getAvailableMoveTimeSlots({
+    const available = getAvailableMoveTimeSlots({
+      grid,
       bookings,
       courses,
       instructorId: newInstructorId,
@@ -218,11 +230,22 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
       durationHours: newMoveDuration,
       excludeBookingId: activeSlot.booking.id,
     });
-  }, [activeSlot, newMoveDate, newInstructorId, newMoveDuration, bookings, courses]);
+    // Preserve the actual stored interval when inspecting/reassigning a pre-existing entry.
+    const original = activeSlot.booking;
+    if (
+      newMoveDate === original.date &&
+      newMoveDuration === original.durationHours &&
+      !available.includes(original.time)
+    ) {
+      return [...available, original.time].sort();
+    }
+    return available;
+  }, [activeSlot, newMoveDate, newInstructorId, newMoveDuration, bookings, courses, grid]);
 
   const availableMoveDurations = useMemo(() => {
     if (!activeSlot.booking || !canChangeDuration) return [];
     const available = getAvailableScheduleDurations({
+      grid,
       bookings,
       courses,
       instructorId: newInstructorId,
@@ -231,10 +254,36 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
       excludeBookingId: activeSlot.booking.id,
     });
     const current = activeSlot.booking.durationHours;
-    return available.includes(current)
-      ? available
-      : [...available, current].sort((left, right) => left - right);
-  }, [activeSlot, canChangeDuration, newInstructorId, newMoveDate, newMoveTime, bookings, courses]);
+    // An out-of-hours booking can have no legal durations at its old start.
+    // Allow starting the edit by choosing a duration that fits another slot.
+    const selectable =
+      grid.configured && !scheduleCanCreateAt(grid, newMoveTime, 1)
+        ? [1, 2, 3, 4].filter(
+            (durationHours) =>
+              getAvailableMoveTimeSlots({
+                grid,
+                bookings,
+                courses,
+                instructorId: newInstructorId,
+                date: newMoveDate,
+                durationHours,
+                excludeBookingId: activeSlot.booking!.id,
+              }).length > 0
+          )
+        : available;
+    return selectable.includes(current)
+      ? selectable
+      : [...selectable, current].sort((left, right) => left - right);
+  }, [
+    activeSlot,
+    canChangeDuration,
+    newInstructorId,
+    newMoveDate,
+    newMoveTime,
+    bookings,
+    courses,
+    grid,
+  ]);
 
   useEffect(() => {
     if (activeSlot.booking && availableMoveTimeSlots.length > 0) {
@@ -255,24 +304,26 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
   const availableBreakDurations = useMemo(() => {
     if (activeSlot.booking) return [];
     return getAvailableScheduleDurations({
+      grid,
       bookings,
       courses,
       instructorId: activeSlot.instructor.id,
       date: selectedDate,
       time: activeSlot.time,
     });
-  }, [activeSlot, selectedDate, bookings, courses]);
+  }, [activeSlot, selectedDate, bookings, courses, grid]);
 
   const availableBookingDurations = useMemo(() => {
     if (activeSlot.booking) return [];
     return getAvailableScheduleDurations({
+      grid,
       bookings,
       courses,
       instructorId: activeSlot.instructor.id,
       date: selectedDate,
       time: activeSlot.time,
     });
-  }, [activeSlot, selectedDate, bookings, courses]);
+  }, [activeSlot, selectedDate, bookings, courses, grid]);
 
   useEffect(() => {
     if (!activeSlot.booking) {
@@ -302,6 +353,15 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
   const handleSlotActionSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!onAddBooking) return;
+    if (
+      !grid.canCreate ||
+      (modalTab === 'break' && !scheduleCanCreateAt(grid, activeSlot.time, blockDuration)) ||
+      (modalTab === 'booking' &&
+        (!seasonCreateAllowed || !scheduleCanCreateAt(grid, activeSlot.time, bookingDuration)))
+    ) {
+      addNotification('error', t('actionFailedTitle'), t('resortOperatingHoursConflict'));
+      return;
+    }
 
     setIsSlotActionSubmitting(true);
     try {
@@ -348,8 +408,8 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
             courses,
             instructorId: activeSlot.instructor.id,
             date: selectedDate,
-            time: '08:00',
-            durationHours: 11,
+            time: grid.slots[0]!,
+            durationHours: (grid.endMinutes - grid.startMinutes) / 60,
           })
         ) {
           addNotification('error', t('conflictDetected'), t('conflictDayOffDesc'));
@@ -364,8 +424,8 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
           instructorName: activeSlot.instructor.name,
           instructorAvatar: activeSlot.instructor.avatarUrl,
           date: selectedDate,
-          time: '08:00',
-          durationHours: 11,
+          time: grid.slots[0]!,
+          durationHours: (grid.endMinutes - grid.startMinutes) / 60,
           totalPrice: 0,
           status: 'confirmed',
           difficulty: 'beginner',
@@ -488,6 +548,51 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
     if (!instructorChanged && scheduleChanged && !onRescheduleBooking) return;
     if (durationChanged && !onChangeBookingDuration) return;
 
+    // Both commands validate their own intermediate interval. A legacy booking
+    // outside the new hours may need the opposite order from the normal resize.
+    let durationFirst = shrinking;
+    if (grid.configured && durationChanged && (scheduleChanged || instructorChanged)) {
+      const original = activeSlot.booking;
+      const intermediateAllowed = (
+        date: string,
+        time: string,
+        durationHours: number,
+        instructorId: string
+      ) =>
+        scheduleCanCreateAt(grid, time, durationHours) &&
+        season.allows(date, time, durationHours * 60) &&
+        !hasScheduleOverlap({
+          bookings,
+          courses,
+          instructorId,
+          date,
+          time,
+          durationHours,
+          excludeBookingId: original.id,
+        });
+      const canResizeFirst = intermediateAllowed(
+        original.date,
+        original.time,
+        newMoveDuration,
+        original.instructorId
+      );
+      const canMoveFirst = intermediateAllowed(
+        newMoveDate,
+        newMoveTime,
+        original.durationHours,
+        newInstructorId
+      );
+      if (!canResizeFirst && !canMoveFirst) {
+        addNotification('error', t('actionFailedTitle'), t('scheduleMoveIntermediateConflict'));
+        return;
+      }
+      durationFirst = canResizeFirst && (shrinking || !canMoveFirst);
+      if (instructorChanged && durationFirst !== shrinking) {
+        addNotification('error', t('actionFailedTitle'), t('scheduleMoveIntermediateConflict'));
+        return;
+      }
+    }
+
     setIsSlotActionSubmitting(true);
     setInsufficientFundsPrompt(null);
     try {
@@ -507,7 +612,7 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
         return;
       }
 
-      if (durationChanged && shrinking) {
+      if (durationChanged && durationFirst) {
         await onChangeBookingDuration!(activeSlot.booking.id, newMoveDuration);
       }
 
@@ -572,7 +677,7 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
         await onRescheduleBooking!(activeSlot.booking.id, newMoveDate, newMoveTime);
         addNotification('success', t('scheduleUpdated'), t('scheduleUpdatedDesc'));
       }
-      if (durationChanged && !shrinking) {
+      if (durationChanged && !durationFirst) {
         await onChangeBookingDuration!(activeSlot.booking.id, newMoveDuration);
       }
       if (durationChanged && !instructorChanged && !scheduleChanged) {
@@ -592,6 +697,7 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
 
   const handleApproveNegativeBalance = async () => {
     if (!activeSlot.booking || !onReassignInstructor || !insufficientFundsPrompt) return;
+    if (!seasonMoveAllowed) return;
 
     setIsSlotActionSubmitting(true);
     try {
@@ -709,6 +815,15 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
         <ActiveSlotCreateForm
           seasonMessage={season.message}
           seasonBookingAllowed={seasonCreateAllowed}
+          gridActionAllowed={
+            grid.canCreate &&
+            (modalTab === 'day_off' ||
+              scheduleCanCreateAt(
+                grid,
+                activeSlot.time,
+                modalTab === 'break' ? blockDuration : bookingDuration
+              ))
+          }
           instructor={activeSlot.instructor}
           modalTab={modalTab}
           setModalTab={setModalTab}
@@ -760,6 +875,7 @@ export const ScheduleSlotActionModal = forwardRef<
   (
     {
       activeSlot,
+      grid = DEFAULT_SCHEDULE_GRID,
       selectedDate,
       instructors,
       bookings,
@@ -823,6 +939,7 @@ export const ScheduleSlotActionModal = forwardRef<
           <ActiveSlotDialog
             key={`${activeSlot.instructor.id}-${activeSlot.time}-${activeSlot.booking?.id || 'empty'}`}
             activeSlot={activeSlot}
+            grid={grid}
             selectedDate={selectedDate}
             instructors={instructors}
             bookings={bookings}

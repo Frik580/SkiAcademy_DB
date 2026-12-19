@@ -24,6 +24,7 @@ import type { AccountDirectoryOption } from '../../../identity/accountDirectoryS
 interface ActiveSlotCreateFormProps {
   seasonMessage?: string;
   seasonBookingAllowed?: boolean;
+  gridActionAllowed?: boolean;
   instructor: Instructor;
   modalTab: 'break' | 'day_off' | 'booking';
   setModalTab: (tab: 'break' | 'day_off' | 'booking') => void;
@@ -51,6 +52,7 @@ interface ActiveSlotCreateFormProps {
 export const ActiveSlotCreateForm: React.FC<ActiveSlotCreateFormProps> = ({
   seasonMessage,
   seasonBookingAllowed = true,
+  gridActionAllowed = true,
   instructor,
   modalTab,
   setModalTab,
@@ -85,6 +87,7 @@ export const ActiveSlotCreateForm: React.FC<ActiveSlotCreateFormProps> = ({
   const hourlyRateKzt = resolveInstructorHourlyRateKztForDisplay(instructor);
   const submitDisabled =
     isSlotActionSubmitting ||
+    !gridActionAllowed ||
     (modalTab === 'booking' &&
       (!seasonBookingAllowed ||
         !instructor.isAvailable ||

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { LanguageProvider } from '../../src/app/providers/LanguageContext';
 import { ScheduleCalendar } from '../../src/features/admin/components/schedule/ScheduleCalendar';
-import type { Booking, Instructor, UserProfile } from '../../src/types';
+import type { Booking, Course, Instructor, UserProfile } from '../../src/types';
 
 vi.mock('../../src/features/notifications', () => ({
   useNotifications: () => ({ addNotification: vi.fn() }),
@@ -178,4 +178,84 @@ it('retains the Booking when a CourseDay covers its start', () => {
   expect(screen.getByText('Group course')).toBeTruthy();
   fireEvent.click(screen.getByText('child2'));
   expect(onOpen).toHaveBeenLastCalledWith(instructor, '10:00', bookings[1]);
+});
+
+describe('resort hours in the admin plan', () => {
+  const warning = 'Existing entries outside resort operating hours';
+  const old = { ...bookings[0]!, durationHours: 2, guestName: 'Early lesson' };
+  const inside = { ...bookings[1]!, time: '11:30', durationHours: 1, guestName: 'Inside lesson' };
+  const course = {
+    id: 'late_course',
+    title: 'Late group course',
+    duration: '1 hour',
+    description: '',
+    price: 0,
+    bgImageUrl: '',
+    dates: '22.10.2026, 13:00 - 14:00',
+    instructorIds: ['coach'],
+    availableSeats: 2,
+    totalSeats: 4,
+  } satisfies Course;
+  const props = {
+    instructors: [instructor],
+    bookings: [old, inside],
+    courses: [course],
+    usersList: [],
+    adminProfile: { uid: 'admin' } as UserProfile,
+    plannerDate: '2026-10-22',
+    onCancelBooking: vi.fn(),
+  };
+  const hours = { kind: 'configured', opensAt: '09:30', closesAt: '13:45' } as const;
+  const calendar = (
+    view: 'day' | 'week',
+    operatingHours: { kind: 'configured'; opensAt: string; closesAt: string } = hours
+  ) => (
+    <LanguageProvider>
+      <ScheduleCalendar {...props} plannerView={view} operatingHours={operatingHours} />
+    </LanguageProvider>
+  );
+
+  it.each(['day', 'week'] as const)(
+    'separates existing out-of-hours bookings and courses in %s mode',
+    (view) => {
+      render(calendar(view));
+      const desktop = screen.getByRole('table');
+      const sections = screen.getAllByRole('region', { name: warning });
+      expect(sections).toHaveLength(2);
+      for (const section of sections) {
+        expect(within(section).getByText('Early lesson')).toBeTruthy();
+        expect(within(section).getByText('Late group course')).toBeTruthy();
+        expect(within(section).queryByText('Inside lesson')).toBeNull();
+        fireEvent.click(within(section).getByText('Early lesson'));
+        expect(screen.getByTestId('opened-booking').textContent).toBe(old.id);
+      }
+      expect(within(desktop).getByText('Inside lesson')).toBeTruthy();
+      expect(screen.getByText('Resort operating hours: 09:30–13:45')).toBeTruthy();
+      if (view === 'day') {
+        expect(
+          within(desktop)
+            .getAllByRole('columnheader')
+            .slice(1)
+            .map((el) => el.textContent)
+        ).toEqual(['09:30', '10:30', '11:30', '12:30', '13:30']);
+        // The early lesson extends into this slot, so creation must not be offered.
+        expect(screen.queryByRole('button', { name: '09:30 +' })).toBeNull();
+        expect(screen.queryByRole('button', { name: '13:30 +' })).toBeNull();
+      }
+    }
+  );
+
+  it('updates the timeline when resort hours change without remounting or losing entries', () => {
+    const { rerender } = render(calendar('day'));
+    rerender(calendar('day', { kind: 'configured', opensAt: '08:00', closesAt: '15:00' }));
+    const desktop = screen.getByRole('table');
+    expect(
+      within(desktop)
+        .getAllByRole('columnheader')
+        .slice(1)
+        .map((el) => el.textContent)
+    ).toEqual(['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00']);
+    expect(screen.queryByRole('region', { name: warning })).toBeNull();
+    expect(within(desktop).getByText('Early lesson')).toBeTruthy();
+  });
 });

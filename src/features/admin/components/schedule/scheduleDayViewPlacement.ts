@@ -2,7 +2,11 @@ import { parseCourseDates } from '../../../../app/providers/LanguageContext';
 import { formatDateLocalYMD } from './scheduleUtils';
 import type { ScheduleBooking, ScheduleCourse } from './scheduleContracts';
 import { hourToMinutes, normalizeScheduleTime, scheduleIntervalsOverlap } from './scheduleUtils';
-import { SCHEDULE_TIME_SLOTS } from './scheduleOverlap';
+import {
+  DEFAULT_SCHEDULE_GRID,
+  scheduleIntervalWithinGrid,
+  type ScheduleTimeGrid,
+} from './scheduleOverlap';
 
 export function isActiveScheduleBooking(
   booking: ScheduleBooking,
@@ -26,9 +30,13 @@ export function scheduleBookingsForDay(
 }
 
 /** Standard half-open slot/booking overlap: slotStart < bookingEnd && slotEnd > bookingStart */
-export function scheduleBookingOverlapsSlot(booking: ScheduleBooking, slotTime: string): boolean {
+export function scheduleBookingOverlapsSlot(
+  booking: ScheduleBooking,
+  slotTime: string,
+  grid = DEFAULT_SCHEDULE_GRID
+): boolean {
   const slotStart = hourToMinutes(slotTime);
-  const slotEnd = slotStart + 60;
+  const slotEnd = Math.min(slotStart + 60, grid.endMinutes);
   const bookingStart = hourToMinutes(normalizeScheduleTime(booking.time));
   const bookingEnd = bookingStart + booking.durationHours * 60;
   return scheduleIntervalsOverlap(slotStart, slotEnd, bookingStart, bookingEnd);
@@ -38,10 +46,11 @@ export function scheduleBookingStartsAtSlot(booking: ScheduleBooking, slotTime: 
   return normalizeScheduleTime(booking.time) === slotTime;
 }
 
-export function firstOverlappingSlotIndex(booking: ScheduleBooking): number {
-  return SCHEDULE_TIME_SLOTS.findIndex((slotTime) =>
-    scheduleBookingOverlapsSlot(booking, slotTime)
-  );
+export function firstOverlappingSlotIndex(
+  booking: ScheduleBooking,
+  grid = DEFAULT_SCHEDULE_GRID
+): number {
+  return grid.slots.findIndex((slotTime) => scheduleBookingOverlapsSlot(booking, slotTime, grid));
 }
 
 export function dayViewBookingForSlot(
@@ -49,7 +58,8 @@ export function dayViewBookingForSlot(
   instructorId: string,
   selectedDate: string,
   slotTime: string,
-  slotIndex: number
+  slotIndex: number,
+  grid: ScheduleTimeGrid = DEFAULT_SCHEDULE_GRID
 ): { booking: ScheduleBooking; startsHere: boolean } | undefined {
   const dayBookings = scheduleBookingsForDay(bookings, instructorId, selectedDate);
   const starting = dayBookings.find((booking) => scheduleBookingStartsAtSlot(booking, slotTime));
@@ -57,12 +67,14 @@ export function dayViewBookingForSlot(
     return { booking: starting, startsHere: true };
   }
 
-  const covering = dayBookings.find((booking) => scheduleBookingOverlapsSlot(booking, slotTime));
+  const covering = dayBookings.find((booking) =>
+    scheduleBookingOverlapsSlot(booking, slotTime, grid)
+  );
   if (!covering) {
     return undefined;
   }
 
-  const anchorIndex = firstOverlappingSlotIndex(covering);
+  const anchorIndex = firstOverlappingSlotIndex(covering, grid);
   if (anchorIndex < 0) {
     return undefined;
   }
@@ -73,16 +85,20 @@ export function dayViewBookingForSlot(
   };
 }
 
-export function dayViewColSpanForBooking(booking: ScheduleBooking, slotIndex: number): number {
+export function dayViewColSpanForBooking(
+  booking: ScheduleBooking,
+  slotIndex: number,
+  grid = DEFAULT_SCHEDULE_GRID
+): number {
   let span = 1;
-  for (let index = slotIndex + 1; index < SCHEDULE_TIME_SLOTS.length; index += 1) {
-    if (scheduleBookingOverlapsSlot(booking, SCHEDULE_TIME_SLOTS[index]!)) {
+  for (let index = slotIndex + 1; index < grid.slots.length; index += 1) {
+    if (scheduleBookingOverlapsSlot(booking, grid.slots[index]!, grid)) {
       span += 1;
     } else {
       break;
     }
   }
-  return Math.min(span, SCHEDULE_TIME_SLOTS.length - slotIndex);
+  return Math.min(span, grid.slots.length - slotIndex);
 }
 
 export type ScheduleDayEvent = {
@@ -146,14 +162,27 @@ export function scheduleDayEvents(
 }
 
 /** The hourly grid also cannot represent two adjacent fractional-hour events in one cell. */
-export function scheduleDayNeedsList(events: readonly ScheduleDayEvent[]): boolean {
-  if (events.some((event) => event.conflict || event.start < 8 * 60 || event.end > 19 * 60))
+export function scheduleDayNeedsList(
+  events: readonly ScheduleDayEvent[],
+  grid = DEFAULT_SCHEDULE_GRID
+): boolean {
+  if (
+    events.some(
+      (event) => event.conflict || !scheduleIntervalWithinGrid(grid, event.start, event.end)
+    )
+  )
     return true;
-  return SCHEDULE_TIME_SLOTS.some((time) => {
+  return grid.slots.some((time) => {
     const start = hourToMinutes(time);
     return (
-      events.filter((event) => scheduleIntervalsOverlap(start, start + 60, event.start, event.end))
-        .length > 1
+      events.filter((event) =>
+        scheduleIntervalsOverlap(
+          start,
+          Math.min(start + 60, grid.endMinutes),
+          event.start,
+          event.end
+        )
+      ).length > 1
     );
   });
 }

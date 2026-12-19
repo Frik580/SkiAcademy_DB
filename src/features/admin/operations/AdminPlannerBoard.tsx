@@ -295,6 +295,7 @@ export function AdminPlannerBoard({
       {school.ready && planner.item?.timeZone === school.timeZone && (
         <ScheduleCalendar
           key={school.timeZone}
+          operatingHours={school.operatingHours}
           instructors={instructors}
           bookings={bookings}
           courses={courses}

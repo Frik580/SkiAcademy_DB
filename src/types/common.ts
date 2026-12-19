@@ -66,7 +66,10 @@ export interface CustomHeroSlide {
   hidden?: boolean;
 }
 
+import type { ResortOperatingHours } from '@ski-academy/shared-domain';
+
 export interface ResortConfig {
+  operatingHours?: ResortOperatingHours;
   timeZone?: string;
   /** Calendar dates (YYYY-MM-DD) in the resort's configured time zone. */
   season?: ResortSeasonSettings;

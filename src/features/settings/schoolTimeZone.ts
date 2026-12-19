@@ -4,6 +4,8 @@ import {
   resolveSchoolTimeZone,
   resolveLessonBookingSeason,
   type LessonBookingSeason,
+  resolveResortOperatingHours,
+  type ResolvedResortOperatingHours,
 } from '@ski-academy/shared-domain';
 import { db, doc, onSnapshot, runTransaction } from '../../infrastructure/firebase';
 
@@ -13,6 +15,7 @@ type SchoolTimeZoneState = {
   readonly ready: boolean;
   readonly error?: Error;
   readonly season?: LessonBookingSeason;
+  readonly operatingHours?: ResolvedResortOperatingHours;
 };
 const initial: SchoolTimeZoneState = { timeZone: DEFAULT_SCHOOL_TIME_ZONE, ready: false };
 let state = initial;
@@ -34,6 +37,9 @@ function startSubscription() {
             timeZone,
             season: resolveLessonBookingSeason(
               snapshot.exists() ? snapshot.data().season : undefined
+            ),
+            operatingHours: resolveResortOperatingHours(
+              snapshot.exists() ? snapshot.data().operatingHours : undefined
             ),
             ready: !snapshot.metadata.fromCache && !snapshot.metadata.hasPendingWrites,
           });

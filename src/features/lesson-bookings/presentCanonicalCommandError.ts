@@ -52,6 +52,16 @@ export function presentCanonicalCommandErrorWithContext(
   }
 ): PresentedCanonicalCommandError {
   const presented = presentCanonicalCommandError(error);
+  if (presented.details?.field === 'resortOperatingHours') {
+    return {
+      ...presented,
+      message: context.t(
+        presented.details.reason === 'malformed'
+          ? 'resortOperatingHoursInvalid'
+          : 'resortOperatingHoursConflict'
+      ),
+    };
+  }
   if (presented.details?.field === 'bookingSeason') {
     return {
       ...presented,

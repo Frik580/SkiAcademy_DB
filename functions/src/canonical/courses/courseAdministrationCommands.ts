@@ -1,3 +1,4 @@
+import { assertResortOperatingHours } from '../settings/resortOperatingHours';
 import {
   AUDIT_REASON_REGISTRY_VERSION,
   AggregateRevisionSchema,
@@ -436,6 +437,7 @@ function rescheduleCourseDayHandler(
         envelope.context.calendarInput!,
         envelope.context.timezone!
       ).interval;
+      await assertResortOperatingHours(session, envelope, [interval]);
       const ordered = days
         .map((candidate) =>
           candidate.courseDayId === day.courseDayId

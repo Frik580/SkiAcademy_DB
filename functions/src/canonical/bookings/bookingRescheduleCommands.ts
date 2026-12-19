@@ -565,7 +565,7 @@ function changeBookingInstructorHandler(
       );
       newPrice = priceLessonPartyFromBase(envelope, booking, newBasePrice, durationMinutes);
       targetInterval = booking.occurrence.interval;
-      await assertBookingSeason(session, envelope, targetInterval);
+      await assertBookingSeason(session, envelope, targetInterval, { unchangedInterval: true });
 
       const paymentDocumentPath = paymentPath(booking.paymentId);
       const paymentRead = await session.tx.get({ path: paymentDocumentPath });

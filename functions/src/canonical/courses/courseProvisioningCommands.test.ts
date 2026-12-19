@@ -227,6 +227,37 @@ function applyEnvelopeWithManifest(
 
 describe('course provisioning commands', () => {
   it.each(['provision_canonical_course', 'apply_canonical_course_provisioning_manifest'] as const)(
+    '%s rejects out-of-hours new course without partial writes',
+    async (kind) => {
+      const docs = legacyCourseFixture();
+      delete docs[`courses/${courseId}`];
+      const executor = createInMemoryCanonicalTransactionExecutor({
+        ...docs,
+        'resort_data/config': { operatingHours: { opensAt: '20:00', closesAt: '21:00' } },
+      });
+      const commands = createProductionCanonicalCommands(environment(), executor);
+      const before = executor.snapshot();
+      expect(
+        await commands.execute({
+          kind,
+          context: adminContext(`outside-hours-${kind}`),
+          intent: {
+            manifest,
+            ...(kind === 'apply_canonical_course_provisioning_manifest' ? { dryRun: false } : {}),
+          },
+        })
+      ).toMatchObject({
+        status: 'error',
+        error: {
+          code: 'validation',
+          details: { field: 'resortOperatingHours', reason: 'conflict' },
+        },
+      });
+      expect(executor.snapshot()).toEqual(before);
+    }
+  );
+
+  it.each(['provision_canonical_course', 'apply_canonical_course_provisioning_manifest'] as const)(
     '%s rejects an orphan catalog with missing or conflicting discipline and accepts a matching catalog',
     async (kind) => {
       for (const discipline of [undefined, 'snowboard', 'ski'] as const) {

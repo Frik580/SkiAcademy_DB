@@ -1,3 +1,4 @@
+import { assertResortOperatingHoursFromConfig } from '../settings/resortOperatingHours';
 import {
   CanonicalCommandError,
   isLessonBookingIntervalInSeason,
@@ -16,7 +17,7 @@ export async function assertNewLessonBookingSettings(
   envelope: CommandEnvelope,
   requestedTimeZone = envelope.context.timezone
 ): Promise<string> {
-  const { timeZone, season } = await readBookingSettings(session, envelope);
+  const { timeZone, season, config } = await readBookingSettings(session, envelope);
   if (requestedTimeZone !== timeZone) {
     throw new CanonicalCommandError('validation', {
       correlationId: envelope.context.correlationId,
@@ -28,6 +29,7 @@ export async function assertNewLessonBookingSettings(
     timeZone
   );
   assertSeason(envelope, season, schedule.interval, timeZone);
+  assertResortOperatingHoursFromConfig(envelope, [schedule.interval], config);
   return timeZone;
 }
 
@@ -46,7 +48,11 @@ async function readBookingSettings(
       details: { field: 'schoolTimeZone', reason: 'malformed' },
     });
   }
-  return { timeZone, season: resolveLessonBookingSeason(config.data?.season) };
+  return {
+    timeZone,
+    season: resolveLessonBookingSeason(config.data?.season),
+    config: config.exists ? config.data : undefined,
+  };
 }
 
 function assertSeason(
@@ -70,8 +76,11 @@ function assertSeason(
 export async function assertBookingSeason(
   session: CanonicalAtomicTransactionSession,
   envelope: CommandEnvelope,
-  interval: TimeInterval
+  interval: TimeInterval,
+  options: { readonly unchangedInterval?: boolean } = {}
 ): Promise<void> {
-  const { timeZone, season } = await readBookingSettings(session, envelope);
+  const { timeZone, season, config } = await readBookingSettings(session, envelope);
   assertSeason(envelope, season, interval, timeZone);
+  if (!options.unchangedInterval)
+    assertResortOperatingHoursFromConfig(envelope, [interval], config);
 }

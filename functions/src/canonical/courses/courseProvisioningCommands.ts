@@ -1,3 +1,4 @@
+import { assertResortOperatingHours } from '../settings/resortOperatingHours';
 import {
   AggregateRevisionSchema,
   CanonicalCommandError,
@@ -139,6 +140,13 @@ function provisionCanonicalCourseHandler(
 
       const courseRead = await session.tx.get({ path: courseDocumentPath });
       session.plan.planRead({ path: courseDocumentPath, category: 'aggregate' });
+      if (!courseRead.exists) {
+        await assertResortOperatingHours(
+          session,
+          envelope,
+          manifest.days.map((day) => resolveManifestDayInterval(day, manifest.timeZone).interval)
+        );
+      }
       if (!courseRead.exists && !manifest.presentation?.discipline) {
         throw new CanonicalCommandError('validation', {
           correlationId: envelope.context.correlationId,
@@ -629,6 +637,14 @@ export async function applyCanonicalCourseProvisioningManifest(
             estimatedPayloadBytes: COURSE_PLANNING_ESTIMATES.courseDayBytes,
           });
         }
+
+        await assertResortOperatingHours(
+          session,
+          envelope,
+          courseDocumentExists
+            ? plannedDays.map((day) => day.interval)
+            : sortedDays.map((day) => resolveManifestDayInterval(day, manifest.timeZone).interval)
+        );
 
         const shouldWriteCourse = !courseDocumentExists || requiresShapeReplacement;
         if (shouldWriteCourse) {

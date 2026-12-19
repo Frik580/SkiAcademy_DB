@@ -1,3 +1,4 @@
+import { assertResortOperatingHours } from '../settings/resortOperatingHours';
 import {
   AggregateRevisionSchema,
   GuestContactSchema,
@@ -971,6 +972,13 @@ async function createCourseEnrollmentsHandler(
         );
       }
       const newPlanned = nextPlanned.filter((planned) => !planned.alreadyApplied);
+      if (newPlanned.length > 0) {
+        await assertResortOperatingHours(
+          session,
+          envelope,
+          courseDays.map((day) => day.interval)
+        );
+      }
       planResourceClaimBatch(
         session,
         newPlanned.flatMap((planned) => [planned.seatClaimPlan!, ...planned.dayClaimPlans])

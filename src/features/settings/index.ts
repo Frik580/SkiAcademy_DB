@@ -3,6 +3,7 @@ export {
   readCachedResortConfig,
   saveResortConfig,
   saveResortSeason,
+  saveResortOperatingHours,
   saveResortWeatherCache,
   subscribeResortConfig,
   writeCachedResortConfig,

@@ -8,6 +8,7 @@ import {
   InstructorIdSchema,
   IanaTimeZoneSchema,
   intervalsOverlap,
+  isIntervalWithinResortOperatingHours,
   resolveBookingScheduleFromCalendarInput,
   IdempotencyKeySchema,
   type AdminCourseListItem,
@@ -39,6 +40,7 @@ import { useAdminCoursesRevisionRefresh } from '../../courses/useAdminCoursesRev
 import { useAdminIdentityReadModels } from '../../identity/useAdminIdentityReadModels';
 import type { CanonicalCoursesManagerInput } from './adminCourseContracts';
 import { useAdminCourseTranslations } from './useAdminCourseTranslations';
+import { useSchoolTimeZone } from '../../../settings/schoolTimeZone';
 import { CanonicalCourseDatabaseList } from './CanonicalCourseDatabaseList';
 import { CanonicalCourseDaysEditor } from './CanonicalCourseDaysEditor';
 import type { CourseDayDraft } from './CanonicalCourseDayForm';
@@ -481,6 +483,7 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
   onOpenEnrollments,
 }) => {
   const { language, t, text, actionLabel, commandError } = useAdminCourseTranslations();
+  const school = useSchoolTimeZone();
   const [lifecycleScope, setLifecycleScope] = useState<CourseLifecycleScope>('active');
   const [courseLists, setCourseLists] = useState<Record<CourseLifecycleScope, CourseListState>>({
     active: EMPTY_COURSE_LIST_STATE,
@@ -796,7 +799,14 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
             await refresh();
             if (selectedCourseId) await loadCourseDetail(selectedCourseId);
           }
-          const message = commandError(result.error.code);
+          const message =
+            result.error.details?.field === 'resortOperatingHours'
+              ? t(
+                  result.error.details.reason === 'malformed'
+                    ? 'resortOperatingHoursInvalid'
+                    : 'resortOperatingHoursConflict'
+                )
+              : commandError(result.error.code);
           setMutationError(message);
           if (
             input.kind === 'create_course_day' ||
@@ -851,7 +861,14 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
           caught,
           'correlation_admin_course_command'
         );
-        const message = commandError(normalized.code);
+        const message =
+          normalized.details?.field === 'resortOperatingHours'
+            ? t(
+                normalized.details.reason === 'malformed'
+                  ? 'resortOperatingHoursInvalid'
+                  : 'resortOperatingHoursConflict'
+              )
+            : commandError(normalized.code);
         setMutationError(message);
         if (
           input.kind === 'create_course_day' ||
@@ -871,7 +888,7 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
         setPending(null);
       }
     },
-    [commandError, currentAccountId, loadCourseDetail, refresh, selectedCourseId]
+    [commandError, currentAccountId, loadCourseDetail, refresh, selectedCourseId, t]
   );
 
   const promptReason = () => window.prompt(text.reason, '')?.trim() ?? '';
@@ -1400,6 +1417,29 @@ export const CanonicalCoursesManager: React.FC<CanonicalCoursesManagerInput> = (
           }
 
           const interval = courseDayInterval(row, createForm.timeZone);
+          if (
+            interval &&
+            school.operatingHours &&
+            !isIntervalWithinResortOperatingHours(
+              school.operatingHours,
+              interval.interval,
+              school.timeZone
+            )
+          ) {
+            valid = false;
+            issues.push(
+              makeDayIssue(
+                row,
+                index,
+                'end',
+                t(
+                  school.operatingHours.kind === 'invalid'
+                    ? 'resortOperatingHoursInvalid'
+                    : 'resortOperatingHoursConflict'
+                )
+              )
+            );
+          }
           if (
             interval &&
             InstructorIdSchema.safeParse(row.instructorId).success &&

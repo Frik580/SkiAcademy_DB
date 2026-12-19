@@ -15,6 +15,18 @@ const queryAdminIdentityReadModels = vi.fn();
 const queryAdminPlannerReadModels = vi.fn();
 const executeAuthenticatedCanonicalCommand = vi.fn();
 
+const school = vi.hoisted(() => ({
+  ready: true,
+  timeZone: 'Asia/Almaty',
+  operatingHours: {
+    kind: 'unconfigured',
+  } as import('@ski-academy/shared-domain').ResolvedResortOperatingHours,
+}));
+
+vi.mock('../../src/features/settings/schoolTimeZone', () => ({
+  useSchoolTimeZone: () => school,
+}));
+
 vi.mock('../../src/app/providers/LanguageContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/app/providers/LanguageContext')>();
   return {
@@ -135,6 +147,7 @@ describe('Canonical CoursesManager', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    school.operatingHours = { kind: 'unconfigured' };
     queryAdminCourseReadModels.mockResolvedValue({
       scope: 'admin_course_list',
       items: [course],
@@ -321,6 +334,20 @@ describe('Canonical CoursesManager', () => {
       durationMinutes: 120,
       instructorId: 'instructor_admin_component_01',
     });
+  });
+
+  it('blocks course creation when a CourseDay extends beyond configured resort hours', async () => {
+    school.operatingHours = { kind: 'configured', opensAt: '09:00', closesAt: '17:00' };
+    const user = await openCreateForm();
+    await fillValidCreateFields(user, { startTime: '16:00', endTime: '18:00' });
+
+    await user.click(screen.getByRole('button', { name: 'Create canonical course' }));
+
+    const form = screen.getByRole('form', { name: 'Create canonical course' });
+    expect(within(form).getByRole('alert')).toHaveTextContent(
+      translations.en.resortOperatingHoursConflict
+    );
+    expect(executeAuthenticatedCanonicalCommand).not.toHaveBeenCalled();
   });
 
   it('automatically creates one CourseDay for every calendar date in the selected period', async () => {

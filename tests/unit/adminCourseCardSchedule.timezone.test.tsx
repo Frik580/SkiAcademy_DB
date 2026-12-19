@@ -32,6 +32,14 @@ const queryAdminCourseReadModels = vi.fn();
 const queryAdminIdentityReadModels = vi.fn();
 const queryAdminCourseEnrollmentReadModels = vi.fn();
 
+vi.mock('../../src/features/settings/schoolTimeZone', () => ({
+  useSchoolTimeZone: () => ({
+    ready: true,
+    timeZone: 'Asia/Almaty',
+    operatingHours: { kind: 'unconfigured' },
+  }),
+}));
+
 vi.mock('../../src/app/providers/LanguageContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../src/app/providers/LanguageContext')>();
   return {

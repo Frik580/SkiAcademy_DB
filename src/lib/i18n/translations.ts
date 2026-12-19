@@ -16,6 +16,17 @@ export function resolveUiLanguage(saved?: string | null): Language {
 
 export const translations = {
   en: {
+    resortOperatingHoursTitle: 'Resort operating hours',
+    resortOperatingHoursOpen: 'Opening time',
+    resortOperatingHoursClose: 'Closing time',
+    resortOperatingHoursHelp:
+      'Same every day, in the resort time zone. New lessons, course days and bookings must fit entirely within these hours. Existing bookings are not changed.',
+    resortOperatingHoursRange: 'Resort operating hours: {start}–{end}',
+    resortOperatingHoursInvalid:
+      'Operating hours are invalid. Enter an opening time earlier than the closing time.',
+    resortOperatingHoursConflict: 'The selected time is outside the resort operating hours.',
+    resortOperatingHoursUnconfigured: 'Operating hours have not been set yet.',
+    resortOperatingHoursSaved: 'Resort operating hours saved.',
     bookingSeasonRange: 'Booking is available only from {start} to {end}',
     bookingSeasonInvalid:
       'Booking is unavailable: the school season settings need to be corrected.',
@@ -2753,6 +2764,17 @@ export const translations = {
     priceKztLabel: 'Price (₸ KZT)',
   },
   ru: {
+    resortOperatingHoursTitle: 'Время работы курорта',
+    resortOperatingHoursOpen: 'Время открытия',
+    resortOperatingHoursClose: 'Время закрытия',
+    resortOperatingHoursHelp:
+      'Одинаково каждый день, в часовом поясе курорта. Новые тренировки, дни курсов и бронирования должны полностью укладываться в этот интервал. Существующие бронирования не изменяются.',
+    resortOperatingHoursRange: 'Время работы курорта: {start}–{end}',
+    resortOperatingHoursInvalid:
+      'Некорректное время работы. Время открытия должно быть раньше времени закрытия.',
+    resortOperatingHoursConflict: 'Выбранное время вне часов работы курорта.',
+    resortOperatingHoursUnconfigured: 'Время работы ещё не задано.',
+    resortOperatingHoursSaved: 'Время работы курорта сохранено.',
     bookingSeasonRange: 'Бронирование доступно только с {start} по {end}',
     bookingSeasonInvalid: 'Бронирование недоступно: необходимо исправить настройки сезона школы.',
     bookingSeasonChanged: 'Выбранное занятие вне сезона бронирования. Выберите другую дату.',

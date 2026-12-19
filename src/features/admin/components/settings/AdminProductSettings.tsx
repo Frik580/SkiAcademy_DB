@@ -1,3 +1,4 @@
+import { ResortOperatingHoursSection } from '../resort/sections/ResortOperatingHoursSection';
 import { SchoolTimeZoneSetting } from '../resort/sections/SchoolTimeZoneSetting';
 import { ResortSeasonSection } from '../resort/sections/ResortSeasonSection';
 import React from 'react';
@@ -31,6 +32,7 @@ export const AdminProductSettings: React.FC = () => {
         defaultOpen={false}
       >
         <SchoolTimeZoneSetting />
+        <ResortOperatingHoursSection />
         <ResortSeasonSection />
         <ResortDataSection />
       </AdminCollapsibleSection>

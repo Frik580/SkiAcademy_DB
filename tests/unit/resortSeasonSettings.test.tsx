@@ -1,16 +1,23 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ResortOperatingHoursSection } from '../../src/features/admin/components/resort/sections/ResortOperatingHoursSection';
 import { ResortSeasonSection } from '../../src/features/admin/components/resort/sections/ResortSeasonSection';
 import { getResortSeasonValidationError } from '../../src/features/settings/resortSeason';
 import type { ResortSeasonSettings } from '../../src/types';
 
-const { snapshot, save, notify } = vi.hoisted(() => ({
+const { snapshot, save, notify, saveHours, hoursState } = vi.hoisted(() => ({
   snapshot: {
     config: null as null | { season?: ResortSeasonSettings },
     next: null as null | ((config: { season?: ResortSeasonSettings } | null) => void),
     reject: null as null | ((error: Error) => void),
   },
   save: vi.fn(),
+  saveHours: vi.fn(),
+  hoursState: {
+    ready: true,
+    timeZone: 'Asia/Almaty',
+    operatingHours: { kind: 'configured', opensAt: '09:00', closesAt: '17:00' },
+  },
   notify: vi.fn(),
 }));
 
@@ -28,6 +35,10 @@ vi.mock('../../src/features/settings', () => ({
     };
   },
   saveResortSeason: save,
+  saveResortOperatingHours: saveHours,
+}));
+vi.mock('../../src/features/settings/schoolTimeZone', () => ({
+  useSchoolTimeZone: () => hoursState,
 }));
 vi.mock('../../src/app/providers/LanguageContext', () => ({
   useLanguage: () => ({ language: 'en', t: (key: string) => key }),
@@ -154,5 +165,25 @@ describe('admin resort season form', () => {
       expect(notify).toHaveBeenCalledWith('error', 'configSaveError', 'configSaveErrorDesc')
     );
     expect(document.getElementById('resort-season-end')).toHaveValue('2027-04-20');
+  });
+});
+
+describe('admin resort operating hours', () => {
+  it('loads, validates and saves the same daily interval', async () => {
+    saveHours.mockReset().mockResolvedValue(undefined);
+    render(<ResortOperatingHoursSection />);
+    const open = screen.getByLabelText('resortOperatingHoursOpen');
+    const close = screen.getByLabelText('resortOperatingHoursClose');
+    expect(open).toHaveValue('09:00');
+    expect(close).toHaveValue('17:00');
+    fireEvent.change(close, { target: { value: '08:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'saveResortSettings' }));
+    expect(screen.getByRole('alert')).toHaveTextContent('resortOperatingHoursInvalid');
+    expect(saveHours).not.toHaveBeenCalled();
+    fireEvent.change(close, { target: { value: '18:00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'saveResortSettings' }));
+    await waitFor(() =>
+      expect(saveHours).toHaveBeenCalledWith({ opensAt: '09:00', closesAt: '18:00' })
+    );
   });
 });

@@ -1,3 +1,4 @@
+import { assertResortOperatingHours } from '../settings/resortOperatingHours';
 import {
   AggregateRevisionSchema,
   CanonicalCommandError,
@@ -1106,6 +1107,11 @@ function transferCourseEnrollmentHandler(
       });
       targetCourseDays = sortedCourseDays(
         parseCourseDays(targetDayDocuments.map((document) => ({ data: document.data ?? {} })))
+      );
+      await assertResortOperatingHours(
+        session,
+        envelope,
+        targetCourseDays.map((day) => day.interval)
       );
       if (!courseScheduleIsComplete(targetCourse, targetCourseDays)) {
         throw new CanonicalCommandError('validation', {

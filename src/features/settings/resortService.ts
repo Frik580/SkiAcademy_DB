@@ -1,3 +1,4 @@
+import { resolveResortOperatingHours, type ResortOperatingHours } from '@ski-academy/shared-domain';
 import { db, doc, getDoc, onSnapshot, setDoc } from '../../infrastructure/firebase';
 import type { ResortConfig, ResortSeasonSettings } from '../../types';
 import { getResortSeasonValidationError } from './resortSeason';
@@ -56,6 +57,15 @@ export function subscribeResortConfig(
 
 export async function saveResortConfig(update: Partial<ResortConfig>): Promise<void> {
   await setDoc(resortConfigRef, update, { merge: true });
+}
+
+export async function saveResortOperatingHours(
+  operatingHours: ResortOperatingHours
+): Promise<void> {
+  if (resolveResortOperatingHours(operatingHours).kind !== 'configured') {
+    throw new Error('Invalid resort operating hours');
+  }
+  await saveResortConfig({ operatingHours });
 }
 
 export async function saveResortSeason(season: ResortSeasonSettings): Promise<void> {

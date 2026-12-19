@@ -427,6 +427,29 @@ describe.skipIf(!runsOnFirestoreEmulator)('booking commands (firestore emulator)
     }
   );
 
+  it('enforces operating hours atomically and preserves a successful replay after hours change', async () => {
+    const config = firestore.doc('resort_data/config');
+    await config.set({ operatingHours: { opensAt: '20:00', closesAt: '21:00' } });
+    const before = await durableCounts();
+    const envelope = bookingEnvelope({
+      bookingId: 'booking_hours_emulator',
+      idempotencyKey: 'hours-emulator',
+      participantIds: [participantId],
+      instructorId,
+    });
+    expect(await createCommands().execute(envelope)).toMatchObject({
+      status: 'error', error: { details: { field: 'resortOperatingHours', reason: 'conflict' } },
+    });
+    expect(await durableCounts()).toEqual(before);
+    expect((await firestore.collection('resource_claim_guards').get()).empty).toBe(true);
+    await config.set({ operatingHours: { opensAt: '01:00', closesAt: '23:00' } });
+    expect((await createCommands().execute(envelope)).status).toBe('success');
+    const after = await durableCounts();
+    await config.set({ operatingHours: { opensAt: '20:00', closesAt: '21:00' } });
+    expect((await createCommands().execute(envelope)).status).toBe('success');
+    expect(await durableCounts()).toEqual(after);
+  });
+
   it('keeps a successful idempotent replay after the season is changed', async () => {
     const envelope = bookingEnvelope({
       bookingId: 'booking_season_replay',

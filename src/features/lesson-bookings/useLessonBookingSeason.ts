@@ -1,6 +1,8 @@
 import { useMemo } from 'react';
 import {
   isLessonBookingDateInSeason,
+  isIntervalWithinResortOperatingHours,
+  resolveResortOperatingHours,
   isLessonBookingIntervalInSeason,
   resolveBookingScheduleFromCalendarInput,
   resolveLessonBookingSeason,
@@ -10,15 +12,19 @@ import { useSchoolTimeZone } from '../settings/schoolTimeZone';
 import { useLanguage } from '../../app/providers/LanguageContext';
 
 const unconfigured = resolveLessonBookingSeason(undefined);
+const unconfiguredHours = resolveResortOperatingHours(undefined);
 
 /** Uses the existing shared resort-config subscription; no polling or extra listener. */
 export function useLessonBookingSeason(
   inputTimeZone?: string,
-  options: { readonly allowPastDates?: boolean } = {}
+  options: { readonly allowPastDates?: boolean; readonly unchangedInterval?: boolean } = {}
 ) {
   const school = useSchoolTimeZone();
   const { t } = useLanguage();
   const season = school.season ?? unconfigured;
+  const hours = options.unchangedInterval
+    ? unconfiguredHours
+    : (school.operatingHours ?? unconfiguredHours);
   const today = schoolCalendarDateAt(new Date(), school.timeZone);
   return useMemo(() => {
     const minimumSchoolDate = options.allowPastDates
@@ -52,8 +58,9 @@ export function useLessonBookingSeason(
     const disabled =
       !school.ready ||
       season.kind === 'invalid' ||
+      hours.kind === 'invalid' ||
       Boolean(maximumSchoolDate && maximumSchoolDate < minimumSchoolDate);
-    const message =
+    const seasonMessage =
       season.kind === 'configured'
         ? t('bookingSeasonRange')
             .replace('{start}', season.startDate)
@@ -61,6 +68,15 @@ export function useLessonBookingSeason(
         : season.kind === 'invalid'
           ? t('bookingSeasonInvalid')
           : '';
+    const hoursMessage =
+      hours.kind === 'configured'
+        ? t('resortOperatingHoursRange')
+            .replace('{start}', hours.opensAt)
+            .replace('{end}', hours.closesAt)
+        : hours.kind === 'invalid'
+          ? t('resortOperatingHoursInvalid')
+          : '';
+    const message = [seasonMessage, hoursMessage].filter(Boolean).join(' · ');
     return {
       minDate,
       maxDate,
@@ -84,11 +100,23 @@ export function useLessonBookingSeason(
             { localDate: date, localTime: time, durationMinutes },
             inputTimeZone
           );
-          return isLessonBookingIntervalInSeason(season, interval, school.timeZone);
+          return (
+            isLessonBookingIntervalInSeason(season, interval, school.timeZone) &&
+            isIntervalWithinResortOperatingHours(hours, interval, school.timeZone)
+          );
         } catch {
           return false;
         }
       },
     };
-  }, [school.ready, school.timeZone, season, t, today, inputTimeZone, options.allowPastDates]);
+  }, [
+    school.ready,
+    school.timeZone,
+    season,
+    hours,
+    t,
+    today,
+    inputTimeZone,
+    options.allowPastDates,
+  ]);
 }

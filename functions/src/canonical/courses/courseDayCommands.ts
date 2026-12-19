@@ -1,3 +1,4 @@
+import { assertResortOperatingHours } from '../settings/resortOperatingHours';
 import {
   AggregateRevisionSchema,
   CanonicalCommandError,
@@ -208,6 +209,8 @@ function createCourseDayHandler(
         envelope.context.calendarInput!,
         envelope.context.timezone!
       );
+
+      await assertResortOperatingHours(session, envelope, [schedule.interval]);
 
       try {
         assertStrictlyIncreasingCourseDayStarts(existingDays, schedule.interval);

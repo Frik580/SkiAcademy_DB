@@ -244,6 +244,45 @@ async function runCommand(
 
 describe('create_confirmed_booking command', () => {
   it.each(['account_owner', 'administrator'] as const)(
+    'rejects out-of-hours booking for %s before writes',
+    async (capability) => {
+      const executor = createInMemoryCanonicalTransactionExecutor(
+        baseFixture({
+          'resort_data/config': { operatingHours: { opensAt: '10:00', closesAt: '17:00' } },
+        })
+      );
+      const before = executor.snapshot();
+      expect(
+        await runCommand(
+          executor,
+          createEnvelope({
+            context: accountContext(
+              capability,
+              capability === 'administrator' ? adminAccountId : accountId
+            ),
+          })
+        )
+      ).toMatchObject({
+        status: 'error',
+        error: {
+          code: 'validation',
+          details: { field: 'resortOperatingHours', reason: 'conflict' },
+        },
+      });
+      expect(executor.snapshot()).toEqual(before);
+    }
+  );
+  it('accepts the interval ending at closing', async () => {
+    const executor = createInMemoryCanonicalTransactionExecutor(
+      baseFixture({
+        'resort_data/config': { operatingHours: { opensAt: '09:00', closesAt: '10:00' } },
+      })
+    );
+    expect((await runCommand(executor, createEnvelope())).status).toBe('success');
+  });
+
+
+  it.each(['account_owner', 'administrator'] as const)(
     'enforces season for %s without any writes',
     async (capability) => {
       const executor = createInMemoryCanonicalTransactionExecutor(

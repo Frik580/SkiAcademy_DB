@@ -268,6 +268,17 @@ describe('guest lesson profile completion canonical security', () => {
     }
   );
 
+  it('rejects guest creation outside resort operating hours without writes', async () => {
+    const executor = createInMemoryCanonicalTransactionExecutor(
+      fixtureWithoutParticipant({ 'resort_data/config': { operatingHours: { opensAt: '20:00', closesAt: '21:00' } } })
+    );
+    const before = executor.snapshot();
+    expect(await runCommands(executor).execute(guestCreateEnvelope())).toMatchObject({
+      status: 'error', error: { details: { field: 'resortOperatingHours', reason: 'conflict' } },
+    });
+    expect(executor.snapshot()).toEqual(before);
+  });
+
   it('allows guest creation on a configured season boundary', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor(
       fixtureWithoutParticipant({

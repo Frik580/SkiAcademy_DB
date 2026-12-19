@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resolveLessonBookingSeason } from '@ski-academy/shared-domain';
+import {
+  resolveLessonBookingSeason,
+  resolveResortOperatingHours,
+} from '@ski-academy/shared-domain';
 import { BookingAppleDatePicker } from '../../src/features/bookings/components/booking_modal/BookingAppleDatePicker';
 import { useLessonBookingSeason } from '../../src/features/lesson-bookings/useLessonBookingSeason';
 import { translations } from '../../src/lib/i18n/translations';
@@ -16,6 +19,7 @@ const mock = vi.hoisted(() => ({
     ready: boolean;
     timeZone: string;
     season: ReturnType<typeof resolveLessonBookingSeason>;
+    operatingHours?: ReturnType<typeof resolveResortOperatingHours>;
   },
   language: 'ru' as 'ru' | 'en',
 }));
@@ -100,6 +104,18 @@ describe('lesson season calendar UI', () => {
   afterEach(() => {
     vi.useRealTimers();
     Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo');
+  });
+
+  it('filters starts and complete durations by resort operating hours', () => {
+    mock.school.operatingHours = resolveResortOperatingHours({
+      opensAt: '09:00',
+      closesAt: '17:00',
+    });
+    const view = renderHook(useLessonBookingSeason);
+    expect(view.result.current.allows('2027-01-15', '08:30', 60)).toBe(false);
+    expect(view.result.current.allows('2027-01-15', '16:00', 60)).toBe(true);
+    expect(view.result.current.allows('2027-01-15', '16:00', 120)).toBe(false);
+    expect(view.result.current.message).toContain('09:00–17:00');
   });
 
   it('uses school today, checks the full interval, and presents RU/EN dates', () => {

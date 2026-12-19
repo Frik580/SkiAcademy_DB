@@ -149,8 +149,13 @@ const ActiveSlotDialog: React.FC<ActiveSlotDialogProps> = ({
   const [newMoveDate, setNewMoveDate] = useState(activeSlot.booking?.date || selectedDate);
   const [newMoveTime, setNewMoveTime] = useState(activeSlot.booking?.time || activeSlot.time);
   const [newMoveDuration, setNewMoveDuration] = useState(activeSlot.booking?.durationHours || 1);
-  const season = useLessonBookingSeason(undefined, { allowPastDates: true });
   const isLessonMove = Boolean(activeSlot.booking && isPlannerLessonBooking(activeSlot.booking));
+  const unchangedInterval =
+    isLessonMove &&
+    newMoveDate === activeSlot.booking?.date &&
+    newMoveTime === activeSlot.booking?.time &&
+    newMoveDuration === activeSlot.booking?.durationHours;
+  const season = useLessonBookingSeason(undefined, { allowPastDates: true, unchangedInterval });
   const seasonMoveAllowed =
     !isLessonMove || season.allows(newMoveDate, newMoveTime, newMoveDuration * 60);
   const seasonCreateAllowed = season.allows(selectedDate, activeSlot.time, bookingDuration * 60);

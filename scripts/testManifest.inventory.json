@@ -735,5 +735,6 @@
   "tests/unit/adminCourseCardSchedule.timezone.test.tsx": "app-unit",
   "tests/unit/deploymentProduction.test.ts": "app-unit",
   "tests/unit/productionDeployPlanner.test.ts": "app-unit",
-  "tests/unit/productionDeployRunner.test.ts": "app-unit"
+  "tests/unit/productionDeployRunner.test.ts": "app-unit",
+  "packages/shared-domain/src/resortOperatingHours.test.ts": "shared-domain"
 }

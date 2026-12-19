@@ -242,6 +242,16 @@ async function runCommand(
 }
 
 describe('create_course_enrollments command', () => {
+  it('rejects enrollment outside resort hours before seat, wallet or claim writes', async () => {
+    const executor = createInMemoryCanonicalTransactionExecutor(baseFixture({
+      'resort_data/config': { operatingHours: { opensAt: '20:00', closesAt: '21:00' } },
+    }));
+    const before = executor.snapshot();
+    expect(await runCommand(executor, createEnvelope())).toMatchObject({
+      status: 'error', error: { code: 'validation', details: { field: 'resortOperatingHours', reason: 'conflict' } },
+    });
+    expect(executor.snapshot()).toEqual(before);
+  });
   function partyFixture(mixed: boolean, balance: number, foreignIndex = -1) {
     const ids = Array.from({ length: 4 }, (_, index) =>
       ParticipantIdSchema.parse(`participant_enrollment_party_${index}`)
@@ -1010,7 +1020,8 @@ describe('create_course_enrollments command', () => {
 
     const estimate = estimateTransactionPlan(capturedPlans[0]!);
     expect(estimate).toMatchObject({
-      readCount: 217,
+      // One bounded resort configuration read in the same transaction.
+      readCount: 218,
       mutationCount: 204,
       estimatedPayloadBytes: 231_872,
       estimatedIndexImpactBytes: 0,

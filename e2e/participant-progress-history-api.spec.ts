@@ -54,6 +54,7 @@ test('authenticated progress history callable reauthorizes each page over the re
   try {
     await db.doc(paths[0]!).set({
       accountId: localId,
+      role: 'user',
       lifecycle: { status: 'active' },
       instructorId,
       isInstructor: true,

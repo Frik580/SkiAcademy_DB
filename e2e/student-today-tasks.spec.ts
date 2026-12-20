@@ -53,7 +53,7 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
   expect((await participantRead).ok()).toBe(true);
   // Sign-in routes to Cabinet; wait for participant hydration before using scoped tasks.
   const header = page
-    .getByRole('banner')
+    .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
     .locator('[data-testid="navbar-participant-switcher"]:visible');
   await expect(header.locator(`[data-participant-id="${a}"]`)).toBeVisible();
   const tile = page.locator('[data-dashboard-tile="todayTasks"]');

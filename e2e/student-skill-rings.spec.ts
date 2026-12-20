@@ -67,7 +67,7 @@ test('Skill Rings preserves participant scores, selection, Development and four 
     await signInStudent(page, runtime);
     const tile = page.locator('[data-dashboard-tile="skillRadar"]');
     const selector = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible');
     for (const id of [ids[0], ids[1], ids[0]]) {
       await selector.locator(`[data-participant-id="${id}"]`).click();

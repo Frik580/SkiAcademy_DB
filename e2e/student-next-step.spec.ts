@@ -65,7 +65,7 @@ test('Next Step preserves participant pin persistence, development, XP and four 
   expect((await participantRead).ok()).toBe(true);
   await waitForCabinetReady(page, a);
   const header = page
-    .getByRole('banner')
+    .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
     .locator('[data-testid="navbar-participant-switcher"]:visible');
   await expect(header.locator(`[data-participant-id="${a}"]`)).toBeVisible();
   await expect(header.locator(`[data-participant-id="${b}"]`)).toBeVisible();
@@ -121,7 +121,7 @@ test('Next Step preserves participant pin persistence, development, XP and four 
   await expect(
     page.getByRole('button', { name: 'Add to Today', exact: true }).first()
   ).toBeVisible();
-  await page.getByRole('banner').locator('a[href="/cabinet"]').click();
+  await page.getByRole('navigation', { name: /Navigation menu|Меню навигации/ }).locator('a[href="/cabinet"]').click();
   await expect(page).toHaveURL(/\/cabinet$/);
   await waitForCabinetReady(page, a);
   expect(await page.evaluate(() => performance.timeOrigin)).toBe(documentTimeOrigin);

@@ -119,7 +119,7 @@ test('Today achievements isolates canonical participant fixtures and renders fou
     await signInStudent(page, runtime);
     const tile = page.locator('[data-dashboard-tile="todayAchievements"]');
     const selector = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible');
     for (const [id, xp, level] of [
       [ids[0], '+7 XP', 'New Level: 2'],

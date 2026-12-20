@@ -50,6 +50,9 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
   }, [isLoading, onBusyChange]);
   const [isForgotPassword, setIsForgotPassword] = useState(false);
   const [verificationUser, setVerificationUser] = useState<User | null>(null);
+  const [verificationDelivery, setVerificationDelivery] = useState<'idle' | 'sending' | 'requested'>(
+    'idle'
+  );
   const [mfa, setMfa] = useState<{
     resolver: MultiFactorResolver;
     method: 'email' | 'google';
@@ -79,11 +82,21 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
 
   const requestVerification = async (user: User) => {
     setVerificationUser(user);
+    setVerificationDelivery('sending');
+    setError('');
     try {
       await requestEmailVerificationService(user, language);
-      setError('');
-    } catch {
-      setError(t('authVerificationSendFailed'));
+      setVerificationDelivery('requested');
+    } catch (err) {
+      setVerificationDelivery('idle');
+      const code = err instanceof FirebaseError ? err.code : undefined;
+      setError(
+        t(
+          code === 'auth/too-many-requests' || code === 'auth/quota-exceeded'
+            ? 'authVerificationRateLimited'
+            : 'authVerificationSendFailed'
+        )
+      );
     }
   };
 
@@ -532,11 +545,13 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
       {verificationUser && (
         <div className="space-y-4" role="status">
           <p>{t('authVerificationInstructions')}</p>
+          {verificationDelivery === 'sending' && <p>{t('authVerificationSending')}</p>}
+          {verificationDelivery === 'requested' && <p>{t('authVerificationRequested')}</p>}
           <div className="grid grid-cols-1 gap-3">
             <button
               type="button"
               className="btn-primary w-full min-h-11 px-4 py-2.5"
-              disabled={isLoading}
+              disabled={isLoading || verificationDelivery === 'sending'}
               onClick={() => void checkVerification()}
             >
               {t('authVerificationCheck')}
@@ -544,7 +559,7 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
             <button
               type="button"
               className="btn-secondary w-full min-h-11 px-4 py-2.5"
-              disabled={isLoading}
+              disabled={isLoading || verificationDelivery === 'sending'}
               onClick={() => void requestVerification(verificationUser)}
             >
               {t('authVerificationResend')}

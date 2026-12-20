@@ -120,6 +120,23 @@ function createWorkspace(
 }
 
 describe('AuthBookingForm participant picker', () => {
+  it('does not report missing lesson settings while they are loading', () => {
+    const workspace = createWorkspace({
+      lessonSettingsUnavailable: true,
+      pricingSettingsLoading: true,
+    });
+    const view = render(<AuthBookingForm workspace={workspace} />);
+
+    expect(screen.getByText('loading')).toHaveAttribute('role', 'status');
+    expect(screen.queryByText(/Lesson settings are not configured/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /payConfirmLesson/ })).toBeDisabled();
+
+    view.rerender(<AuthBookingForm workspace={{ ...workspace, pricingSettingsLoading: false }} />);
+    expect(screen.queryByText('loading')).not.toBeInTheDocument();
+    expect(screen.getByText(/Lesson settings are not configured/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /payConfirmLesson/ })).toBeDisabled();
+  });
+
   it('requires an explicit lesson discipline for a dual-discipline instructor', () => {
     const setDiscipline = vi.fn();
     const workspace = createWorkspace({

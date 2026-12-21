@@ -13,6 +13,7 @@ import {
 } from './deploymentProvenance.mjs';
 import guard from './productionFunctions.cjs';
 import initial from './productionInitial.cjs';
+import transitions from './productionTransition.cjs';
 import {
   residualIamStatus,
   validateInitialIamApproval,
@@ -269,6 +270,7 @@ export function validatePlan(a, now = Date.now()) {
       'missing initial infrastructure evidence'
     );
   }
+  if (a.transition !== undefined) transitions.validateTransition(a, check);
   const planned = scope === 'release';
   check(
     Array.isArray(phases) &&
@@ -653,10 +655,12 @@ async function infrastructure(get, a, after, current, report = {}) {
   await managedInfrastructure(get, a, after, current);
 }
 
-async function managedInfrastructure(get, a, after, current) {
+async function managedInfrastructure(get, a, after, current, absent = []) {
   const prefix = 'projects/' + project;
   const transitioning = a.mode === 'initial';
-  const active = ids.filter((id) => after || a.operations[id] !== 'CREATE');
+  const active = ids.filter(
+    (id) => (after || a.operations[id] !== 'CREATE') && !absent.includes(id)
+  );
   const invokers = transitioning ? a.invokers : initial.invokerPlan();
   const jobs =
     (await get('cloudscheduler', 'v1/' + prefix + '/locations/' + region + '/jobs?pageSize=100'))
@@ -846,22 +850,32 @@ export async function liveGate(a, reader, phase, report) {
       'initial identity transition required'
     );
     if (!includesFunctions) {
+      // Hosting, Rules and indexes stay releasable while the pinned addition is not created yet.
+      const absent =
+        a.scope === 'release'
+          ? transitions.missingCreates(
+              ids.filter((id) => current.has(nameOf(id))),
+              check
+            )
+          : [];
       check(
-        current.size === ids.length && ids.every((id) => current.has(nameOf(id))),
+        current.size === ids.length - absent.length &&
+          ids.every((id) => absent.includes(id) || current.has(nameOf(id))),
         'initial fleet transition required'
       );
-      await managedInfrastructure(get, a, false, current);
+      await managedInfrastructure(get, a, false, current, absent);
       if (a.scope === 'completion') await completionSnapshot(a, reader, current);
       return;
     }
     // The pinned CLI attempts an IAM write *after* creating HTTP/callable or scheduled services.
     check(
-      !ids.some((id) => a.operations[id] === 'CREATE' && functions[id].type !== 'eventarc'),
+      a.transition ||
+        !ids.some((id) => a.operations[id] === 'CREATE' && functions[id].type !== 'eventarc'),
       'CREATE requires a separately approved post-create invoker transition'
     );
-    // A partly converted fleet cannot use normal mode to deploy the remaining signals.
+    // A new signal needs its invoker granted too, which only a transition may do.
     check(
-      !manifest.initialCreates.some((id) => a.operations[id] === 'CREATE'),
+      a.transition || !ids.some((id) => a.operations[id] === 'CREATE'),
       'initial managed service transition required'
     );
   }

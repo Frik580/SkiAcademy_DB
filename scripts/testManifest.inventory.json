@@ -737,5 +737,17 @@
   "tests/unit/deploymentProduction.test.ts": "app-unit",
   "tests/unit/productionDeployPlanner.test.ts": "app-unit",
   "tests/unit/productionDeployRunner.test.ts": "app-unit",
-  "packages/shared-domain/src/resortOperatingHours.test.ts": "shared-domain"
+  "packages/shared-domain/src/resortOperatingHours.test.ts": "shared-domain",
+  "e2e/public-home.spec.ts": "playwright",
+  "functions/src/canonical/publicHome/publicHomeOperator.emulator.test.ts": "canonical-backend",
+  "functions/src/canonical/publicHome/publicHomeOperator.test.ts": "functions-unit",
+  "functions/src/canonical/publicHome/publicHomeProjection.emulator.test.ts": "canonical-backend",
+  "functions/src/canonical/publicHome/publicHomePublisher.emulator.test.ts": "canonical-backend",
+  "functions/src/canonical/publicHome/publicHomeTriggers.test.ts": "functions-unit",
+  "packages/shared-domain/src/canonical/readModels/publicHomeReadModel.test.ts": "shared-domain",
+  "tests/unit/publicHomeCache.test.ts": "app-unit",
+  "tests/unit/publicHomeSync.test.ts": "app-unit",
+  "functions/src/canonical/identity/publicInstructorPhoneMigration.emulator.test.ts": "canonical-backend",
+  "tests/unit/InstructorPublicContact.test.tsx": "app-unit",
+  "tests/unit/productionTransition.test.ts": "app-unit"
 }

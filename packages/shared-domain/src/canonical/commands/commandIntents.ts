@@ -1,5 +1,6 @@
 import { LevelOperationSchema } from '../participantLevelProgression';
 import { z } from 'zod';
+import { PublicInstructorPhoneSchema } from '../identityAdministration';
 import {
   KaspiCreateRequestIntentSchema,
   SaveKaspiConfigurationIntentSchema,
@@ -1057,9 +1058,15 @@ export const CommandIntentSchemaByKind = {
     .strict(),
   update_own_account_contact: z
     .object({
-      phoneNumber: z.string().trim().max(32),
+      phoneNumber: z.string().trim().max(32).optional(),
+      /** Published contact of the linked instructor. Independent of `phoneNumber`. */
+      publicPhoneNumber: PublicInstructorPhoneSchema.optional(),
     })
-    .strict(),
+    .strict()
+    .refine(
+      (intent) => intent.phoneNumber !== undefined || intent.publicPhoneNumber !== undefined,
+      { message: 'At least one contact field must be provided' }
+    ),
   create_instructor_catalog_entry: z
     .object({
       instructorId: InstructorIdSchema,
@@ -1074,6 +1081,7 @@ export const CommandIntentSchemaByKind = {
       avatarUrl: z.string().trim().min(1).max(2_000).optional(),
       pricePerHourKZT: z.number().finite().int().positive(),
       phoneNumber: z.string().trim().max(32).optional(),
+      publicPhoneNumber: PublicInstructorPhoneSchema.optional(),
       reasonExplanation: z.string().trim().min(1).max(1_000),
     })
     .strict(),
@@ -1090,6 +1098,7 @@ export const CommandIntentSchemaByKind = {
       avatarUrl: z.string().trim().min(1).max(2_000).optional(),
       pricePerHourKZT: z.number().finite().int().positive().optional(),
       phoneNumber: z.string().trim().max(32).optional(),
+      publicPhoneNumber: PublicInstructorPhoneSchema.optional(),
       reasonExplanation: z.string().trim().min(1).max(1_000),
     })
     .strict()
@@ -1104,7 +1113,8 @@ export const CommandIntentSchemaByKind = {
         intent.bioEn === undefined &&
         intent.avatarUrl === undefined &&
         intent.pricePerHourKZT === undefined &&
-        intent.phoneNumber === undefined
+        intent.phoneNumber === undefined &&
+        intent.publicPhoneNumber === undefined
       ) {
         context.addIssue({
           code: 'custom',

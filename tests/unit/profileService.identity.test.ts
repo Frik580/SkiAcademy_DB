@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { updateUserProfileService } from '../../src/features/profile/profileService';
+import {
+  updateOwnPublicInstructorPhone,
+  updateUserProfileService,
+} from '../../src/features/profile/profileService';
 
 const executeAuthenticatedCanonicalCommand = vi.fn();
 const mockUpdateDoc = vi.fn();
@@ -54,6 +57,20 @@ describe('profileService identity writes', () => {
       })
     );
     expect(mockUpdateDoc).not.toHaveBeenCalled();
+  });
+
+  it('publishes the instructor phone without sending the private one', async () => {
+    executeAuthenticatedCanonicalCommand.mockResolvedValue({
+      status: 'success',
+      kind: 'update_own_account_contact',
+      correlationId: 'correlation_public_contact_01',
+      payload: {},
+    });
+    await updateOwnPublicInstructorPhone('account_profile_01', ' +7 701 555 66 77 ');
+    expect(executeAuthenticatedCanonicalCommand).toHaveBeenCalledWith(
+      'account_profile_01',
+      expect.objectContaining({ intent: { publicPhoneNumber: '+7 701 555 66 77' } })
+    );
   });
 
   it('keeps non-identity preference writes on the user document', async () => {

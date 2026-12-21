@@ -7,12 +7,18 @@ import {
   type Course,
   type CourseCatalogContent,
   type CourseCatalogReadModel,
+  type CourseDay,
   type QueryCourseCatalogReadModelsInput,
   type QueryCourseCatalogReadModelsResult,
   LIVE_CANONICAL_READ_SCOPE,
   type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
-import { FieldPath, Timestamp, type Firestore } from 'firebase-admin/firestore';
+import {
+  FieldPath,
+  Timestamp,
+  type Firestore,
+  type QueryDocumentSnapshot,
+} from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { scopedReadCursor } from '../../security/scopedReadCursor';
 import { parseCourseCatalogContent } from '../courses/courseCatalogContentStore';
@@ -23,6 +29,46 @@ import {
   type ReadModelRequestContext,
 } from './readModelRequestContext';
 import { parseIfVisibleInReadScope, queryDocsMatchingReadScope } from './readModelScope';
+
+/**
+ * Public catalog visibility. The callable catalog and the public home projection
+ * share these checks, so both publish the same set of courses.
+ */
+export function visibleCatalogCourse(
+  doc: Pick<QueryDocumentSnapshot, 'id' | 'data'>,
+  readScope: CanonicalReadScope
+): Course | undefined {
+  const course = parseIfVisibleInReadScope(doc.data(), parseCourse, readScope);
+  return course?.courseId === doc.id && course.lifecycle === 'active' ? course : undefined;
+}
+
+export function visibleCatalogContent(
+  data: Record<string, unknown> | undefined,
+  courseId: Course['courseId'],
+  readScope: CanonicalReadScope
+): CourseCatalogContent | undefined {
+  const content = parseIfVisibleInReadScope(data, parseCourseCatalogContent, readScope);
+  return content && content.courseId === courseId && !content.isHidden ? content : undefined;
+}
+
+/** Ordered days of a course with a complete schedule, otherwise undefined. */
+export function operationalCatalogDays(
+  course: Course,
+  dayDocuments: readonly QueryDocumentSnapshot[],
+  readScope: CanonicalReadScope
+): CourseDay[] | undefined {
+  const courseDays = sortedCourseDays(
+    parseCourseDays(
+      queryDocsMatchingReadScope(dayDocuments, readScope).map((doc) => ({
+        data: doc.data() as Record<string, unknown>,
+      }))
+    )
+  );
+  return isCourseOperationalForEnrollment(course, courseDays) ? courseDays : undefined;
+}
+
+/** One more than the course-day maximum, so an oversized schedule is visible as invalid. */
+export const CATALOG_COURSE_DAYS_READ_LIMIT = 65;
 
 const CATALOG_PRESENTATION_EXCLUDED_KEYS = [
   'courseId',
@@ -67,14 +113,8 @@ async function buildCourseCatalogReadModel(
     firestore.collection(courseDaysCollectionPath(courseId)).get()
 ): Promise<CourseCatalogReadModel | undefined> {
   const dayDocuments = await readDays(course.courseId);
-  const courseDays = sortedCourseDays(
-    parseCourseDays(
-      queryDocsMatchingReadScope(dayDocuments.docs, readScope).map((doc) => ({
-        data: doc.data() as Record<string, unknown>,
-      }))
-    )
-  );
-  if (!isCourseOperationalForEnrollment(course, courseDays)) {
+  const courseDays = operationalCatalogDays(course, dayDocuments.docs, readScope);
+  if (!courseDays) {
     return undefined;
   }
 
@@ -154,8 +194,8 @@ async function queryCatalogPage(
       ]);
       const scanned = snapshot.docs.slice(0, CATALOG_PAGE_SIZE);
       const courses = scanned.flatMap((doc) => {
-        const course = parseIfVisibleInReadScope(doc.data(), parseCourse, readScope);
-        return course?.courseId === doc.id && course.lifecycle === 'active' ? [course] : [];
+        const course = visibleCatalogCourse(doc, readScope);
+        return course ? [course] : [];
       });
       const contents = courses.length
         ? await tx.getAll(
@@ -164,19 +204,23 @@ async function queryCatalogPage(
         : [];
       const items = await Promise.all(
         courses.map(async (course, index) => {
-          const content = parseIfVisibleInReadScope(
+          const content = visibleCatalogContent(
             contents[index]?.data(),
-            parseCourseCatalogContent,
+            course.courseId,
             readScope
           );
-          if (!content || content.courseId !== course.courseId || content.isHidden)
-            return undefined;
+          if (!content) return undefined;
           const item = await buildCourseCatalogReadModel(
             firestore,
             course,
             now,
             readScope,
-            (courseId) => tx.get(firestore.collection(courseDaysCollectionPath(courseId)).limit(65))
+            (courseId) =>
+              tx.get(
+                firestore
+                  .collection(courseDaysCollectionPath(courseId))
+                  .limit(CATALOG_COURSE_DAYS_READ_LIMIT)
+              )
           );
           return item && { ...item, presentation: catalogPresentation(content) };
         })

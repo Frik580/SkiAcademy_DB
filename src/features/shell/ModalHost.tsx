@@ -19,6 +19,7 @@ import { useCabinetProgressParticipantSelectionStore } from '../student-cabinet/
 import { NotificationsPanel } from '../notifications/NotificationsPanel';
 import { LazyLoad } from '../../ui/LazyLoad';
 import { loadMoreCanonicalInstructorReviews } from '../reviews';
+import { usePublicHomeCourseDetails } from '../public-home';
 import { logger } from '../../shared';
 
 const AuthModal = React.lazy(() =>
@@ -88,6 +89,16 @@ export const ModalHost: React.FC = () => {
       : undefined
   );
 
+  // The public home projection carries card fields only; its texts load on open.
+  const publicDetails = usePublicHomeCourseDetails(
+    selectedCourseForDetails?.id,
+    selectedCatalogOperational?.revision
+  );
+  const detailsCourse =
+    selectedCourseForDetails && publicDetails.state.status === 'ready'
+      ? { ...selectedCourseForDetails, ...publicDetails.state.details }
+      : selectedCourseForDetails;
+
   // Explicit enrollment cards carry their own Participant; catalog details use the header.
   const detailsParticipantId = selectedCourseDetailsEnrollmentId
     ? courseEnrollments.find(
@@ -143,13 +154,15 @@ export const ModalHost: React.FC = () => {
         </LazyLoad>
       )}
 
-      {selectedCourseForDetails && (
+      {selectedCourseForDetails && detailsCourse && (
         <LazyLoad fallback={null}>
           <CourseDetailsModal
             isOpen
             onClose={() => setSelectedCourseForDetails(null)}
-            rawCourse={selectedCourseForDetails}
-            course={translateCourse(selectedCourseForDetails, language)}
+            rawCourse={detailsCourse}
+            course={translateCourse(detailsCourse, language)}
+            detailsStatus={publicDetails.state.status}
+            onRetryDetails={publicDetails.retry}
             instructors={instructors}
             userProfile={userProfile}
             catalogOperational={selectedCatalogOperational}

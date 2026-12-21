@@ -80,6 +80,31 @@ describe('booking query contracts', () => {
     expect((await read('legacy-live')).docs.map((row) => row.id)).toEqual(['legacy-live']);
   });
 
+  it('returns the public instructor card without the private phone to every caller', async () => {
+    await seedData(async (context) =>
+      setDoc(doc(context.firestore(), 'instructors', INSTRUCTOR_ID), {
+        name: 'Coach',
+        dataScope: 'live',
+        phoneNumber: '+7 700 000 00 00',
+        publicPhoneNumber: '+7 701 111 22 33',
+        linkedAccountId: OTHER_USER_ID,
+      })
+    );
+    const handler = createQueryScopedClientDocuments(getFirestore(app), 'local-test-key');
+    for (const auth of [undefined, { uid: USER_ID }]) {
+      const result = await handler({
+        auth,
+        data: { collection: 'instructors', take: 10 },
+      } as never);
+      expect(result.docs).toEqual([
+        {
+          id: INSTRUCTOR_ID,
+          data: { name: 'Coach', dataScope: 'live', publicPhoneNumber: '+7 701 111 22 33' },
+        },
+      ]);
+    }
+  });
+
   it('denies a TEST-stamped Account whose registry is absent', async () => {
     await seedData(async (context) =>
       setDoc(doc(context.firestore(), 'users', USER_ID), {

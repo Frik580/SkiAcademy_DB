@@ -14,15 +14,26 @@ function deriveOwnAccountContactIdempotencyKey(): ReturnType<typeof IdempotencyK
   return IdempotencyKeySchema.parse(`own-account-contact:${entropy}`);
 }
 
-async function updateOwnAccountContact(userId: string, phoneNumber: string): Promise<void> {
+async function updateOwnAccountContact(
+  userId: string,
+  intent: { readonly phoneNumber: string } | { readonly publicPhoneNumber: string }
+): Promise<void> {
   const result = await executeAuthenticatedCanonicalCommand(userId, {
     kind: 'update_own_account_contact',
-    intent: { phoneNumber },
+    intent,
     idempotencyKey: deriveOwnAccountContactIdempotencyKey(),
     exercisedCapability: 'account_owner',
   });
   const error = mapCanonicalCommandResultError(result);
   if (error) throw error;
+}
+
+/** Published contact of the linked instructor. An empty string removes it. */
+export async function updateOwnPublicInstructorPhone(
+  userId: string,
+  publicPhoneNumber: string
+): Promise<void> {
+  await updateOwnAccountContact(userId, { publicPhoneNumber: publicPhoneNumber.trim() });
 }
 
 export async function updateUserProfileService(
@@ -32,7 +43,9 @@ export async function updateUserProfileService(
 ): Promise<void> {
   const rest: Partial<UserProfile> = { ...updatedData };
   if (Object.prototype.hasOwnProperty.call(updatedData, 'phoneNumber')) {
-    await updateOwnAccountContact(userId, (updatedData.phoneNumber || '').trim());
+    await updateOwnAccountContact(userId, {
+      phoneNumber: (updatedData.phoneNumber || '').trim(),
+    });
     delete rest.phoneNumber;
   }
 

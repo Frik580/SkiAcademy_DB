@@ -51,6 +51,8 @@ const catalogue = {
     dataScope: 'live',
     email: 'contains-test@example.com',
     linkedAccountId: 'account_hidden',
+    phoneNumber: '+7 700 000 00 00',
+    publicPhoneNumber: '+7 701 111 22 33',
   }),
   [`instructors/instructor_catalogue_legacy`]: instructor('instructor_catalogue_legacy', {
     name: 'Elena',
@@ -77,6 +79,13 @@ const catalogue = {
 };
 
 describe('booking instructor catalogue read model', () => {
+  it('returns the published phone and never the private one', async () => {
+    const { items } = await queryBookingInstructorCatalogueReadModels(firestore(catalogue));
+    const live = items.find((item) => item.instructorId === 'instructor_catalogue_live');
+    expect(live?.publicPhoneNumber).toBe('+7 701 111 22 33');
+    expect(JSON.stringify(items)).not.toContain('700 000');
+  });
+
   it('returns explicit and legacy LIVE instructors and hides TEST rows', async () => {
     const result = await queryBookingInstructorCatalogueReadModels(firestore(catalogue), {
       readScope: LIVE_CANONICAL_READ_SCOPE,

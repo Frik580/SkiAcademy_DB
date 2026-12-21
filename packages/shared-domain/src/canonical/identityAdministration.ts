@@ -24,6 +24,16 @@ export type AccountRole = z.output<typeof AccountRoleSchema>;
 
 export const InstructorCatalogSpecialtySchema = z.enum(['ski', 'snowboard', 'both']);
 
+/**
+ * The number an instructor chose to publish. Separate from the private account
+ * phone: nothing copies one into the other. An empty string removes it.
+ */
+export const PublicInstructorPhoneSchema = z
+  .string()
+  .trim()
+  .max(32)
+  .regex(/^(?:\+?[0-9][0-9\s()-]{4,31})?$/);
+
 export const InstructorCatalogEntrySchema = z
   .object({
     instructorId: InstructorIdSchema,
@@ -39,7 +49,9 @@ export const InstructorCatalogEntrySchema = z
     avatarUrl: z.string().trim().min(1).max(2_000).optional(),
     pricePerHourKZT: z.number().finite().int().positive().optional(),
     pricePerHour: z.number().finite().positive().optional(),
+    /** Private legacy contact. Never returned to guests or clients. */
     phoneNumber: z.string().trim().max(32).optional(),
+    publicPhoneNumber: PublicInstructorPhoneSchema.optional(),
     linkedAccountId: AccountIdSchema.optional(),
     isAvailable: z.boolean(),
     rating: z.number().finite().min(0).max(5).optional(),

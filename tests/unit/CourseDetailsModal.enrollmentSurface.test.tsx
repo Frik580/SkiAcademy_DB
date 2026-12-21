@@ -76,4 +76,29 @@ describe('CourseDetailsModal enrollment entry', () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { level: 2, name: 'Group Ski' })).toBeInTheDocument();
   });
+
+  it('shows loading and a retry instead of default texts while details are missing', () => {
+    const course = { id: 'course_01', title: 'Group Ski', dates: '' } as Course;
+    const onRetryDetails = vi.fn();
+    const modal = (detailsStatus: 'loading' | 'error') => (
+      <CourseDetailsModal
+        isOpen
+        onClose={vi.fn()}
+        rawCourse={course}
+        course={course}
+        instructors={[]}
+        userProfile={null}
+        isEnrolled={false}
+        onEnroll={vi.fn()}
+        detailsStatus={detailsStatus}
+        onRetryDetails={onRetryDetails}
+      />
+    );
+    const { rerender } = render(modal('loading'));
+    expect(screen.getByRole('status').textContent).toBe('loading');
+    rerender(modal('error'));
+    expect(screen.getByRole('alert').textContent).toContain('courseDetailsLoadError');
+    fireEvent.click(screen.getByRole('button', { name: 'retry' }));
+    expect(onRetryDetails).toHaveBeenCalledTimes(1);
+  });
 });

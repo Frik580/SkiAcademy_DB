@@ -98,6 +98,78 @@ describe('Kaspi manual payment server-only boundaries', () => {
   });
 });
 
+describe('public home projection (CA-PERF-02, S1-S5)', () => {
+  const HOME = 'public_read_models/home';
+  const DETAILS = `${HOME}/course_details/course_public`;
+  const STATE = 'public_read_model_state/home';
+  const TEST_ACTOR_ID = 'test-actor-public-home';
+  const guest = () => testEnv.unauthenticatedContext().firestore();
+  const roles = [USER_ID, INSTRUCTOR_USER_ID, ADMIN_ID, OWNER_ID, TEST_ACTOR_ID];
+
+  beforeEach(async () => {
+    await seedData(async (context) => {
+      const db = context.firestore();
+      await setDoc(doc(db, 'users', USER_ID), userProfile(USER_ID, 'client@example.com'));
+      await setDoc(doc(db, 'users', INSTRUCTOR_USER_ID), {
+        ...userProfile(INSTRUCTOR_USER_ID, 'coach@example.com'),
+        instructorId: 'instructor-1',
+      });
+      await setDoc(doc(db, 'users', ADMIN_ID), userProfile(ADMIN_ID, 'admin@example.com', 'admin'));
+      await setDoc(doc(db, 'users', TEST_ACTOR_ID), {
+        ...userProfile(TEST_ACTOR_ID, 'actor@example.com'),
+        dataScope: 'test',
+      });
+      await setDoc(doc(db, 'test_actors', TEST_ACTOR_ID), { status: 'active' });
+      await setDoc(doc(db, HOME), { revision: 1 });
+      await setDoc(doc(db, DETAILS), { revision: 1 });
+      await setDoc(doc(db, STATE), { enabled: true });
+      await setDoc(doc(db, 'public_read_models/other'), { revision: 1 });
+    });
+  });
+
+  it('lets a guest get the home document and course details only', async () => {
+    await assertSucceeds(getDoc(doc(guest(), HOME)));
+    await assertSucceeds(getDoc(doc(guest(), DETAILS)));
+    await assertFails(getDoc(doc(guest(), 'public_read_models/other')));
+    await assertFails(getDoc(doc(guest(), `${HOME}/private/anything`)));
+  });
+
+  it('never allows listing', async () => {
+    for (const db of [guest(), ...roles.map((uid) => testEnv.authenticatedContext(uid).firestore())]) {
+      await assertFails(getDocs(collection(db, 'public_read_models')));
+      await assertFails(getDocs(query(collection(db, `${HOME}/course_details`), limit(1))));
+      await assertFails(getDocs(collectionGroup(db, 'course_details')));
+      await assertFails(getDocs(collection(db, 'public_read_model_state')));
+    }
+  });
+
+  it('keeps signed-in accounts and TestActors on their scoped queries', async () => {
+    for (const uid of roles) {
+      const db = testEnv.authenticatedContext(uid).firestore();
+      await assertFails(getDoc(doc(db, HOME)));
+      await assertFails(getDoc(doc(db, DETAILS)));
+    }
+  });
+
+  it('denies every client write and any access to the state', async () => {
+    for (const db of [guest(), ...roles.map((uid) => testEnv.authenticatedContext(uid).firestore())]) {
+      await assertFails(getDoc(doc(db, STATE)));
+      for (const path of [HOME, DETAILS, STATE, `${HOME}/course_details/new_course`]) {
+        await assertFails(setDoc(doc(db, path), { revision: 2 }));
+        await assertFails(updateDoc(doc(db, path), { revision: 2 }));
+        await assertFails(deleteDoc(doc(db, path)));
+      }
+    }
+  });
+
+  it('closes the remaining details when the home document is removed', async () => {
+    await seedData((context) => deleteDoc(doc(context.firestore(), HOME)));
+    await assertFails(getDoc(doc(guest(), DETAILS)));
+    // A missing home stays readable: the client sees it as absent and falls back.
+    await assertSucceeds(getDoc(doc(guest(), HOME)));
+  });
+});
+
 describe('student-dashboard-layout-settings-permissions', () => {
   beforeEach(async () => {
     await seedData(async (context) => {
@@ -2363,6 +2435,14 @@ describe('T32.8A identity authority containment', () => {
       .firestore();
     await assertSucceeds(getDoc(doc(adminDb, 'users', OTHER_USER_ID)));
     await assertSucceeds(getDoc(doc(adminDb, 'instructors', catalogId)));
+    // The document holds the private phone of the instructor.
+    for (const reader of [
+      testEnv.unauthenticatedContext(),
+      testEnv.authenticatedContext(USER_ID),
+      testEnv.authenticatedContext(INSTRUCTOR_USER_ID),
+    ]) {
+      await assertFails(getDoc(doc(reader.firestore(), 'instructors', catalogId)));
+    }
     await assertSucceeds(getDoc(doc(adminDb, 'instructors', 'instructor-server-created')));
   });
 });

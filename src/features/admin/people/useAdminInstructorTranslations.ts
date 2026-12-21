@@ -93,7 +93,10 @@ export function useAdminInstructorTranslations() {
       bio: ru ? 'О себе' : 'Bio',
       bioRu: ru ? 'О себе — RU' : 'Bio — RU',
       bioEn: ru ? 'Bio — EN' : 'About — EN',
-      phone: ru ? 'Телефон' : 'Phone',
+      publicPhone: ru ? 'Телефон для клиентов' : 'Phone shown to clients',
+      privatePhone: ru
+        ? 'Прежний номер, клиентам не виден'
+        : 'Previous number, hidden from clients',
       pricePerHourKZT: ru ? 'Ставка ₸/час' : 'Rate ₸/hour',
       priceRequired: ru ? 'Укажите ставку в тенге.' : 'Enter a rate in tenge.',
       nameRequired: ru ? 'Укажите имя.' : 'Enter a name.',

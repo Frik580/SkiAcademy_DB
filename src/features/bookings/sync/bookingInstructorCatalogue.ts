@@ -20,6 +20,6 @@ export function toBookingCatalogueInstructor(item: BookingInstructorCatalogueIte
     pricePerHour: item.pricePerHourKZT ?? 0,
     ...(item.pricePerHourKZT !== undefined ? { pricePerHourKZT: item.pricePerHourKZT } : {}),
     isAvailable: item.isAvailable,
-    ...(item.phoneNumber ? { phoneNumber: item.phoneNumber } : {}),
+    ...(item.publicPhoneNumber ? { publicPhoneNumber: item.publicPhoneNumber } : {}),
   };
 }

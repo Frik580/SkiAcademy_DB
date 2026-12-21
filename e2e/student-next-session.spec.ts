@@ -48,7 +48,8 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
       data: (await db.doc(`participants/${id}`).get()).data()!,
     }))
   );
-  const instructorPhone = (await db.doc(`instructors/${r.instructorId}`).get()).data()?.phoneNumber;
+  const instructorPhone = (await db.doc(`instructors/${r.instructorId}`).get()).data()
+    ?.publicPhoneNumber;
   try {
     r.studentChildDisplayName =
       'E2E Child Skier with a long participant name to verify text wrapping';
@@ -71,7 +72,9 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
         .doc(`participants/${id}`)
         .update({ avatarUrl: `http://127.0.0.1:5173/next-session-avatar.svg?${suffix}` });
     }
-    await db.doc(`instructors/${r.instructorId}`).update({ phoneNumber: '+7 (701) 123-45-67' });
+    await db
+      .doc(`instructors/${r.instructorId}`)
+      .update({ publicPhoneNumber: '+7 (701) 123-45-67' });
     await seedE2ECourse({
       courseId,
       title,
@@ -418,7 +421,7 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
       }
       await db
         .doc(`instructors/${r.instructorId}`)
-        .update({ phoneNumber: instructorPhone ?? FieldValue.delete() });
+        .update({ publicPhoneNumber: instructorPhone ?? FieldValue.delete() });
     }
   }
 });

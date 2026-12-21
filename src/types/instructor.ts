@@ -15,8 +15,8 @@ export interface Instructor {
   pricePerHour: number;
   pricePerHourKZT?: number;
   isAvailable: boolean;
-  /** Public contact phone — used by students to call the coach during lessons. */
-  phoneNumber?: string;
+  /** Published contact phone, used by students to call the coach. Never the private one. */
+  publicPhoneNumber?: string;
 }
 
 export interface Review {

@@ -61,6 +61,7 @@ function harness(
   const approvals: any[] = [];
   const writes: string[] = [];
   let failAt: string | null = null;
+  let publication: boolean | null = false;
   let logEntries: any[] = [];
   let logCalls = 0;
   const reader = {
@@ -89,6 +90,10 @@ function harness(
         };
       }
       if (service === 'iam' && path.includes('denypolicies')) return { policies: [] };
+      if (path.includes('/documents/')) {
+        if (publication === null) throw new Error('NOT_FOUND');
+        return { fields: { enabled: { booleanValue: publication } } };
+      }
       if (service === 'firestore') return { indexes: prod.indexes };
       return policy;
     },
@@ -131,7 +136,7 @@ function harness(
   const applyRelease = (approval: any) => {
     for (const id of approval.functionTargets) {
       prod.functions[id] = {
-        ...prod.functions[id],
+        ...(prod.functions[id] ?? snapshotOf().functions[id]),
         revision: id.toLowerCase().slice(0, 50) + '-00002-new',
         sha: approval.sha,
       };
@@ -243,6 +248,7 @@ function harness(
     confirm,
     spawn,
     failAt: (phase: string | null) => (failAt = phase),
+    setPublication: (value: boolean | null) => (publication = value),
     setAnalysis: (a: any) => (analysis = a),
     setLogs: (entries: any[]) => (logEntries = entries),
     cleanup: () => rmSync(home, { recursive: true, force: true }),
@@ -316,6 +322,49 @@ describe('CA-OPS-01 runner', () => {
         (i: any) => i.collectionGroup === removed.collectionGroup && i.name.includes('/new')
       )
     ).toBe(true);
+    h.cleanup();
+  });
+
+  it('adds the two pinned Functions only through the transition, then releases the rest', async () => {
+    const h = harness({ changed: ['syncClientCourseSignal'] });
+    const added = ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'];
+    for (const id of added) delete h.prod.functions[id];
+    expect((await h.run('release')).status).toBe('BLOCKED');
+    const command = ['functions', '--transition', 'ca-perf-02', '--observe', '0'];
+    for (const value of [true, null]) {
+      h.setPublication(value);
+      await expect(h.run(...command)).rejects.toThrow();
+    }
+    expect(h.confirm).not.toHaveBeenCalled();
+    expect(h.runRelease).not.toHaveBeenCalled();
+
+    h.setPublication(false);
+    expect((await h.run(...command)).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.confirm.mock.calls[0][0].phrases).toEqual(['DEPLOY', 'CREATE 2 FUNCTIONS ca-perf-02']);
+    expect([...h.approvals[0].functionTargets].sort()).toEqual(added);
+    expect(h.approvals[0].evidence.newFunctionsRollback.status).toBe('PASS');
+    expect(h.prod.functions.syncClientCourseSignal.sha).toBe(OLD);
+
+    expect((await h.run(...command)).status).toBe('BLOCKED');
+    expect((await h.run('release', '--observe', '0')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.approvals[1].functionTargets).toEqual(['syncClientCourseSignal']);
+    h.cleanup();
+  });
+
+  it('repeats an interrupted transition from zero and refuses one that is half done', async () => {
+    const h = harness();
+    const added = ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'];
+    const [first] = added;
+    const saved = h.prod.functions[first];
+    for (const id of added) delete h.prod.functions[id];
+    h.failAt('functions');
+    const result = await h.run('functions', '--transition', 'ca-perf-02', '--observe', '0');
+    expect(result.status).toBe('PARTIAL_DEPLOYMENT');
+    h.failAt(null);
+    h.prod.functions[first] = { ...saved, sha: NEW };
+    expect((await h.run('complete')).status).toBe('BLOCKED');
+    delete h.prod.functions[first];
+    expect((await h.run('complete', '--observe', '0')).status).toBe('DEPLOYED_AND_VERIFIED');
     h.cleanup();
   });
 

@@ -70,6 +70,9 @@ export function presentCanonicalCommandErrorWithContext(
       ),
     };
   }
+  if (presented.code === 'unavailable' && presented.details?.resourceKind === 'course') {
+    return { ...presented, message: context.t('courseSeatsTaken') };
+  }
   switch (presented.code) {
     case 'insufficient_funds':
       return { ...presented, message: context.t('insufficientFunds') };

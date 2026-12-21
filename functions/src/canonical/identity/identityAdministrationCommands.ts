@@ -6,6 +6,7 @@ import {
   INSTRUCTOR_UNLINK_COMMITMENT_SCAN_LIMIT,
   InstructorCatalogEntrySchema,
   PARTICIPANT_ARCHIVE_COMMITMENT_SCAN_LIMIT,
+  PublicInstructorPhoneSchema,
   administratorCapabilityExercisedByAccount,
   canonicalReference,
   commandSuccessResult,
@@ -25,6 +26,7 @@ import {
   InstructorIdSchema,
   type Account,
   type AccountId,
+  type AggregateRevision,
   type AdministrativeAvailabilityBlock,
   type AuditOutboxStagingPlan,
   type CommandEnvelope,
@@ -313,6 +315,7 @@ function parseCatalogEntry(
     data.phoneNumber.trim().length <= 32
       ? data.phoneNumber.trim()
       : undefined;
+  const publicPhone = PublicInstructorPhoneSchema.safeParse(data.publicPhoneNumber);
   const linkedAccountParsed = AccountIdSchema.safeParse(data.linkedAccountId);
   const rating =
     typeof data.rating === 'number' &&
@@ -342,6 +345,7 @@ function parseCatalogEntry(
     pricePerHourKZT: data.pricePerHourKZT,
     pricePerHour: data.pricePerHour,
     ...(phoneNumber ? { phoneNumber } : {}),
+    ...(publicPhone.success && publicPhone.data ? { publicPhoneNumber: publicPhone.data } : {}),
     ...(linkedAccountParsed.success ? { linkedAccountId: linkedAccountParsed.data } : {}),
     isAvailable: typeof data.isAvailable === 'boolean' ? data.isAvailable : true,
     ...(rating !== undefined ? { rating } : {}),
@@ -1415,14 +1419,15 @@ function updateOwnAccountContactHandler(
   }
 
   const targetPath = accountPath(actor.accountId);
-  const nextPhoneNumber = envelope.intent.phoneNumber.trim();
+  const nextPhoneNumber = envelope.intent.phoneNumber;
+  const nextPublicPhoneNumber = envelope.intent.publicPhoneNumber;
   let targetAccount!: Account;
   let targetProfile: Record<string, unknown> | undefined;
   let linkedInstructorId: InstructorId | undefined;
   let linkedCatalogPath: string | undefined;
-  let linkedCatalogPhone = '';
+  let linkedCatalogRevision!: AggregateRevision;
   let accountPhoneChanged = false;
-  let instructorPhoneChanged = false;
+  let publicPhoneChanged = false;
 
   const handler: AuthoritativeIdempotentCanonicalCommandHandler<'update_own_account_contact'> = {
     read: async (session) => {
@@ -1435,12 +1440,13 @@ function updateOwnAccountContactHandler(
       assertAccountActive(envelope, parsed);
       targetAccount = parsed;
       targetProfile = targetRead.data;
-      accountPhoneChanged = readContactPhoneNumber(targetProfile) !== nextPhoneNumber;
+      accountPhoneChanged =
+        nextPhoneNumber !== undefined && readContactPhoneNumber(targetProfile) !== nextPhoneNumber;
 
-      const rawInstructorId =
-        typeof targetProfile?.instructorId === 'string' ? targetProfile.instructorId : undefined;
-      const parsedInstructorId = InstructorIdSchema.safeParse(rawInstructorId);
-      if (parsedInstructorId.success) {
+      // The account phone is private and never reaches the public instructor catalog.
+      if (nextPublicPhoneNumber !== undefined) {
+        const parsedInstructorId = InstructorIdSchema.safeParse(targetProfile?.instructorId);
+        if (!parsedInstructorId.success) forbidden(envelope);
         linkedInstructorId = parsedInstructorId.data;
         linkedCatalogPath = instructorCatalogPath(linkedInstructorId);
         const catalogRead = await session.tx.get({ path: linkedCatalogPath });
@@ -1448,11 +1454,13 @@ function updateOwnAccountContactHandler(
         if (!catalogRead.exists) {
           conflict(envelope, { resourceKind: 'instructor', reason: 'conflict' });
         }
-        linkedCatalogPhone = readContactPhoneNumber(catalogRead.data);
-        instructorPhoneChanged = linkedCatalogPhone !== nextPhoneNumber;
+        linkedCatalogRevision = parseInstructorCatalogRevision(catalogRead.data ?? {});
+        const current = catalogRead.data?.publicPhoneNumber;
+        publicPhoneChanged =
+          (typeof current === 'string' ? current.trim() : '') !== nextPublicPhoneNumber;
       }
 
-      if (!accountPhoneChanged && !instructorPhoneChanged) {
+      if (!accountPhoneChanged && !publicPhoneChanged) {
         return;
       }
       if (accountPhoneChanged) {
@@ -1463,7 +1471,7 @@ function updateOwnAccountContactHandler(
           estimatedPayloadBytes: PARTICIPANT_ACCESS_PLANNING_ESTIMATES.accountBytes,
         });
       }
-      if (instructorPhoneChanged && linkedCatalogPath) {
+      if (publicPhoneChanged && linkedCatalogPath) {
         session.plan.planMutation({
           path: linkedCatalogPath,
           kind: 'update',
@@ -1490,11 +1498,19 @@ function updateOwnAccountContactHandler(
               ? nextAggregateRevision(targetAccount.revision)
               : targetAccount.revision,
           },
+          ...(publicPhoneChanged && linkedInstructorId
+            ? [
+                {
+                  subject: canonicalReference('instructor', linkedInstructorId),
+                  revision: nextAggregateRevision(linkedCatalogRevision),
+                },
+              ]
+            : []),
         ],
         effectKind: 'outbox_obligation_created',
       }),
     execute: async (session, context) => {
-      if (!accountPhoneChanged && !instructorPhoneChanged) {
+      if (!accountPhoneChanged && !publicPhoneChanged) {
         return commandSuccessResult(envelope.kind, envelope.context.correlationId);
       }
       const decidedAt = timestampFromDate(context.decidedAt);
@@ -1513,8 +1529,16 @@ function updateOwnAccountContactHandler(
           }
         );
       }
-      if (instructorPhoneChanged && linkedCatalogPath) {
-        session.tx.update({ path: linkedCatalogPath }, { phoneNumber: nextPhoneNumber });
+      if (publicPhoneChanged && linkedCatalogPath) {
+        // A new revision keeps a stale admin form from restoring a removed number.
+        session.tx.update(
+          { path: linkedCatalogPath },
+          {
+            publicPhoneNumber: nextPublicPhoneNumber,
+            revision: nextAggregateRevision(linkedCatalogRevision),
+            updatedAt: decidedAt,
+          }
+        );
       }
       return commandSuccessResult(envelope.kind, envelope.context.correlationId);
     },
@@ -1649,6 +1673,9 @@ function createInstructorCatalogHandler(
             ...(envelope.intent.phoneNumber === undefined
               ? {}
               : { phoneNumber: envelope.intent.phoneNumber }),
+            ...(envelope.intent.publicPhoneNumber === undefined
+              ? {}
+              : { publicPhoneNumber: envelope.intent.publicPhoneNumber }),
             ...(linkAccountId ? { linkedAccountId: linkAccountId } : {}),
             isAvailable: true,
             revision: 1,
@@ -1768,6 +1795,9 @@ function updateInstructorCatalogHandler(
             ...(envelope.intent.phoneNumber === undefined
               ? {}
               : { phoneNumber: envelope.intent.phoneNumber }),
+            ...(envelope.intent.publicPhoneNumber === undefined
+              ? {}
+              : { publicPhoneNumber: envelope.intent.publicPhoneNumber }),
             revision: nextAggregateRevision(current.revision),
             updatedAt: decidedAt,
           }

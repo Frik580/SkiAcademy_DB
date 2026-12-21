@@ -172,7 +172,7 @@ describe('Student Cabinet lesson levels', () => {
     const common = {
       courses: [],
       instructors: [
-        { id: 'coach', phoneNumber: '+77001234567' },
+        { id: 'coach', publicPhoneNumber: '+77001234567' },
       ] as import('../../src/types').Instructor[],
       usersList: [],
       participantsBySessionKey: { 'lesson:booking_levels': participants },

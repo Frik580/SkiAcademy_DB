@@ -147,6 +147,7 @@ export const AdminInstructorDetailReadModelSchema = AdminInstructorListItemSchem
   bioEn: InstructorBioTextSchema.optional(),
   avatarUrl: z.string().trim().min(1).max(2_000).optional(),
   phoneNumber: z.string().trim().max(32).optional(),
+  publicPhoneNumber: z.string().trim().max(32).optional(),
   languages: instructorSpokenLanguagesSchema(16, 200).optional(),
   experienceYears: z.number().finite().int().min(0).max(80).optional(),
   linkedAccountLifecycle: z.enum(['active', 'disabled', 'uninitialized']).optional(),

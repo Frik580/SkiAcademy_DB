@@ -41,6 +41,20 @@ describe('presentCanonicalCommandError (lesson-bookings)', () => {
     expect(presented.shouldRefresh).toBe(false);
   });
 
+  it('explains that a course ran out of seats and nothing was charged', () => {
+    const present = (resourceKind: 'course' | 'instructor') =>
+      presentCanonicalCommandErrorWithContext(
+        new CanonicalCommandClientError('unavailable', {
+          correlationId: 'correlation_seats',
+          details: { resourceKind, reason: 'conflict' },
+        }),
+        { t: (key: string) => `translated:${key}` }
+      ).message;
+    expect(present('course')).toBe('translated:courseSeatsTaken');
+    expect(present('instructor')).not.toContain('courseSeatsTaken');
+    expect(translations.ru.courseSeatsTaken).toContain('Деньги не списаны');
+  });
+
   it('marks schedule conflicts as shouldRefresh for availability refetch', () => {
     const presented = presentCanonicalCommandError(
       new CanonicalCommandClientError('instructor_conflict', {

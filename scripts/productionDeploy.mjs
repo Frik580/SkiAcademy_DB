@@ -63,6 +63,7 @@ import {
   releaseHome,
   writeBundle,
 } from './release/releaseApproval.mjs';
+import transitions from './productionTransition.cjs';
 import { createIndexApplier } from './release/releaseIndexes.mjs';
 import {
   describe,
@@ -122,6 +123,7 @@ export function parseArgs(argv) {
     else if (flag === '--release') options.release = value();
     else if (flag === '--release-home') options.home = value();
     else if (flag === '--scope') options.scope = value();
+    else if (flag === '--transition') options.transition = value();
     else if (flag === '--release-pins') options.releasePins = true;
     else if (flag === '--json') options.json = true;
     else throw new Error('unknown option ' + flag);
@@ -136,6 +138,8 @@ export function parseArgs(argv) {
     throw new Error('--allow-index-deletion is not valid for ' + command);
   if (options.observe !== null && !(Number.isFinite(options.observe) && options.observe >= 0))
     throw new Error('--observe expects minutes >= 0');
+  if (options.transition && !['functions', 'plan'].includes(command))
+    throw new Error('--transition is only valid for deploy:functions:prod');
   if (options.scope && command !== 'plan')
     throw new Error('--scope is only valid for deploy:prod:plan');
   return options;
@@ -254,7 +258,10 @@ function withLock(home, fn) {
 }
 
 // ---------- planning ----------
-async function observeAndPlan(deps, { scope, functions = [], allowIndexDeletion = [] }) {
+async function observeAndPlan(
+  deps,
+  { scope, functions = [], allowIndexDeletion = [], transition }
+) {
   const local = localPreconditions(deps);
   const sha = local.gitHead;
   const candidate = buildCandidate(deps, sha);
@@ -266,7 +273,7 @@ async function observeAndPlan(deps, { scope, functions = [], allowIndexDeletion 
     snapshot,
     candidate,
     analysis,
-    options: { scope, functions, allowIndexDeletion },
+    options: { scope, functions, allowIndexDeletion, transition },
   });
   return { local, sha, candidate, analysis, reader, snapshot, plan };
 }
@@ -300,6 +307,14 @@ async function collectEvidence(deps, { plan, snapshot, reader, analysis, local }
       records.newFunctionsRollback = {
         strategy:
           'No automatic rollback for a new Function. Removal needs a separately approved procedure; the Deploy Guard blocks deletion.',
+        ...(plan.transition
+          ? {
+              transition: plan.transition,
+              publication: await transitions.requirePublicationOff(reader.get, (ok, message) => {
+                if (!ok) throw new Error(message);
+              }),
+            }
+          : {}),
         acknowledgedBy: 'CREATE confirmation',
         functions: fn.targets.filter((id) => fn.operations[id] === 'CREATE'),
       };
@@ -331,6 +346,7 @@ async function execute(
       scope,
       functions: options.functions,
       allowIndexDeletion: options.allowIndexDeletion,
+      transition: options.transition,
     },
     continuationOf,
   });
@@ -482,9 +498,10 @@ async function execute(
 // ---------- commands ----------
 async function commandPlan(deps, options, home) {
   const ctx = await observeAndPlan(deps, {
-    scope: options.scope ?? 'auto',
+    scope: options.scope ?? (options.transition ? 'functions' : 'auto'),
     functions: options.functions,
     allowIndexDeletion: options.allowIndexDeletion,
+    transition: options.transition,
   });
   deps.log(options.json ? JSON.stringify(ctx.plan, null, 2) : renderPlan(ctx.plan));
   const dir = join(home, 'plans');
@@ -504,6 +521,7 @@ async function commandRelease(deps, options, home) {
     scope,
     functions: options.functions,
     allowIndexDeletion: options.allowIndexDeletion,
+    transition: options.transition,
   });
   deps.log(renderPlan(ctx.plan));
   if (ctx.plan.status === 'NO_CHANGES') {
@@ -624,6 +642,7 @@ async function commandComplete(deps, options, home) {
     scope: planOptions.scope,
     functions: planOptions.functions,
     allowIndexDeletion: planOptions.allowIndexDeletion,
+    transition: planOptions.transition,
   });
   if (ctx.sha !== original.sha)
     throw new Error(

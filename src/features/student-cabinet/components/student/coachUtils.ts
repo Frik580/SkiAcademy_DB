@@ -28,7 +28,9 @@ export const resolveInstructorPhone = (
   usersList: UserProfile[],
   instructors: Instructor[] = []
 ): string | undefined => {
-  const fromPublicProfile = instructors.find((ins) => ins.id === instructorId)?.phoneNumber?.trim();
+  const fromPublicProfile = instructors
+    .find((ins) => ins.id === instructorId)
+    ?.publicPhoneNumber?.trim();
   if (fromPublicProfile) return fromPublicProfile;
 
   const fromUser = usersList.find((u) => u.instructorId === instructorId)?.phoneNumber?.trim();

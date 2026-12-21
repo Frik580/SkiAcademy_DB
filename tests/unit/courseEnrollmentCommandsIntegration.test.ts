@@ -69,6 +69,35 @@ describe('courseEnrollment commands integration', () => {
     expect(queryCatalogMock).toHaveBeenCalledWith({ scope: 'product', page: {} });
   });
 
+  it('removes the card when the server refuses a guest and no longer offers the course', async () => {
+    const card = (courseId: string) => ({ courseId, revision: 1 }) as never;
+    useCourseEnrollmentStore.setState({
+      catalogRecords: [card('course_hidden'), card('course_other')],
+      catalogByCourseId: new Map([
+        ['course_hidden', card('course_hidden')],
+        ['course_other', card('course_other')],
+      ]),
+    });
+    executeGuestMock.mockRejectedValueOnce(new Error('refused'));
+    queryCatalogMock.mockResolvedValueOnce({ scope: 'public', items: [] });
+    const { result } = renderHook(() => useCourseEnrollmentCommands(undefined));
+    await expect(
+      result.current.createGuestEnrollment({
+        courseId: 'course_hidden',
+        participantId: 'participant_guest_01',
+        enrollmentId: 'enrollment_guest_01',
+        identity: { enrollmentId: 'enrollment_guest_01', idempotencyKey: 'guest-create-01' },
+      } as never)
+    ).rejects.toThrow('refused');
+    expect(queryCatalogMock).toHaveBeenCalledExactlyOnceWith({
+      scope: 'public',
+      courseId: 'course_hidden',
+    });
+    const state = useCourseEnrollmentStore.getState();
+    expect(state.catalogRecords.map((item) => item.courseId)).toEqual(['course_other']);
+    expect([...state.catalogByCourseId.keys()]).toEqual(['course_other']);
+  });
+
   it('cancels a guest enrollment with the canonical command and cancellation-scoped credential', async () => {
     const expiresAt = timestampFromDate(new Date('2099-01-01T00:00:00.000Z'));
     const guestCredential = {

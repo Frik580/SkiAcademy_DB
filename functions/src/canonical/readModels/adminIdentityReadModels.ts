@@ -984,6 +984,9 @@ async function buildInstructorDetail(
     ...(readString(data, 'bioEn') ? { bioEn: readString(data, 'bioEn') } : {}),
     ...(avatarUrl ? { avatarUrl } : {}),
     ...(readString(data, 'phoneNumber') ? { phoneNumber: readString(data, 'phoneNumber') } : {}),
+    ...(readString(data, 'publicPhoneNumber')
+      ? { publicPhoneNumber: readString(data, 'publicPhoneNumber') }
+      : {}),
     ...(Array.isArray(data.languages)
       ? {
           languages: data.languages

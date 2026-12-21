@@ -23,7 +23,7 @@ export const BookingInstructorCatalogueItemSchema = z
     avatarUrl: z.string().max(2000).optional(),
     pricePerHour: z.number().finite().optional(),
     pricePerHourKZT: z.number().finite().int().min(0).optional(),
-    phoneNumber: z.string().trim().min(1).max(40).optional(),
+    publicPhoneNumber: z.string().trim().min(1).max(40).optional(),
     isAvailable: z.boolean(),
   })
   .strict()

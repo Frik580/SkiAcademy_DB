@@ -985,11 +985,90 @@ describe('canonical identity administration commands', () => {
     });
     const snapshot = executor.snapshot();
     expect(snapshot.docs.get(`users/${targetAccountId}`)?.data.phoneNumber).toBe('+77017777777');
-    expect(snapshot.docs.get(`instructors/${instructorId}`)?.data).toMatchObject({
-      phoneNumber: '+77017777777',
+    expect(snapshot.docs.get(`instructors/${instructorId}`)?.data).toEqual({
+      instructorId,
+      name: 'Catalog Coach',
+      pricePerHourKZT: 15_000,
+      isAvailable: true,
+      phoneNumber: '+77010000000',
       revision: 3,
     });
     expect(snapshot.docs.get('admin_runtime/admin_people')?.data.revision).toBe(1);
+  });
+
+  describe('published instructor phone', () => {
+    const ownContact = (key: string, intent: Record<string, string>) => ({
+      kind: 'update_own_account_contact' as const,
+      context: {
+        actor: accountCommandActor(targetAccountId),
+        exercisedCapability: 'account_owner' as const,
+        idempotencyKey: key,
+        correlationId,
+        source: 'client_callable' as const,
+      },
+      intent,
+    });
+    const seeded = (account: Record<string, unknown>, instructor: Record<string, unknown> = {}) =>
+      createInMemoryCanonicalTransactionExecutor({
+        [`users/${targetAccountId}`]: seedAccount(targetAccountId, {
+          role: 'user',
+          phoneNumber: '+77010000000',
+          ...account,
+        }),
+        [`instructors/${instructorId}`]: {
+          instructorId,
+          name: 'Catalog Coach',
+          pricePerHourKZT: 15_000,
+          isAvailable: true,
+          revision: 3,
+          ...instructor,
+        },
+      });
+
+    it('is set by the instructor without touching the private phone', async () => {
+      const executor = seeded({ instructorId });
+      const result = await run(
+        executor,
+        ownContact('own-public-phone-01', { publicPhoneNumber: ' +7 701 555 66 77 ' })
+      );
+      expect(result.status).toBe('success');
+      const { docs } = executor.snapshot();
+      expect(docs.get(`instructors/${instructorId}`)?.data).toMatchObject({
+        publicPhoneNumber: '+7 701 555 66 77',
+        revision: 4,
+      });
+      expect(docs.get(`instructors/${instructorId}`)?.data).not.toHaveProperty('phoneNumber');
+      expect(docs.get(`users/${targetAccountId}`)?.data).toMatchObject({
+        phoneNumber: '+77010000000',
+        revision: 1,
+      });
+    });
+
+    it('may equal the private phone and can be removed', async () => {
+      const executor = seeded({ instructorId }, { publicPhoneNumber: '+77015556677' });
+      await run(executor, ownContact('own-public-same-01', { publicPhoneNumber: '+77010000000' }));
+      const published = () =>
+        executor.snapshot().docs.get(`instructors/${instructorId}`)?.data.publicPhoneNumber;
+      expect(published()).toBe('+77010000000');
+      await run(executor, ownContact('own-public-clear-01', { publicPhoneNumber: '' }));
+      expect(published()).toBe('');
+    });
+
+    it('is refused without a linked instructor, for free text and for an empty intent', async () => {
+      const unlinked = await run(
+        seeded({}),
+        ownContact('own-public-unlinked-01', { publicPhoneNumber: '+77015556677' })
+      );
+      expect(unlinked).toMatchObject({ status: 'error' });
+      const executor = seeded({ instructorId });
+      for (const [key, intent] of [
+        ['own-public-text-01', { publicPhoneNumber: 'call me' }],
+        ['own-public-empty-01', {}],
+      ] as const) {
+        expect((await run(executor, ownContact(key, intent as never))).status).toBe('error');
+      }
+      expect(executor.snapshot().docs.get(`instructors/${instructorId}`)?.data.revision).toBe(3);
+    });
   });
 
   it('does not bump admin people when own contact already matches', async () => {

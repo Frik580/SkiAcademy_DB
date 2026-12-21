@@ -12,6 +12,7 @@ import {
 } from '../features/course-enrollments/useCourseEnrollmentReadSync';
 import { useBookingCollaborationReadSync } from '../features/booking-collaboration/useBookingCollaborationReadSync';
 import { useCoursesSync } from '../features/courses/sync/useCoursesSync';
+import { usePublicHomeSync } from '../features/public-home';
 import { useNotificationsSync } from '../features/notifications/sync/useNotificationsSync';
 import { useWalletSync } from '../features/wallet/sync/useWalletSync';
 import { useProfileActivitySync } from '../features/profile/sync/useProfileActivitySync';
@@ -74,7 +75,9 @@ export const useStoreSync = () => {
   useCanonicalAccountProvisioningSync();
   useUsersSync();
   useSettingsSync();
-  useBookingsSync();
+  // Guest LIVE home only. While it owns the catalogue, the callables below stay off.
+  const publicHomeOwnsCatalogue = usePublicHomeSync(location.pathname === '/');
+  useBookingsSync(publicHomeOwnsCatalogue);
   useLessonBookingReadSync(
     isCustomerCanonicalLessonPath,
     readyAccountId,
@@ -93,7 +96,7 @@ export const useStoreSync = () => {
     authGeneration
   );
   useGuestCourseEnrollmentReadSync(!authLoading && !firebaseUser && isPublicCatalogPath);
-  useCourseCatalogReadSync(isPublicCatalogPath);
+  useCourseCatalogReadSync(isPublicCatalogPath && !publicHomeOwnsCatalogue);
   useBookingCollaborationReadSync({
     customerEnabled: isCustomerCanonicalLessonHotPath,
     instructorEnabled: isInstructorCollaborationPath,

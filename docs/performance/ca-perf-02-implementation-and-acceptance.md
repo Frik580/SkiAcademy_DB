@@ -1,6 +1,6 @@
 # CA-PERF-02 — Public Catalog Read Model: реализация и приёмка
 
-Статус: **STAGING_ACCEPTED**. Коммит `e66b9500` развёрнут на Staging 21–22.12.2026, результаты — в разделах 9 и 10. Две цели скорости не достигнуты; владелец принял это отклонение 22.12.2026. Production не затронут, выпуск — по отдельному разрешению.
+Статус: **READY_FOR_PRODUCTION**. Staging принят 22.12.2026, отклонение по скорости принято владельцем (раздел 9). Production проверен только чтением, план выпуска — в разделе 12. Merge, выпуск и запись в Production — по отдельному разрешению.
 
 Основание: [дизайн](ca-perf-01-public-read-model-design.md), [матрица тестов](ca-perf-01-security-review.md#4-обязательные-тесты-ca-perf-02), [baseline](ca-perf-01-baseline.md).
 
@@ -59,8 +59,10 @@ instructors, instructor_rating_summaries  -->  syncPublicHomeInstructorRating --
 
 Номер в старом поле не считается согласием. Автоматического копирования нет, прежние номера не удаляются. Фактический перенос — только после отдельного разрешения.
 
-1. Предпочтительно: тренеры публикуют номер сами, данные не переносятся.
-2. Иначе владелец собирает подтверждения в файл вне репозитория: `[{ "instructorId", "publish": true, "numberEndsWith": "1234", "confirmedBy", "confirmedAt": "ГГГГ-ММ-ДД" }]`.
+**Решение владельца, 22.12.2026:** личные номера автоматически не переносятся. Тренер публикует номер сам или подтверждает его публикацию.
+
+1. Тренер публикует номер в своём кабинете, данные не переносятся.
+2. Тренер подтвердил публикацию: номер вводит администратор в карточке тренера. Для большого числа тренеров владелец может собрать подтверждения в файл вне репозитория: `[{ "instructorId", "publish": true, "numberEndsWith": "1234", "confirmedBy", "confirmedAt": "ГГГГ-ММ-ДД" }]`.
 
 ```powershell
 npm run public-instructor-phones -- --project ski-school-staging
@@ -233,7 +235,7 @@ Staging, 21–22.12.2026, по 20 загрузок на сценарий. Вре
 | 7 | `npm run deploy:rules:staging` | гость читает только `home` и детали | PASS после распространения за 1–2 минуты: список деталей, состояние, запись и прямой `get` тренера — 403 |
 | 8 | Hosting с `VITE_PUBLIC_HOME_READ_MODEL=true` только в сборке Staging | в сети гостя нет трёх прежних запросов | PASS, provenance совпадает |
 | 9 | Security smoke | список и запись запрещены; вошедший, тренер, TestActor получают отказ на проекции; TEST-данных нет | Гость — PASS; TEST-рейтинг в проекцию не попал. Отказ вошедшему проверен тестами Rules в CI, на Staging — нет |
-| 10 | Functional smoke | каталог, детали, запись, отмена, отзывы, вход и выход, кабинеты, TEST; скрыть и вернуть курс, изменить цену и места; опубликовать, сменить и удалить номер тренера, сменить личный номер | Частично: каталог, кабинеты ученика и тренера, админка; название, цена и места курса, тренер, рейтинг; номер опубликован и удалён тренером и администратором, личный номер не попал в проекцию. Запись, отмена, скрытие курса и кабинет родителя на Staging не выполнялись — без денежных операций, покрыты CI |
+| 10 | Functional smoke | каталог, детали, запись, отмена, отзывы, вход и выход, кабинеты, TEST; скрыть и вернуть курс, изменить цену и места; опубликовать, сменить и удалить номер тренера, сменить личный номер | Частично: каталог, кабинеты ученика и тренера, админка; название, цена и места курса, тренер, рейтинг; номер опубликован и удалён тренером и администратором, личный номер не попал в проекцию; скрытие курса в админке — 15,1 с до исчезновения, возврат — 6,7 с. Запись, отмена, кабинет родителя на Staging не выполнялись — без денежных операций, покрыты CI |
 | 11 | Производительность | таблица ниже | 2 цели из 5 не достигнуты, раздел 9 |
 | 12 | Откат на практике | `disable --apply`: каталог работает через callable без выпуска; `enable --apply` возвращает проекцию | PASS, раздел 11 |
 
@@ -266,16 +268,150 @@ Staging, 21–22.12.2026, по 20 загрузок на сценарий. Вре
 
 **Проверено на Staging 22.12.2026.** `disable --apply` удалил 6 документов; каталог сразу перешёл на callable, по 3 вызова на загрузку. В ответах callable ключа `phoneNumber` нет, удалённый публичный номер — пустая строка. `enable --apply` вернул проекцию, второй план без отличий. Functions и Rules не откатывались: прежние версии снова раскрыли бы прежний номер.
 
-## 12. Готовность Production
+## 12. Выпуск Production
 
-**Не выпускалось.** Staging принят, отклонение по скорости из раздела 9 принято владельцем. Нужно отдельное разрешение на Production. Переход сам подтверждает новый триггер с повтором доставки и выдаёт `run.invoker`, то есть делает то, что на Staging пришлось выполнять вручную.
+**READY_FOR_PRODUCTION.** Ничего не выпускалось. Все записи в Production выполняет владелец в своём терминале после отдельного разрешения; фразы подтверждения агент ввести не может.
 
-1. Слияние в `main`, CI.
-2. Переход 67 → 69 при выключенной публикации, затем обычный выпуск Functions.
-3. Политики мониторинга из раздела 6.
-4. `enable --apply` как первая управляемая сборка, проверка документов.
-5. Rules, затем Hosting с флагом. Перед ним решение о номерах тренеров: иначе кнопка звонка исчезнет у всех.
-6. Наблюдение 24 часа.
+### Диагностика Production, 22.12.2026, только чтение
+
+| | Значение |
+| --- | --- |
+| Functions, сервисы Cloud Run | 67 и 67, все `ACTIVE`; двух новых нет |
+| Eventarc `eur3` | 14 триггеров, все от runtime |
+| Scheduler | 7 задач `ENABLED`, OIDC от runtime |
+| IAM | на сервисах `run.invoker` только у runtime; проектного `run.invoker` нет. Роли runtime в проекте: `CarveRuntimeAuth`, `datastore.user`, `eventarc.eventReceiver` |
+| Публикация | `public_read_model_state/home` и `home` нет. Отсутствие документа означает «публиковать», поэтому этап 1 обязателен |
+| Будущая проекция (`public-home plan`) | 2 курса из 8 (6 не публичные), 2 тренера из 3 (1 TEST), `home` 3,8 КБ, детали до 8,4 КБ, нарушений LIVE/TEST нет |
+| Тренеры LIVE | 2; у обоих только прежний номер, публичного нет. Оба потеряют кнопку звонка до публикации |
+| Без цены в тенге | 0, из каталога никто не исчезнет |
+| Привязка тренеров к аккаунтам | 3 аккаунта с `instructorId`: тренеры могут опубликовать номер сами |
+| `deploy:prod:plan -- --transition ca-perf-02` на `6ed8d9d2` | `READY`: 2 `CREATE`, 0 `PATCH`, 67 `SKIP`. Риск CRITICAL из-за файла переноса номеров: фраза `MIGRATION` подтверждает только наличие кода, раннер перенос не запускает |
+| `deploy:prod:plan` | `BLOCKED` с командой перехода; после него: Functions 67 `PATCH`, Firestore Rules и Hosting `DEPLOY` |
+
+### Окно выпуска
+
+Этапы 3–7 выполняются в одно окно, около полутора часов. С этапа 4 прежняя кнопка звонка пропадает, а опубликовать номер можно только в новом клиенте после этапа 7. Тренеров предупредить заранее. От merge до конца этапа 7 других выпусков не делать и не запускать широкий `deploy:prod`: он попытался бы выпустить Rules и Hosting раньше Functions.
+
+### Этапы
+
+**0. Подготовка.** Merge PR в `main` по отдельному разрешению, CI merge-коммита успешен. Чистый checkout:
+
+```powershell
+git fetch origin
+git switch main
+git pull --ff-only
+git status --short
+```
+
+Проверка: `HEAD` — merge-коммит, `git status --short` пуст, `gcloud` и `firebase` вошли под владельцем.
+
+**1. Выключить публикацию** (фраза подтверждения):
+
+```powershell
+npm run public-home -- disable --project ski-school-8f3ca --apply
+npm run public-home -- plan --project ski-school-8f3ca
+```
+
+Проверка: во втором отчёте `enabled: false`, `publishedRevision: null`.
+
+**2. План перехода:**
+
+```powershell
+npm run deploy:prod:plan -- --transition ca-perf-02
+```
+
+Проверка: `READY`, ровно 2 `CREATE`, 0 `PATCH`, 67 `SKIP`.
+
+**3. Переход** (фразы `DEPLOY`, `CREATE 2 FUNCTIONS ca-perf-02`, `MIGRATION`):
+
+```powershell
+npm run deploy:functions:prod -- --transition ca-perf-02
+```
+
+Проверки только чтением:
+
+```powershell
+(gcloud functions list --project ski-school-8f3ca --filter="state=ACTIVE" --format="value(name)" | Measure-Object -Line).Lines
+gcloud scheduler jobs describe firebase-schedule-scheduledReconcilePublicHome-us-central1 --project ski-school-8f3ca --location us-central1 --format="value(state,schedule,httpTarget.oidcToken.serviceAccountEmail)"
+gcloud eventarc triggers list --project ski-school-8f3ca --location eur3 --filter="name~syncpublichome" --format="value(name,serviceAccount)"
+gcloud run services get-iam-policy scheduledreconcilepublichome --project ski-school-8f3ca --region us-central1
+gcloud run services get-iam-policy syncpublichomeinstructorrating --project ski-school-8f3ca --region us-central1
+```
+
+Ожидается: 69; `ENABLED`, `every 30 minutes`, runtime; один триггер от runtime; на каждом сервисе только `roles/run.invoker` для runtime. Через 30 минут в журнале (команда ниже) сверка с результатом `disabled`, документа `home` нет.
+
+**4. Обычный выпуск Functions** (фраза `DEPLOY`):
+
+```powershell
+npm run deploy:prod:plan
+npm run deploy:functions:prod
+```
+
+Проверка: в плане 67 `PATCH`, 0 `CREATE`; после выпуска раннер сверяет SHA всех 69. Гостевая главная работает через callable. Публикация всё ещё выключена.
+
+**5. Включить проекцию** (фраза подтверждения):
+
+```powershell
+npm run public-home -- plan --project ski-school-8f3ca
+npm run public-home -- enable --project ski-school-8f3ca --apply
+npm run public-home -- plan --project ski-school-8f3ca
+```
+
+Проверка: первый план — 2 курса, 2 тренера, `scopeViolations` пуст; после `enable` — `published`; второй план — `homeChanged: false`.
+
+**6. Rules** (фраза `DEPLOY`):
+
+```powershell
+npm run deploy:rules:prod
+```
+
+Проверка через 2 минуты, без входа:
+
+```powershell
+$key = (Select-String '^VITE_FIREBASE_API_KEY=' .env).Line.Split('=', 2)[1].Trim('"')
+$base = 'https://firestore.googleapis.com/v1/projects/ski-school-8f3ca/databases/(default)/documents'
+foreach ($path in 'public_read_models/home', 'public_read_models/home/course_details', 'public_read_model_state/home') { "$path " + (curl.exe -s -o NUL -w '%{http_code}' "$base/${path}?key=$key") }
+```
+
+Ожидается: `home` — 200, список деталей и состояние — 403.
+
+**7. Hosting с флагом** (фраза `DEPLOY`):
+
+```powershell
+$env:VITE_PUBLIC_HOME_READ_MODEL = 'true'
+npm run deploy:hosting:prod
+Remove-Item Env:VITE_PUBLIC_HOME_READ_MODEL
+```
+
+Сборка Production берёт окружение процесса (`npm run build:prod`). Раннер проверяет оба сайта и `carve.academy`. Проверка в окне инкогнито на `carve.academy`: в сети нет `queryCourseCatalogReadModels`, `queryScopedClientDocuments`, `queryInstructorReviewReadModels`, есть один запрос `Listen`. **Флаг не хранится в репозитории:** следующий выпуск Hosting без переменной вернёт гостей на callable. Это безопасно, но медленнее. Решение владельца: задавать переменную при каждом выпуске или закрепить флаг отдельным PR с `.env.production`.
+
+**8. Номера тренеров.** Тренеры публикуют номер в кабинете («Телефон для клиентов») или подтверждают публикацию, тогда номер вводит администратор в карточке тренера. Проверка: кнопка звонка у клиента вернулась; в проекции есть `publicPhoneNumber` только у опубликовавших.
+
+**9. Наблюдение 24 часа.** Раннер наблюдает 15 минут после этапов 3, 4 и 6. Дальше:
+
+```powershell
+gcloud logging read 'jsonPayload.job="publicHomeProjection"' --project ski-school-8f3ca --freshness=2h --limit 20 --format="value(timestamp,jsonPayload.eventSource,jsonPayload.result,jsonPayload.lagMs)"
+gcloud logging read 'jsonPayload.job="publicHomeProjection" AND (jsonPayload.result="failed" OR jsonPayload.result="withdrawn" OR jsonPayload.nearLimit=true)' --project ski-school-8f3ca --freshness=24h --limit 20 --format="value(timestamp,jsonPayload.eventSource,jsonPayload.result,jsonPayload.code)"
+gcloud logging read '(resource.labels.service_name="syncpublichomeinstructorrating" OR resource.labels.service_name="scheduledreconcilepublichome") AND httpRequest.status>=400' --project ski-school-8f3ca --freshness=24h --limit 20 --format="value(timestamp,resource.labels.service_name,httpRequest.status)"
+```
+
+Ожидается: сверка каждые 30 минут с `published` или `unchanged`; второго и третьего запроса — пусто. Политики тревог из раздела 6 в облаке не созданы; их создание — изменение Production, только по отдельному разрешению.
+
+**10. После выпуска.** Отдельным изменением установить `pending = null` в `productionTransition.cjs` ([CA-OPS-01, раздел 13](../operations/ca-ops-01-production-release.md#порядок), шаг 7).
+
+### Откат по этапам
+
+| Этап | Сбой | Действие | Личные номера |
+| --- | --- | --- | --- |
+| 1–2 | — | ничего не изменено, кроме состояния `enabled: false` | не раскрываются |
+| 3 | переход прерван | [CA-OPS-01, раздел 13](../operations/ca-ops-01-production-release.md#частично-выполненный-переход); удаление новых Functions — отдельная санкция | не раскрываются |
+| 4 | ошибки Functions | `npm run deploy:prod:rollback`: прежние ревизии | **вернётся** прежнее раскрытие номера гостю, как до выпуска. Только при серьёзной регрессии |
+| 5 | неверные данные | `npm run public-home -- disable --project ski-school-8f3ca --apply`; клиенты сразу переходят на callable | не раскрываются |
+| 6 | ошибки Rules | сначала `disable`; откат Rules — `deploy:prod:rollback` | откат Rules **вернёт** прямое чтение прежнего номера |
+| 7 | ошибки клиента | `deploy:prod:rollback` для Hosting или Hosting без флага | не раскрываются |
+| 8 | номер опубликован ошибочно | очистить поле в кабинете или карточке | — |
+
+Предпочтительный откат при любой проблеме проекции — `disable --apply`: без выпуска и без раскрытия номеров.
 
 ## 13. Ограничения
 
@@ -288,4 +424,4 @@ Staging, 21–22.12.2026, по 20 загрузок на сценарий. Вре
 - Переход 67 → 69 проверен только с подменённым API.
 - Выпуск Functions на Staging не подтверждает новый триггер с повтором и не выдаёт `run.invoker` сервису Eventarc. Следующему новому триггеру на Staging понадобятся те же ручные шаги.
 - Удалённый номер хранится пустой строкой; проекция его опускает, запасной путь отдаёт пустое поле.
-- Сколько тренеров потеряют кнопку звонка до публикации номера, неизвестно: Production не читался.
+- В Production кнопку звонка до публикации номера потеряют оба LIVE-тренера (чтение 22.12.2026).

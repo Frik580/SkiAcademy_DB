@@ -124,7 +124,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ## 13. Переход парка 67 → 69 (CA-PERF-02)
 
-Статус: код и тесты готовы, в Production **не выполнялся**. Запуск — только по отдельному разрешению владельца.
+Статус: **READY_FOR_PRODUCTION**, в Production **не выполнялся**. Read-only план на реальном Production 22.12.2026 (`6ed8d9d2`): `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP`. Запуск — только по отдельному разрешению владельца. Полный план выпуска с проверками и откатом — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production).
 
 ### Почему обычный выпуск останавливается
 
@@ -184,7 +184,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
    npm run deploy:prod:plan -- --transition ca-perf-02
    ```
 
-3. Выполнить переход. Фразы: `DEPLOY`, `CREATE 2 FUNCTIONS ca-perf-02` и, если в кандидате есть файлы миграций, `MIGRATION`.
+3. Выполнить переход. Фразы: `DEPLOY`, `CREATE 2 FUNCTIONS ca-perf-02` и `MIGRATION`: в кандидате есть код переноса номеров, сам перенос раннер не запускает.
 
    ```powershell
    npm run deploy:functions:prod -- --transition ca-perf-02

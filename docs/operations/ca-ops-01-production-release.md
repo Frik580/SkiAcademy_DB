@@ -213,6 +213,15 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 Команда необратима для этих двух Functions и обходит runner, поэтому нужна отдельная явная санкция владельца. Она удаляет их сервисы, задачу и триггер. Данных в них нет. После неё проверить, что задача и триггер исчезли, а Functions снова 67.
 
+### Проверка на Staging
+
+21–22.12.2026, коммит `e66b9500`, выпуск Staging (не этот переход): 67 → 69, триггеров 14 → 15, задач 7 → 8. Подтвердились две особенности Firebase CLI, которые переход закрывает сам:
+
+- Новый триггер с повтором доставки CLI создаёт только после подтверждения. Переход подтверждает его, лишь если это ровно триггер из `productionTransition.cjs`; общий `--force` не используется.
+- Сервису задачи по расписанию CLI выдаёт `run.invoker` для runtime, сервису Eventarc — нет. На Staging право выдано вручную по разрешению владельца, в Production его выдаёт шаг 3.
+
+Фактические учётные записи: задача — OIDC от runtime, триггер — от runtime; на обоих сервисах `run.invoker` только у runtime. Ошибок и ответов 403 после выдачи права нет.
+
 ### Чего тесты не доказывают
 
-Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Реальный ответ Production, URL нового сервиса из manifest и время создания триггера — `NOT VERIFIED`. Если фактический URL отличается от manifest, проверка после создания остановит выпуск: это случай «переход не завершён».
+Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Реальный ответ Production, URL нового сервиса из manifest и время создания триггера — `NOT VERIFIED`; Staging подтвердил только поведение Firebase CLI, не сам переход. Если фактический URL отличается от manifest, проверка после создания остановит выпуск: это случай «переход не завершён».

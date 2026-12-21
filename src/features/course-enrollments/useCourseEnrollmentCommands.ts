@@ -58,6 +58,16 @@ async function refetchPublicCourseCatalog(courseId?: string): Promise<void> {
     useAuthStore.getState().authGeneration !== authGeneration ||
     useCourseEnrollmentStore.getState().catalogRequestGeneration !== catalogRequestGeneration
   ) return;
+  if (courseId && !catalogResult.items.some((item) => item.courseId === courseId)) {
+    // The server no longer offers this course: a merge would keep the stale card.
+    useCourseEnrollmentStore.setState((state) => ({
+      catalogRecords: state.catalogRecords.filter((item) => item.courseId !== courseId),
+      catalogByCourseId: new Map(
+        [...state.catalogByCourseId].filter(([id]) => id !== courseId)
+      ),
+    }));
+    return;
+  }
   const mergedCatalog = mergeCatalogRecords(
     useCourseEnrollmentStore.getState().catalogByCourseId,
     catalogResult.items

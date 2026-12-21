@@ -337,9 +337,15 @@ export function AdminInstructorDetail({
 
       {!profileEditing ? (
         <dl className="space-y-1 type-caption">
+          {detail.publicPhoneNumber ? (
+            <div>
+              <dt className="type-caption uppercase text-[var(--ink-dim)]">{text.publicPhone}</dt>
+              <dd>{detail.publicPhoneNumber}</dd>
+            </div>
+          ) : null}
           {detail.phoneNumber ? (
             <div>
-              <dt className="type-caption uppercase text-[var(--ink-dim)]">{text.phone}</dt>
+              <dt className="type-caption uppercase text-[var(--ink-dim)]">{text.privatePhone}</dt>
               <dd>{detail.phoneNumber}</dd>
             </div>
           ) : null}

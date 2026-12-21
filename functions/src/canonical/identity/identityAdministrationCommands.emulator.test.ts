@@ -473,8 +473,9 @@ describe.skipIf(!runsOnFirestoreEmulator)('identity administration Firestore emu
       displayName: 'Emulator Self',
       phoneNumber: '+77016666666',
     });
+    // The private phone never reaches the instructor catalog.
     expect((await firestore.collection('instructors').doc(instructorId).get()).data()).toMatchObject({
-      phoneNumber: '+77016666666',
+      phoneNumber: '+77010000000',
       revision: 2,
     });
     expect(

@@ -4,7 +4,7 @@ import {
   resolveBookingCoachPhone,
   resolveInstructorPhone,
 } from '../../src/features/student-cabinet/components/student/coachUtils';
-import { Booking, Course, UserProfile } from '../../src/types';
+import { Booking, Course, Instructor, UserProfile } from '../../src/types';
 
 const usersList: UserProfile[] = [
   {
@@ -47,6 +47,15 @@ const lesson = (overrides: Partial<Booking>): Booking => ({
 describe('coach phone helpers', () => {
   it('resolves instructor phone from linked user profile', () => {
     expect(resolveInstructorPhone('ins-1', usersList)).toBe('+7 999 111-22-33');
+  });
+
+  it('prefers the published phone of the instructor', () => {
+    const instructors = [
+      { id: 'ins-1', publicPhoneNumber: '+7 701 111 22 33' },
+      { id: 'ins-3', phoneNumber: '+7 700 000 00 00' },
+    ] as unknown as Instructor[];
+    expect(resolveInstructorPhone('ins-1', usersList, instructors)).toBe('+7 701 111 22 33');
+    expect(resolveInstructorPhone('ins-3', [], instructors)).toBeUndefined();
   });
 
   it('resolves course coach phone from course instructor ids', () => {

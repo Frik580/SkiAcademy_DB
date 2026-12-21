@@ -222,6 +222,28 @@ describe('AdminInstructorDirectory canonical identity UX', () => {
     expect(mockSetSearchParams).toHaveBeenCalled();
   });
 
+  it('sends the published phone only when it was edited and can remove it', async () => {
+    mockReads.instructorDetail = instructorDetail({
+      phoneNumber: '+7 700 000 00 00',
+      publicPhoneNumber: '+7 701 111 22 33',
+    });
+    render(<AdminInstructorDirectory adminAccountId={adminId} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    const save = () =>
+      act(async () => {
+        fireEvent.click(screen.getByRole('button', { name: 'Save profile' }));
+      });
+    await save();
+    expect(mockExecute.mock.lastCall?.[1]).not.toHaveProperty('publicPhoneNumber');
+    expect(mockExecute.mock.lastCall?.[1]).not.toHaveProperty('phoneNumber');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit profile' }));
+    fireEvent.change(screen.getByLabelText('Phone shown to clients'), { target: { value: '' } });
+    await save();
+    expect(mockExecute.mock.lastCall?.[1]).toMatchObject({ publicPhoneNumber: '' });
+  });
+
   it('sends expectedRevision 0 when saving a profile whose detail revision is 0', async () => {
     mockReads.instructorDetail = {
       ...instructorRow({

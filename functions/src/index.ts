@@ -66,6 +66,11 @@ import { createQueryParticipantAchievementsReadModelsHandler } from './canonical
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable';
 import { createQueryTestSessionReadModelsHandler } from './canonical/readModels/queryTestSessionReadModelsCallable';
 import { createExecuteTestSessionLifecycleHandler } from './canonical/testSessions/executeTestSessionLifecycleCallable';
+import type { PublicHomeEventSource } from './canonical/publicHome/publicHomePublisher';
+import {
+  handlePublicHomeSourceEvent,
+  reconcilePublicHome,
+} from './canonical/publicHome/publicHomeEvents';
 import { runScheduledGuestConfirmationReconciliation } from './canonical/guestConfirmation/guestConfirmationScheduler';
 import { syncGuestConfirmationWrite } from './canonical/guestConfirmation/guestConfirmationWork';
 import { sweepExpiredGuestLessonReservations } from './canonical/bookings/guestLessonReservationExpirySweep';
@@ -156,7 +161,9 @@ export const mutateChatMessage = onCall(
 
 // Only an invalidation signal is projected; document/identity authority stays in
 // the existing collections and is rechecked by queryScopedClientDocuments.
-const clientSignal = (collection: string) =>
+// The public home rebuild runs strictly after the signal: its failure retries the
+// event with the same id and can never lose or reorder an invalidation.
+const clientSignal = (collection: string, publicHomeSource?: PublicHomeEventSource) =>
   onDocumentWritten(
     {
       ...stagingHttpCanaryRuntime,
@@ -167,21 +174,55 @@ const clientSignal = (collection: string) =>
       cpu: 1,
       retry: true,
     },
-    (event) =>
-      invalidateScopedClientDocuments(
+    async (event) => {
+      await invalidateScopedClientDocuments(
         getAdminFirestore(),
         collection,
         event.data?.before.data(),
         event.data?.after.data(),
         event.id
-      )
+      );
+      if (publicHomeSource) {
+        await handlePublicHomeSourceEvent(getAdminFirestore(), publicHomeSource, event);
+      }
+    }
   );
-export const syncClientInstructorSignal = clientSignal(PUBLIC_CLIENT_COLLECTIONS[0]);
-export const syncClientCourseSignal = clientSignal(PUBLIC_CLIENT_COLLECTIONS[1]);
-export const syncClientCourseContentSignal = clientSignal(PUBLIC_CLIENT_COLLECTIONS[2]);
+export const syncClientInstructorSignal = clientSignal(PUBLIC_CLIENT_COLLECTIONS[0], 'instructors');
+export const syncClientCourseSignal = clientSignal(PUBLIC_CLIENT_COLLECTIONS[1], 'courses');
+export const syncClientCourseContentSignal = clientSignal(
+  PUBLIC_CLIENT_COLLECTIONS[2],
+  'course_catalog_content'
+);
 export const syncClientUserSignal = clientSignal(PRIVATE_CLIENT_COLLECTIONS[0]);
 export const syncClientNotificationSignal = clientSignal(PRIVATE_CLIENT_COLLECTIONS[2]);
 export const syncClientActivitySignal = clientSignal(PRIVATE_CLIENT_COLLECTIONS[3]);
+
+/** Ratings have no client signal of their own, so the public home needs this trigger. */
+export const syncPublicHomeInstructorRating = onDocumentWritten(
+  {
+    ...stagingHttpCanaryRuntime,
+    document: 'instructor_rating_summaries/{id}',
+    region: 'us-central1',
+    maxInstances: 10,
+    memory: '256MiB',
+    cpu: 1,
+    retry: true,
+  },
+  (event) => handlePublicHomeSourceEvent(getAdminFirestore(), 'instructor_rating_summaries', event)
+);
+
+/** Repairs lost events, direct edits of subcollections and restored data. */
+export const scheduledReconcilePublicHome = onSchedule(
+  {
+    ...stagingHttpCanaryRuntime,
+    schedule: 'every 30 minutes',
+    timeZone: 'UTC',
+    cpu: 'gcf_gen1',
+    memory: '256MiB',
+    maxInstances: 1,
+  },
+  () => reconcilePublicHome(getAdminFirestore())
+);
 
 export const claimGuestProfile = onCall(
   'claimGuestProfile',

@@ -952,6 +952,12 @@ export const translations = {
       'Your account is authorized as an instructor, but no professional instructor profile has been linked to it by the administrator.',
     instructorContactAdmin: 'Contact the resort administration to assign your instructor profile.',
     instructorActiveAccount: 'Active Coach Account',
+    instructorPublicPhone: 'Phone shown to clients',
+    instructorPublicPhoneHint:
+      'Clients and site visitors can see it. The phone in your profile stays private. Leave the field empty to remove the number.',
+    instructorPublicPhoneSave: 'Save number',
+    instructorPublicPhoneSaved: 'Saved.',
+    instructorPublicPhoneError: 'The number was not saved. Check the format and try again.',
     instructorSkiSnowboardSpecialist: 'Ski & Snowboard Specialist',
     instructorSkiCoach: 'Elite Ski Coach',
     instructorSnowboardCoach: 'Elite Snowboard Coach',
@@ -1103,6 +1109,9 @@ export const translations = {
     scProfileParticipants: 'Participants',
     scProfileParticipantsSub: 'Edit personal info, avatars, and dependent participants.',
     courseCatalogLoadError: 'Could not load course availability.',
+    courseDetailsLoadError: 'Could not load the course description.',
+    courseSeatsTaken:
+      'There are not enough free seats left on this course. Nothing was charged. Please choose another course.',
     instructorCatalogueLoadError: 'Could not load instructors.',
     retry: 'Retry',
     bookingBalanceTooLow: 'Your account balance is too low. Contact the resort admin to top up.',
@@ -3707,6 +3716,12 @@ export const translations = {
       'Ваша учётная запись авторизована как инструктор, но администратор ещё не связал её с профилем профессионального инструктора.',
     instructorContactAdmin: 'Свяжитесь с администрацией курорта для привязки профиля инструктора.',
     instructorActiveAccount: 'Учётная запись инструктора',
+    instructorPublicPhone: 'Телефон для клиентов',
+    instructorPublicPhoneHint:
+      'Его видят клиенты и гости сайта. Телефон из вашего профиля остаётся личным. Чтобы убрать номер, оставьте поле пустым.',
+    instructorPublicPhoneSave: 'Сохранить номер',
+    instructorPublicPhoneSaved: 'Сохранено.',
+    instructorPublicPhoneError: 'Номер не сохранён. Проверьте формат и попробуйте ещё раз.',
     instructorSkiSnowboardSpecialist: 'Специалист по лыжам и сноуборду',
     instructorSkiCoach: 'Лыжный инструктор',
     instructorSnowboardCoach: 'Инструктор по сноуборду',
@@ -3859,6 +3874,9 @@ export const translations = {
     scProfileParticipants: 'Участники',
     scProfileParticipantsSub: 'Редактирование личных данных, аватаров и участников.',
     courseCatalogLoadError: 'Не удалось загрузить доступность курса.',
+    courseDetailsLoadError: 'Не удалось загрузить описание курса.',
+    courseSeatsTaken:
+      'На этом курсе не осталось нужного числа свободных мест. Деньги не списаны. Выберите другой курс.',
     instructorCatalogueLoadError: 'Не удалось загрузить инструкторов.',
     retry: 'Повторить',
     bookingBalanceTooLow:

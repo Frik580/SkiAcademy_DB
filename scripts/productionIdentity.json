@@ -388,6 +388,14 @@
       "timeZone": "UTC",
       "uri": "https://scheduledreconcileguestconfirmationmismatches-sl4d74zvka-uc.a.run.app/"
     },
+    "scheduledReconcilePublicHome": {
+      "profile": 6,
+      "secret": false,
+      "type": "scheduler",
+      "schedule": "every 30 minutes",
+      "timeZone": "UTC",
+      "uri": "https://scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app/"
+    },
     "scheduledResolveCourseEnrollmentOutcomes": {
       "profile": 6,
       "secret": false,
@@ -494,6 +502,13 @@
       "type": "eventarc",
       "eventType": "google.cloud.firestore.document.v1.written",
       "document": "bookings/{bookingId}"
+    },
+    "syncPublicHomeInstructorRating": {
+      "profile": 4,
+      "secret": false,
+      "type": "eventarc",
+      "eventType": "google.cloud.firestore.document.v1.written",
+      "document": "instructor_rating_summaries/{id}"
     }
   }
 }

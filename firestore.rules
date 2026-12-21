@@ -563,8 +563,9 @@ service cloud.firestore {
 
     // Instructor catalog. Review aggregates, admin catalog fields, and phone
     // are server-owned. Self instructor phone is canonical-command-only.
+    // The document also holds a private phone. Guests and clients read server projections.
     match /instructors/{instructorId} {
-      allow get: if publicLiveRead(resource == null ? null : resource.data);
+      allow get: if isAdmin() && publicLiveRead(resource == null ? null : resource.data);
       allow list: if false;
       allow create: if false;
       allow update: if false;
@@ -843,6 +844,23 @@ service cloud.firestore {
     match /client_read_runtime/test/sessions/{sessionId}/accounts/{accountId}/collections/{collectionId} {
       allow get: if isAuthenticated() && request.auth.uid == accountId && activePrincipalExists() &&
         (revenueScopeAllowed('test_' + sessionId) || (isAdmin() && get(/databases/$(database)/documents/test_sessions/$(sessionId)).data.status == 'active'));
+    }
+
+    // CA-PERF-02: server-built public home projection. Guests read single documents
+    // only. Signed-in accounts and TestActors keep their scoped callables.
+    match /public_read_models/home {
+      allow get: if !isAuthenticated();
+      allow list, write: if false;
+
+      // Details stay closed when home is removed: Firestore keeps subcollections.
+      match /course_details/{courseId} {
+        allow get: if !isAuthenticated() &&
+          exists(/databases/$(database)/documents/public_read_models/home);
+        allow list, write: if false;
+      }
+    }
+    match /public_read_model_state/{stateId} {
+      allow read, write: if false;
     }
 
     // Resort Data

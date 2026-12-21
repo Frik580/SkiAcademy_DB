@@ -152,13 +152,13 @@ export function AdminInstructorProfileEditor({
         className="block space-y-1.5 type-caption uppercase text-[var(--ink-dim)]"
         htmlFor="admin-instructor-phone"
       >
-        {text.phone}
+        {text.publicPhone}
         <input
           id="admin-instructor-phone"
-          aria-label={text.phone}
+          aria-label={text.publicPhone}
           type="tel"
-          value={draft.phoneNumber}
-          onChange={(event) => onChange({ ...draft, phoneNumber: event.target.value })}
+          value={draft.publicPhoneNumber}
+          onChange={(event) => onChange({ ...draft, publicPhoneNumber: event.target.value })}
           className="w-full border border-[var(--border)] bg-transparent px-3.5 py-2 type-body normal-case text-[var(--ink)] focus:border-[var(--ink)] focus:outline-none"
         />
       </label>

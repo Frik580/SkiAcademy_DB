@@ -9,6 +9,7 @@ const {
   jobOf,
   runtimeMember,
 } = require('./productionInitial.cjs');
+const transitions = require('./productionTransition.cjs');
 const { project, number, runtime, builder, region, functions } = manifest;
 const parent = `projects/${project}/locations/${region}`;
 const nameOf = (id) => `${parent}/functions/${id}`;
@@ -120,6 +121,8 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
   const selective = approval.scope === 'release';
   const required = ids.filter((id) => operations[id] !== 'SKIP');
   const initial = approval.mode === 'initial';
+  const transition = approval.transition;
+  if (transition) transitions.validateTransition(approval, check);
   const attempted = new Set();
   const cliInvokers = new Set();
   const cliJobs = new Set();
@@ -127,6 +130,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
   let upload;
   const sent = new Set();
   let finishInitial;
+  let finishTransition;
   let identities;
   let secretVerified = false;
   const expectedSecret = { [manifest.secret.secret]: [runtime] };
@@ -160,6 +164,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
     existing,
     async afterVerify() {
       if (initial) await finishInitial();
+      if (transition) await finishTransition();
     },
     endpoint(endpoint, operation) {
       const id = endpoint.id;
@@ -419,7 +424,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
       };
       const build = require('firebase-tools/lib/deploy/functions/build');
       const backend = require('firebase-tools/lib/deploy/functions/backend');
-      if (initial) {
+      if (initial || transition) {
         const prompts = require('firebase-tools/lib/deploy/functions/prompts');
         const failurePolicies = prompts.promptForFailurePolicies;
         prompts.promptForFailurePolicies = (options, want, have) => {
@@ -428,7 +433,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
             .filter(
               (e) => e.eventTrigger?.retry && !have.endpoints[e.region]?.[e.id]?.eventTrigger?.retry
             );
-          const expected = manifest.initialCreates.filter(
+          const expected = (transition?.creates ?? manifest.initialCreates).filter(
             (id) => functions[id].type === 'eventarc'
           );
           check(
@@ -509,10 +514,14 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
         return { run: state, policy };
       };
       for (const [method, type, members] of [
-        ['setInvokerCreate', 'http', ['public']],
+        [
+          'setInvokerCreate',
+          transition ? 'scheduler' : 'http',
+          transition ? [runtime] : ['public'],
+        ],
         ['setInvokerUpdate', 'scheduler', [runtime]],
       ]) {
-        if (!initial && method === 'setInvokerCreate') continue;
+        if (!initial && !transition && method === 'setInvokerCreate') continue;
         const original = run[method];
         run[method] = async (target, service, invoker) => {
           const id = ids.find(
@@ -520,25 +529,48 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
               service === serviceOf(key) ||
               service === serviceOf(key).replace('projects/' + project, 'projects/' + number)
           );
-          if (!initial && functions[id]?.type !== 'scheduler') {
+          if (!initial && !transition && functions[id]?.type !== 'scheduler') {
             return original(target, service, invoker);
           }
           check(
             target === project &&
               functions[id]?.type === type &&
               attempted.has(id) &&
-              operations[id] === (type === 'http' ? 'CREATE' : 'PATCH') &&
+              operations[id] === (method === 'setInvokerCreate' ? 'CREATE' : 'PATCH') &&
               equal(invoker, members) &&
               !cliInvokers.has(id),
             'unapproved CLI invoker operation ' + service
           );
-          if (!initial) {
+          if (!initial && !transition) {
             const { run: state, policy } = await inspect(serviceOf(id));
             verifyInvoker(state, policy, runtimeMember, true, check);
           }
           cliInvokers.add(id);
         };
       }
+      // Adds one member to the freshly read policy of one service and reads it back.
+      const grantInvoker = (delta) =>
+        addInvoker(
+          delta,
+          inspect,
+          (service, policy) =>
+            request.call(admin, {
+              method: 'POST',
+              path: '/' + service + ':setIamPolicy',
+              body: { policy, updateMask: 'bindings,etag' },
+            }),
+          check,
+          active
+        );
+      finishTransition = async () => {
+        check(
+          transition.creates.every(
+            (id) => attempted.has(id) && (functions[id].type !== 'scheduler' || cliInvokers.has(id))
+          ),
+          'incomplete managed CLI operations'
+        );
+        for (const id of transition.creates) await grantInvoker(transition.invokers[id]);
+      };
       if (!initial) return;
       const jobs = new Client({
         urlPrefix: 'https://cloudscheduler.googleapis.com',
@@ -585,19 +617,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
         for (const id of [...manifest.initialCreates].sort(
           (a, b) => Number(functions[a].type === 'http') - Number(functions[b].type === 'http')
         )) {
-          const delta = approval.invokers[id];
-          await addInvoker(
-            delta,
-            inspect,
-            (service, policy) =>
-              request.call(admin, {
-                method: 'POST',
-                path: '/' + service + ':setIamPolicy',
-                body: { policy, updateMask: 'bindings,etag' },
-              }),
-            check,
-            active
-          );
+          await grantInvoker(approval.invokers[id]);
         }
       };
     },

@@ -40,7 +40,7 @@ function optionalString(value: unknown, max: number): string | undefined {
   return trimmed;
 }
 
-function toCatalogueItem(
+export function toBookingInstructorCatalogueItem(
   instructorId: string,
   data: Record<string, unknown>
 ): BookingInstructorCatalogueItem | undefined {
@@ -82,7 +82,8 @@ function toCatalogueItem(
   const bioRu = optionalString(data.bioRu, 4000);
   const bioEn = optionalString(data.bioEn, 4000);
   const avatarUrl = optionalString(data.avatarUrl, 2000);
-  const phoneNumber = optionalString(data.phoneNumber, 40);
+  // Only the published number. `phoneNumber` may be the instructor's private one.
+  const publicPhoneNumber = optionalString(data.publicPhoneNumber, 40);
 
   const parsed = BookingInstructorCatalogueItemSchema.safeParse({
     instructorId: parsedId.data,
@@ -97,7 +98,7 @@ function toCatalogueItem(
     ...(avatarUrl ? { avatarUrl } : {}),
     ...(pricePerHour !== undefined ? { pricePerHour } : {}),
     ...(pricePerHourKZT !== undefined ? { pricePerHourKZT } : {}),
-    ...(phoneNumber ? { phoneNumber } : {}),
+    ...(publicPhoneNumber ? { publicPhoneNumber } : {}),
   });
   return parsed.success ? parsed.data : undefined;
 }
@@ -116,7 +117,7 @@ export async function queryBookingInstructorCatalogueReadModels(
   for (const document of snapshot.docs) {
     const data = document.data() as Record<string, unknown>;
     if (!bookingInstructorMatchesCatalogueScope(readScope, data)) continue;
-    const item = toCatalogueItem(document.id, data);
+    const item = toBookingInstructorCatalogueItem(document.id, data);
     if (item) items.push(item);
   }
   items.sort(

@@ -32,6 +32,11 @@ export interface BookingsState {
   loadMoreBookings: () => void;
   resetBookingsPagination: () => void;
   setInstructors: (instructors: Instructor[]) => void;
+  /** Instructors and their ratings from one source: no separate rating request follows. */
+  setRatedInstructors: (
+    instructors: Instructor[],
+    ratingSummaries: Record<string, InstructorRatingSummaryReadModel>
+  ) => void;
   retryInstructorCatalogue: () => void;
   setCanonicalReviewData: (data: {
     reviews: InstructorReviewReadModel[];
@@ -120,6 +125,8 @@ export const useBookingsStore = create<BookingsState>((set) => ({
       instructors: applyCanonicalRatings(instructors, state.ratingSummaries),
       reviewSyncRequest: state.reviewSyncRequest + 1,
     })),
+  setRatedInstructors: (instructors, ratingSummaries) =>
+    set({ instructors: applyCanonicalRatings(instructors, ratingSummaries), ratingSummaries }),
   retryInstructorCatalogue: () =>
     set((state) => ({
       instructorCatalogueStatus: 'loading',

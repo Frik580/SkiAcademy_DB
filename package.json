@@ -39,6 +39,8 @@
     "staging:reset": "npm run build:functions && node functions/lib/staging/stagingFixturesCli.js reset --project ski-school-staging",
     "staging:grant-owner": "npm run build:functions && node functions/lib/staging/stagingOwnerCli.js --project ski-school-staging",
     "staging:export-config": "npm run build:functions && node functions/lib/staging/configPromotionCli.js export --project ski-school-staging",
+    "public-home": "npm run build:functions && node functions/lib/canonical/publicHome/publicHomeCli.js",
+    "public-instructor-phones": "npm run build:functions && node functions/lib/canonical/identity/publicInstructorPhoneCli.js",
     "prod:promote-config": "npm run build:functions && node functions/lib/staging/configPromotionCli.js promote --project ski-school-8f3ca",
     "deploy:prod:full": "node --use-system-ca scripts/productionDeploy.mjs full",
     "deploy:prod:complete": "node --use-system-ca scripts/productionDeploy.mjs complete",

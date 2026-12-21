@@ -76,7 +76,7 @@ export type AdminIdentityAttempt =
       readonly bioRu?: string;
       readonly bioEn?: string;
       readonly avatarUrl?: string;
-      readonly phoneNumber?: string;
+      readonly publicPhoneNumber?: string;
     })
   | (AdminIdentityCommandBase & {
       readonly kind:
@@ -93,7 +93,7 @@ export type AdminIdentityAttempt =
       readonly bioRu?: string;
       readonly bioEn?: string;
       readonly avatarUrl?: string;
-      readonly phoneNumber?: string;
+      readonly publicPhoneNumber?: string;
     })
   | (AdminIdentityCommandBase & {
       readonly kind: 'link_account_instructor_catalog' | 'unlink_account_instructor_catalog';

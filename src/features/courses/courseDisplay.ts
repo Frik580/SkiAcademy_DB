@@ -2,7 +2,7 @@ import { CourseCatalogContentSchema } from '@ski-academy/shared-domain/canonical
 import { CourseDocumentSchema } from '@ski-academy/shared-domain/entities';
 import type { Course } from '../../types';
 
-const DEFAULT_COURSE_IMAGE =
+export const DEFAULT_COURSE_IMAGE =
   'https://images.unsplash.com/photo-1551698618-1ffdfe1d9772?auto=format&fit=crop&q=80&w=800';
 
 function parseCanonicalAggregateFields(fields: Record<string, unknown>): {

@@ -39,7 +39,7 @@ async function loadInstructorReviewPage(instructorId: string) {
   return page;
 }
 
-export const useBookingsSync = () => {
+export const useBookingsSync = (publicHomeOwnsCatalogue = false) => {
   const { catalogueScope, shouldSyncReviews } = useDataSyncScope();
   const firebaseUser = useAuthStore((s) => s.firebaseUser);
   const authGeneration = useAuthStore((s) => s.authGeneration);
@@ -93,6 +93,9 @@ export const useBookingsSync = () => {
         unsubscribe();
       };
     }
+
+    // The public home projection already delivers instructors and ratings.
+    if (publicHomeOwnsCatalogue) return;
 
     useBookingsStore.setState({ instructorCatalogueStatus: 'loading' });
     if (firebaseUserId) {
@@ -149,6 +152,7 @@ export const useBookingsSync = () => {
     catalogueInstructorId,
     catalogueScope,
     firebaseUserId,
+    publicHomeOwnsCatalogue,
     retryNonce,
   ]);
 
@@ -165,7 +169,7 @@ export const useBookingsSync = () => {
           BookingIdSchema.parse(booking.bookingId)
         );
         const requests = [
-          ...(catalogueInstructorIds.length > 0
+          ...(catalogueInstructorIds.length > 0 && !publicHomeOwnsCatalogue
             ? [queryPublicInstructorRatingSummaries(catalogueInstructorIds)]
             : []),
           ...(shouldSyncReviews && firebaseUserId
@@ -222,7 +226,12 @@ export const useBookingsSync = () => {
         );
         useBookingsStore.getState().setCanonicalReviewData({
           summaries: [
-            ...new Map(summaries.map((summary) => [summary.instructorId, summary])).values(),
+            ...new Map(
+              [
+                ...(publicHomeOwnsCatalogue ? Object.values(previousState.ratingSummaries) : []),
+                ...summaries,
+              ].map((summary) => [summary.instructorId, summary])
+            ).values(),
           ],
           reviews: [...new Map(reviews.map((review) => [review.reviewId, review])).values()],
           bookingStates: hasAccountReviewPayload
@@ -248,6 +257,7 @@ export const useBookingsSync = () => {
     firebaseUserId,
     instructorId,
     lessonBookingItems,
+    publicHomeOwnsCatalogue,
     reviewSyncRequest,
     reviewsInstructorId,
     shouldSyncReviews,

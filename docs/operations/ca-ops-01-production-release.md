@@ -72,7 +72,7 @@ Guard: новый scope `release`. Firebase CLI получает `--only functio
 | `rollback` | цели отката из baseline; baseline revisions целевых Functions `Ready`, rulesets сохранены |
 | `iam` | метод `automated-iam-check`: обязательные project- и scoped-bindings runtime/builder/service agents, отсутствие deny policy, `actAs` deploy-принципала через `testIamPermissions`; etag сверяется со snapshot |
 | `isolation` | fingerprint каждой `SKIP`-Function с чужим SHA |
-| `newFunctionsRollback` | для CREATE: автоматического отката нет, подтверждается фразой `CREATE` |
+| `newFunctionsRollback` | для CREATE: автоматического отката нет, подтверждается фразой `CREATE <n> FUNCTIONS <id>`; там же результат проверки выключателя публикации |
 
 Approval: TTL 60 мин с момента подтверждения, привязка к SHA, проекту, baseline (включая digest плана), операциям, фазам и подтверждению. Bundle лежит в `~/.carve-release/ski-school-8f3ca/releases/<id>/`, вне репозитория. Guard перечитывает его перед каждой фазой и сравнивает с исходным.
 
@@ -85,7 +85,7 @@ Approval: TTL 60 мин с момента подтверждения, привя
 | Уровень | Примеры | Подтверждение |
 | --- | --- | --- |
 | STANDARD | Hosting DEPLOY/SYNC, PATCH существующих Functions | `DEPLOY` |
-| ELEVATED | Rules, новые индексы, общие входы сборки, новая eventarc-Function | `DEPLOY`; для CREATE дополнительно `CREATE` |
+| ELEVATED | Rules, новые индексы, общие входы сборки, утверждённый переход парка | `DEPLOY`; для перехода дополнительно `CREATE <n> FUNCTIONS <id>` |
 | CRITICAL | удаление индексов, миграции | `DEPLOY` + `DELETE <n> INDEXES` / `MIGRATION` |
 | CRITICAL, блокируется | IAM, удаление/переименование Functions, смена типа триггера | runner не выполняет; отдельная процедура CA-SEC |
 
@@ -108,7 +108,7 @@ Gate'ы guard'а после каждой фазы, затем: live-состоя
 ## 10. Известные ограничения
 
 - Изменения определений Scheduler/Eventarc, профилей runtime, Node и IAM по-прежнему требуют отдельного перехода guard'а: live gate сверяет live-ресурсы с манифестом кандидата до выпуска. Planner блокирует такие планы явно.
-- HTTP/callable/scheduled CREATE в normal mode заблокирован (07H-01).
+- Любой CREATE в обычном выпуске заблокирован. Единственный путь — переход из раздела 13. До CA-PERF-02 planner пропускал CREATE eventarc-Function, но такой выпуск останавливался бы уже после создания, на проверке `run.invoker`; теперь он отклоняется до записи.
 - История uniqueId service agents не переносится между выпусками: используется прежнее допустимое состояние `serviceIdentityWithoutHistoricalUniqueId` для обоих агентов.
 - Как и раньше (07H-01 §«границы доверия»), прямой Firebase CLI, gcloud или Console при достаточном IAM обходят runner.
 - Rollback не проверялся на реальном Production: в рамках задачи запись запрещена. Сценарии покрыты автоматическими тестами против эмулированного API.
@@ -121,3 +121,98 @@ Gate'ы guard'а после каждой фазы, затем: live-состоя
 ## 12. Влияние на инфраструктуру
 
 Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO. Settings — NO. Schedulers — NO. Меняется только release tooling в репозитории.
+
+## 13. Переход парка 67 → 69 (CA-PERF-02)
+
+Статус: код и тесты готовы, в Production **не выполнялся**. Запуск — только по отдельному разрешению владельца.
+
+### Почему обычный выпуск останавливается
+
+В [`productionIdentity.json`](../../scripts/productionIdentity.json) 69 Functions, в Production 67. Было три независимых отказа:
+
+1. Planner запрещает создавать Function по расписанию (`GUARD_CREATE_INVOKER`).
+2. Guard требовал полный состав парка даже для выпуска только Hosting или Rules.
+3. После создания guard проверяет, что runtime может вызывать новый приватный сервис. Firebase CLI не выдаёт это право триггеру Firestore, а дочерний процесс запрещает любую запись IAM.
+
+### Что разрешено
+
+[`productionTransition.cjs`](../../scripts/productionTransition.cjs) содержит один закреплённый переход `ca-perf-02`. Имена берутся только из этого файла, параметром их задать нельзя.
+
+| Ресурс | Точное значение |
+| --- | --- |
+| Function `scheduledReconcilePublicHome` | Gen 2, `us-central1`, profile 6 |
+| Function `syncPublicHomeInstructorRating` | Gen 2, `us-central1`, profile 4 |
+| Cloud Run | два приватных сервиса с теми же именами в нижнем регистре |
+| Scheduler | `firebase-schedule-scheduledReconcilePublicHome-us-central1`, каждые 30 минут, UTC, OIDC от runtime |
+| Eventarc | один триггер в `eur3`, `google.cloud.firestore.document.v1.written`, `instructor_rating_summaries/{id}`, с повтором доставки; создаётся вместе с Function |
+| IAM | runtime → `roles/run.invoker`, только на двух новых сервисах |
+
+Проектные роли, `allUsers`, новые учётные записи, изменение существующих Functions, Rules, Hosting и индексов в переход не входят. Проверки CI, IAM, инвентаря, identity и секретов выполняются как в обычном выпуске.
+
+Переход отклоняется до записи, если:
+
+- запрошен другой идентификатор, другая область или вместе с ним указана `--function`;
+- любая из двух Functions уже существует;
+- нужно создать ещё что-либо;
+- публикация проекции не выключена явно;
+- approval отличается от закреплённого описания хотя бы одним полем.
+
+### Поведение выпусков
+
+| Состояние Production | Hosting, Rules, индексы | Functions, `deploy:prod`, `full` |
+| --- | --- | --- |
+| Обе Functions отсутствуют (сразу после слияния) | работают отдельными командами | `BLOCKED`, в сообщении команда перехода |
+| Создана одна | остановлены: `interrupted transition` | `BLOCKED` |
+| Созданы обе, право вызова не выдано | остановлены проверкой `run.invoker` | остановлены ею же |
+| Переход завершён | работают | работают |
+
+Слияние в `main` поэтому не блокирует срочный выпуск Hosting или Rules, но до перехода нельзя выпустить исправление Functions. Если нужна возможность такого исправления, слияние и переход планируются на один день.
+
+### Порядок
+
+Все команды запускает владелец в своём терминале, на чистом checkout коммита из `main` с успешным CI.
+
+1. Выключить публикацию. Команда создаёт `public_read_model_state/home` с `enabled: false`; без этого документа первое же событие опубликовало бы каталог.
+
+   ```powershell
+   npm run public-home -- disable --project ski-school-8f3ca --apply
+   ```
+
+2. Посмотреть план. В нём должны быть ровно два `CREATE`, ноль `PATCH`.
+
+   ```powershell
+   npm run deploy:prod:plan -- --transition ca-perf-02
+   ```
+
+3. Выполнить переход. Фразы: `DEPLOY`, `CREATE 2 FUNCTIONS ca-perf-02` и, если в кандидате есть файлы миграций, `MIGRATION`.
+
+   ```powershell
+   npm run deploy:functions:prod -- --transition ca-perf-02
+   ```
+
+   Внутри: baseline → создание двух Functions, задачи и триггера → проверка сборки, revision и identity → выдача двух `run.invoker` с прежним `etag` и чтением обратно → проверка всего парка.
+
+4. Проверить: 69 Functions `ACTIVE`; задача `ENABLED`; в журнале `scheduledReconcilePublicHome` есть запуск с результатом `disabled`; документа `public_read_models/home` нет.
+5. Обычный выпуск Functions: `npm run deploy:functions:prod`. Общий код `shared-domain` изменён, поэтому план обновит все 67 прежних Functions (`PATCH`), включая три прежних сигнала. Публикация всё ещё выключена. Rules и Hosting выпускаются только после этого шага: новый клиент без новых Functions не сможет опубликовать номер тренера.
+6. Дальше по плану Production из [CA-PERF-02](../performance/ca-perf-02-implementation-and-acceptance.md).
+7. Следующим изменением в репозитории установить `pending = null`: после этого создавать Functions снова нечем, а их отсутствие снова считается нарушением состава.
+
+### Частично выполненный переход
+
+Автоматического удаления нет: guard запрещает DELETE.
+
+| Что произошло | Действие |
+| --- | --- |
+| Сбой до создания | устранить причину, `npm run deploy:prod:complete` |
+| Создана одна или обе, но переход не завершён | публикация выключена, гости ничего не замечают. Удалить созданные Functions отдельной утверждённой командой ниже, затем повторить шаги 2–4 |
+| Переход завершён, нужен отказ от проекции | оставить Functions, публикация `disable --apply`. Удалять их при коде, где они есть в manifest, нельзя: остановятся выпуски |
+
+```powershell
+npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstructorRating --region us-central1 --project ski-school-8f3ca
+```
+
+Команда необратима для этих двух Functions и обходит runner, поэтому нужна отдельная явная санкция владельца. Она удаляет их сервисы, задачу и триггер. Данных в них нет. После неё проверить, что задача и триггер исчезли, а Functions снова 67.
+
+### Чего тесты не доказывают
+
+Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Реальный ответ Production, URL нового сервиса из manifest и время создания триггера — `NOT VERIFIED`. Если фактический URL отличается от manifest, проверка после создания остановит выпуск: это случай «переход не завершён».

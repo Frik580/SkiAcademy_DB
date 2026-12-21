@@ -8,10 +8,12 @@ import { StudentSkillEvaluationModal } from '../profile/components/StudentSkillE
 import { useInstructorWorkspace } from './components/useInstructorWorkspace';
 import { InstructorNotLinked } from './components/InstructorNotLinked';
 import { InstructorDashboardHeader } from './components/InstructorDashboardHeader';
+import { InstructorPublicContact } from './components/InstructorPublicContact';
 import { InstructorBookingList } from './components/InstructorBookingList';
 import { InstructorCourseSection } from './components/InstructorCourseSection';
 import { InstructorStudents } from './components/InstructorStudents';
 import { InstructorReviews } from './components/InstructorReviews';
+import { updateOwnPublicInstructorPhone } from '../profile/profileService';
 import { useNotifications } from '../notifications';
 import { useLanguage } from '../../app/providers/LanguageContext';
 import { CreateProposalModal, useInstructorBookingCollaboration } from '../booking-collaboration';
@@ -66,6 +68,14 @@ export const InstructorWorkspace: React.FC<InstructorWorkspaceProps> = (props) =
   return (
     <div className="space-y-8 animate-fade-in">
       <InstructorDashboardHeader workspace={workspace} />
+      {workspace.linkedInstructor && (
+        <InstructorPublicContact
+          key={workspace.linkedInstructor.id}
+          value={workspace.linkedInstructor.publicPhoneNumber ?? ''}
+          onSave={(phone) => updateOwnPublicInstructorPhone(userProfile.uid, phone)}
+          t={t}
+        />
+      )}
       <InstructorCourseSection
         accountId={userProfile.uid}
         instructorId={userProfile.instructorId!}

@@ -309,7 +309,9 @@ export function AdminInstructorDirectory({ adminAccountId }: AdminInstructorDire
         : {}),
       ...localizedInstructorProfileFields(profileDraft),
       ...(profileDraft.avatarUrl.trim() ? { avatarUrl: profileDraft.avatarUrl.trim() } : {}),
-      ...(profileDraft.phoneNumber.trim() ? { phoneNumber: profileDraft.phoneNumber.trim() } : {}),
+      ...(profileDraft.publicPhoneNumber.trim()
+        ? { publicPhoneNumber: profileDraft.publicPhoneNumber.trim() }
+        : {}),
       expectedRevision: createAccountRevision,
       idempotencyKey: adminInstructorAttemptKey('create_catalog', instructorId),
       reasonExplanation: ADMIN_INSTRUCTOR_CREATE_REASON,
@@ -350,7 +352,10 @@ export function AdminInstructorDirectory({ adminAccountId }: AdminInstructorDire
         : {}),
       ...localizedInstructorProfileFields(profileDraft),
       ...(profileDraft.avatarUrl.trim() ? { avatarUrl: profileDraft.avatarUrl.trim() } : {}),
-      ...(profileDraft.phoneNumber.trim() ? { phoneNumber: profileDraft.phoneNumber.trim() } : {}),
+      // Sent only when edited, so an empty field removes the number.
+      ...(profileDraft.publicPhoneNumber.trim() !== (detail.publicPhoneNumber ?? '')
+        ? { publicPhoneNumber: profileDraft.publicPhoneNumber.trim() }
+        : {}),
       expectedRevision: actionRevision('update_instructor_catalog_profile', detail.revision),
       idempotencyKey: adminInstructorAttemptKey('update_profile', detail.instructorId),
       reasonExplanation: ADMIN_INSTRUCTOR_PROFILE_REASON,

@@ -56,7 +56,7 @@ export function instructorListItemToInstructor(
     // Keep the legacy Instructor property as a KZT mirror only.
     pricePerHour: fallback?.pricePerHourKZT ?? 0,
     pricePerHourKZT: fallback?.pricePerHourKZT,
-    phoneNumber: fallback?.phoneNumber,
+    publicPhoneNumber: fallback?.publicPhoneNumber,
     isAvailable: item.isAvailable,
   };
 }

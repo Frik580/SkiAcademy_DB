@@ -2,6 +2,7 @@
 // and decides the smallest release that makes Production equivalent to the candidate.
 // Whenever isolation cannot be proven, the plan widens instead of guessing.
 import { createHash } from 'node:crypto';
+import transitions from '../productionTransition.cjs';
 import { stableStringify } from './functionsFingerprint.mjs';
 
 export const PROJECT = 'ski-school-8f3ca';
@@ -111,7 +112,8 @@ function block(plan, code, detail) {
  * @param candidate  { sha, manifest, rules: {firestore, storage}, indexes: {repo, testOnly} }
  * @param analysis   { fingerprints(sha), changedPaths(from, to), manifestAt(sha), fileAt(sha, path) }
  * @param options    { scope: 'auto'|'full'|'hosting'|'functions'|'rules'|'indexes',
- *                     functions?: string[], allowIndexDeletion?: string[] }
+ *                     functions?: string[], allowIndexDeletion?: string[],
+ *                     transition?: string  the one pinned fleet addition (productionTransition.cjs) }
  */
 export function planRelease({ snapshot, candidate, analysis, options = {} }) {
   const scope = options.scope ?? 'auto';
@@ -135,6 +137,19 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
   };
   const manifest = candidate.manifest;
   const ids = Object.keys(manifest.functions);
+  const { pending } = transitions;
+  const transition = options.transition && options.transition === pending?.id ? pending : null;
+  if (options.transition) {
+    plan.transition = options.transition;
+    if (!transition) block(plan, 'UNKNOWN_TRANSITION', options.transition);
+    else {
+      if (scope !== 'functions' || options.functions?.length)
+        block(plan, 'TRANSITION_SCOPE', 'a transition runs alone, in scope functions');
+      const live = pending.creates.filter((id) => snapshot.functions[id]);
+      if (live.length) block(plan, 'TRANSITION_STATE', 'already in Production: ' + live.join(', '));
+      plan.deferred = [];
+    }
+  }
   const fingerprintCache = new Map();
   const fingerprints = (sha) => {
     if (!fingerprintCache.has(sha)) fingerprintCache.set(sha, analysis.fingerprints(sha));
@@ -197,17 +212,26 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
           deployed.global !== candidateFp.global ? 'shared build input changed' : 'source changed',
         ];
     }
+    // A transition only creates. Everything else waits for the next ordinary release.
+    if (transition && op === 'PATCH') {
+      reason = 'deferred by transition (' + reason + ')';
+      op = 'SKIP';
+      if (live.sha !== candidate.sha) plan.deferred.push(id);
+    }
     functionsPlan.operations[id] = op;
     functionsPlan.reasons[id] = reason;
     functionsPlan.expectedSha[id] = op === 'SKIP' ? live?.sha : candidate.sha;
-    if (op === 'CREATE' && type !== 'eventarc')
+    if (op === 'CREATE' && !transition?.creates.includes(id))
       block(
         plan,
         'GUARD_CREATE_INVOKER',
         id +
           ': new ' +
           type +
-          ' Function needs the separately approved post-create invoker transition (07H-01)'
+          ' Function needs the separately approved post-create invoker transition' +
+          (pending?.creates.includes(id)
+            ? ' (npm run deploy:functions:prod -- --transition ' + pending.id + ')'
+            : ' (07H-01)')
       );
     if (op === 'CREATE' && (manifest.initialCreates ?? []).includes(id))
       block(plan, 'GUARD_INITIAL_CREATE', id + ': initial managed service transition required');
@@ -337,7 +361,7 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
     const creates = functionsPlan.targets.filter((id) => functionsPlan.operations[id] === 'CREATE');
     if (creates.length) {
       raise(plan, 'ELEVATED', 'NEW_FUNCTION', creates.join(', '));
-      plan.confirmations.push('CREATE');
+      plan.confirmations.push(transition ? transitions.phraseOf(transition) : 'CREATE');
     }
     if (functionsPlan.targets.length > creates.length)
       raise(

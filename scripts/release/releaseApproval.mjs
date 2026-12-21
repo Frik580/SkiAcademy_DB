@@ -18,6 +18,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import manifest from '../productionIdentity.json' with { type: 'json' };
+import transitions from '../productionTransition.cjs';
 import { PROJECT, SITES, planDigest } from './releasePlanner.mjs';
 
 const require = (await import('node:module')).createRequire(import.meta.url);
@@ -115,6 +116,7 @@ export function buildApproval({
     phases,
     operations,
     functionTargets: hasFunctions ? ids.filter((id) => operations[id] !== 'SKIP') : [],
+    ...(plan.transition ? { transition: transitions.approvalOf(transitions.pending) } : {}),
     ...(hasFunctions && plan.deferred?.length ? { deferredFunctions: [...plan.deferred] } : {}),
     managed: hasFunctions
       ? Object.fromEntries(

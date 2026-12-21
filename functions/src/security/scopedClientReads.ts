@@ -56,6 +56,36 @@ const Input = z
   })
   .strict();
 
+/** The browser gets the public card only: the document also holds a private phone. */
+const INSTRUCTOR_CLIENT_FIELDS = [
+  'id',
+  'instructorId',
+  'dataScope',
+  'testSessionId',
+  'name',
+  'specialty',
+  'languages',
+  'experienceYears',
+  'bio',
+  'bioRu',
+  'bioEn',
+  'avatarUrl',
+  'pricePerHour',
+  'pricePerHourKZT',
+  'isAvailable',
+  'publicPhoneNumber',
+] as const;
+
+function clientDocumentData(collection: string, data: Record<string, unknown>) {
+  if (collection !== 'instructors') return data;
+  return Object.fromEntries(
+    INSTRUCTOR_CLIENT_FIELDS.filter((field) => data[field] !== undefined).map((field) => [
+      field,
+      data[field],
+    ])
+  );
+}
+
 function deny(): never {
   throw new HttpsError('permission-denied', 'This read is not permitted.');
 }
@@ -182,7 +212,7 @@ export function createQueryScopedClientDocuments(db: Firestore, secret: string) 
     const selected = visible.slice(0, input.take);
     const docs = selected.map((snapshot) => ({
       id: snapshot.id,
-      data: normalizeFirestoreDocument(snapshot.data()),
+      data: normalizeFirestoreDocument(clientDocumentData(input.collection, snapshot.data())),
     }));
     const last = selected.at(-1);
     const cursorValues = last

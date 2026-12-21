@@ -20,6 +20,7 @@ const maxOne = [
   'scheduledExpireGuestCourseReservations',
   'scheduledExpireGuestLessonReservations',
   'scheduledReconcileGuestConfirmationMismatches',
+  'scheduledReconcilePublicHome',
   'scheduledResolveCourseEnrollmentOutcomes',
   'scheduledResolveLessonBookingAttendanceOutcomes',
 ];
@@ -38,6 +39,7 @@ const eventDocuments: Record<string, string> = {
   syncInstructorLessonRevenueBooking: 'bookings/{bookingId}',
   syncInstructorLessonRevenuePayment: 'payments/{paymentId}',
   syncLessonBookingAttendanceOutcomeWork: 'bookings/{bookingId}',
+  syncPublicHomeInstructorRating: 'instructor_rating_summaries/{id}',
 };
 const maxTwenty = [
   'queryScopedClientDocuments',
@@ -145,7 +147,7 @@ describe('reviewed Functions deployment configuration', () => {
 
   it('requires the exact scaling map and export inventory in the generated specification', () => {
     const spec = deploymentSpec();
-    expect(Object.keys(spec)).toHaveLength(67);
+    expect(Object.keys(spec)).toHaveLength(69);
     expect(
       Object.fromEntries(Object.entries(spec).map(([name, e]) => [name, e.maxInstances]))
     ).toEqual(expectedCaps);
@@ -195,7 +197,7 @@ describe('reviewed Functions deployment configuration', () => {
               scheduleTrigger: {
                 schedule: purge
                   ? 'every 24 hours'
-                  : name === 'scheduledDeliverDomainOutbox'
+                  : name === 'scheduledDeliverDomainOutbox' || name === 'scheduledReconcilePublicHome'
                     ? 'every 30 minutes'
                     : 'every 5 minutes',
                 retryConfig: {},

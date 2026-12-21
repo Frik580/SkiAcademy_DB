@@ -48,7 +48,7 @@ function input(): SessionCountdownBlockInput {
     ],
     courses: [],
     instructors: [
-      { id: 'coach', phoneNumber: '+77001234567' },
+      { id: 'coach', publicPhoneNumber: '+77001234567' },
     ] as SessionCountdownBlockInput['instructors'],
     usersList: [],
     onExpire: vi.fn(),

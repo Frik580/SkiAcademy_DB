@@ -4,6 +4,9 @@ import appConfig from '../vite.config';
 // The entry response alone does not mean Vite has transformed its static imports.
 // Keep cold compilation in web-server readiness, before scenario timers start.
 export default mergeConfig(appConfig, {
+  // This server runs with the CA-PERF-02 guest projection; the preview build keeps
+  // the release default (off), so both guest catalogue paths stay covered.
+  define: { 'import.meta.env.VITE_PUBLIC_HOME_READ_MODEL': JSON.stringify('true') },
   optimizeDeps: {
     // mergeConfig retains index.html from appConfig. Include the lazy cabinet
     // entry in the initial browser dependency scan, before readiness traversal.

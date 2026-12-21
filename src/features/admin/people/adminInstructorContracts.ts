@@ -45,6 +45,7 @@ export type AdminInstructorDetailView = Pick<
   | 'bioEn'
   | 'avatarUrl'
   | 'phoneNumber'
+  | 'publicPhoneNumber'
   | 'languages'
   | 'experienceYears'
   | 'courseRosterCount'
@@ -69,7 +70,7 @@ export interface AdminInstructorProfileDraft {
   readonly experienceYears: string;
   readonly bioRu: string;
   readonly bioEn: string;
-  readonly phoneNumber: string;
+  readonly publicPhoneNumber: string;
   readonly pricePerHourKZT: string;
   readonly avatarUrl: string;
 }
@@ -81,7 +82,7 @@ export const EMPTY_ADMIN_INSTRUCTOR_PROFILE_DRAFT: AdminInstructorProfileDraft =
   experienceYears: '',
   bioRu: '',
   bioEn: '',
-  phoneNumber: '',
+  publicPhoneNumber: '',
   pricePerHourKZT: '',
   avatarUrl: '',
 };
@@ -96,7 +97,7 @@ export function adminInstructorProfileDraftFromDetail(
     | 'bio'
     | 'bioRu'
     | 'bioEn'
-    | 'phoneNumber'
+    | 'publicPhoneNumber'
     | 'pricePerHourKZT'
     | 'avatarUrl'
   >
@@ -108,7 +109,7 @@ export function adminInstructorProfileDraftFromDetail(
     experienceYears: detail.experienceYears === undefined ? '' : String(detail.experienceYears),
     bioRu: detail.bioRu?.trim() || detail.bio?.trim() || '',
     bioEn: detail.bioEn?.trim() || '',
-    phoneNumber: detail.phoneNumber ?? '',
+    publicPhoneNumber: detail.publicPhoneNumber ?? '',
     pricePerHourKZT: detail.pricePerHourKZT === undefined ? '' : String(detail.pricePerHourKZT),
     avatarUrl: detail.avatarUrl ?? '',
   };

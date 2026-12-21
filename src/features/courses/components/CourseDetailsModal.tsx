@@ -11,6 +11,7 @@ import { Course, Instructor, UserProfile } from '../../../types';
 import { useLanguage, translateInstructorName } from '../../../app/providers/LanguageContext';
 import { ModalLayer } from '../../../ui/ModalLayer';
 import { getCourseEnrichedData } from './course_details/courseEnrichedData';
+import { CourseCatalogFeedback } from './CourseCatalogFeedback';
 import { CourseHeader } from './course_details/CourseHeader';
 import { CourseProgram } from './course_details/CourseProgram';
 import { CourseGallery } from './course_details/CourseGallery';
@@ -39,6 +40,9 @@ interface CourseDetailsModalProps extends CourseCatalogLoadInput {
   courseProgress?: StudentCourseProgressSummaryInput;
   enrollmentSchedule?: CourseScheduleProjectionReadModel;
   onEnroll: (courseId: string) => void;
+  /** Texts of a public catalogue card load separately from the card itself. */
+  detailsStatus?: 'idle' | 'loading' | 'ready' | 'error';
+  onRetryDetails?: () => void;
 }
 
 export const CourseDetailsModal: React.FC<CourseDetailsModalProps> = ({
@@ -56,6 +60,8 @@ export const CourseDetailsModal: React.FC<CourseDetailsModalProps> = ({
   courseProgress,
   enrollmentSchedule,
   onEnroll,
+  detailsStatus = 'idle',
+  onRetryDetails,
 }) => {
   const { language, t } = useLanguage();
 
@@ -86,6 +92,8 @@ export const CourseDetailsModal: React.FC<CourseDetailsModalProps> = ({
   const faq = (language === 'ru' ? rawCourse.faqRu : rawCourse.faq) || defaultEnriched.faq;
   const photos = rawCourse.galleryPhotos || defaultEnriched.photos;
   const videoUrl = rawCourse.videoUrl?.trim() || '';
+  // Default texts must not stand in for a description that is still on its way.
+  const detailsPending = detailsStatus === 'loading' || detailsStatus === 'error';
 
   return (
     <AnimatePresence>
@@ -122,9 +130,26 @@ export const CourseDetailsModal: React.FC<CourseDetailsModalProps> = ({
                       )}
                     />
                   ) : null}
-                  <CourseProgram course={course} benefits={benefits} program={program} />
+                  {detailsPending ? (
+                    <CourseCatalogFeedback
+                      loading={detailsStatus === 'loading'}
+                      error={detailsStatus === 'error'}
+                      loadingLabel={t('loading')}
+                      errorLabel={t('courseDetailsLoadError')}
+                      retryLabel={t('retry')}
+                      onRetry={onRetryDetails}
+                    />
+                  ) : (
+                    <>
+                      <CourseProgram course={course} benefits={benefits} program={program} />
 
-                  <CourseGallery photos={photos} videoUrl={videoUrl} courseTitle={course.title} />
+                      <CourseGallery
+                        photos={photos}
+                        videoUrl={videoUrl}
+                        courseTitle={course.title}
+                      />
+                    </>
+                  )}
 
                   {rawCourse.instructorIds && rawCourse.instructorIds.length > 0 && (
                     <section className="space-y-4">
@@ -183,7 +208,7 @@ export const CourseDetailsModal: React.FC<CourseDetailsModalProps> = ({
                     </section>
                   )}
 
-                  <CourseFAQ faq={faq} />
+                  {!detailsPending && <CourseFAQ faq={faq} />}
                 </div>
 
                 <div className="space-y-6">

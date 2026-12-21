@@ -217,7 +217,9 @@ export async function executeAdminIdentityAttempt(
             ...(attempt.bioRu === undefined ? {} : { bioRu: attempt.bioRu }),
             ...(attempt.bioEn === undefined ? {} : { bioEn: attempt.bioEn }),
             ...(attempt.avatarUrl === undefined ? {} : { avatarUrl: attempt.avatarUrl }),
-            ...(attempt.phoneNumber === undefined ? {} : { phoneNumber: attempt.phoneNumber }),
+            ...(attempt.publicPhoneNumber === undefined
+              ? {}
+              : { publicPhoneNumber: attempt.publicPhoneNumber }),
           },
           idempotencyKey: attempt.idempotencyKey,
           ...(attempt.accountId === undefined ? {} : { expectedRevision }),
@@ -251,9 +253,9 @@ export async function executeAdminIdentityAttempt(
                   ...(attempt.bioRu === undefined ? {} : { bioRu: attempt.bioRu }),
                   ...(attempt.bioEn === undefined ? {} : { bioEn: attempt.bioEn }),
                   ...(attempt.avatarUrl === undefined ? {} : { avatarUrl: attempt.avatarUrl }),
-                  ...(attempt.phoneNumber === undefined
+                  ...(attempt.publicPhoneNumber === undefined
                     ? {}
-                    : { phoneNumber: attempt.phoneNumber }),
+                    : { publicPhoneNumber: attempt.publicPhoneNumber }),
                 }
               : {}),
           },

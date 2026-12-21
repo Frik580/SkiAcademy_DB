@@ -56,6 +56,9 @@ const gcf = require('firebase-tools/lib/gcp/cloudfunctionsv2');
 const { Fabricator } = require('firebase-tools/lib/deploy/functions/release/fabricator');
 const { project, number, functions, region, runtime, builder } = manifest;
 const ids = Object.keys(functions) as (keyof typeof functions)[];
+// CA-PERF-02 added these after the audited 67-Function inventory was recorded.
+const addedAfterAudit = ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'];
+const auditedIds = ids.filter((id) => !addedAfterAudit.includes(id)) as (keyof typeof stage)[];
 const sha = 'b'.repeat(40);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
 const proof = { status: 'PASS', digest: 'c'.repeat(64) };
@@ -433,6 +436,22 @@ function initialFixture() {
       ),
     },
   });
+  // The recorded infrastructure predates these two, their baseline is synthetic.
+  const { functions: added } = manifest;
+  a.baseline.jobs.scheduledReconcilePublicHome = {
+    userUpdateTime: '2026-11-17T21:22:45Z',
+    audience: added.scheduledReconcilePublicHome.uri,
+  };
+  a.baseline.events.syncPublicHomeInstructorRating = {
+    name: `projects/${project}/locations/${manifest.eventRegion}/triggers/syncpublichomeinstructorrating-000001`,
+    uid: 'synthetic',
+    transport: {
+      pubsub: {
+        topic: `projects/${project}/topics/synthetic-topic`,
+        subscription: `projects/${project}/subscriptions/synthetic-subscription`,
+      },
+    },
+  };
   for (const id of manifest.initialCreates) {
     a.operations[id] = 'CREATE';
     delete a.baseline.functions[id];
@@ -757,9 +776,9 @@ describe('initial residual IAM acceptance', () => {
 });
 
 describe('initial production transition', () => {
-  it('accepts only the approved 55 PATCH and 12 CREATE through the full entrypoint', async () => {
+  it('accepts only the approved 57 PATCH and 12 CREATE through the full entrypoint', async () => {
     const f = initialFixture();
-    expect(Object.values(f.approval.operations).filter((op) => op === 'PATCH')).toHaveLength(55);
+    expect(Object.values(f.approval.operations).filter((op) => op === 'PATCH')).toHaveLength(57);
     expect(Object.values(f.approval.operations).filter((op) => op === 'CREATE')).toHaveLength(12);
     expect((await f.run()).verified).toBe(true);
     expect(f.calls.filter((call) => call.includes('scripts/productionFunctions.cjs'))).toHaveLength(
@@ -878,9 +897,11 @@ describe('initial production transition', () => {
     ).toBe('queryinstructorparticipantrecommendationhistoryreadmo-00003-hab');
     expect(Object.values(approval.operations).sort()).toEqual([
       ...Array(12).fill('CREATE'),
-      ...Array(55).fill('PATCH'),
+      ...Array(57).fill('PATCH'),
     ]);
     expect(() => validatePlan(approval)).not.toThrow();
+    // Not part of the recorded fleet.
+    for (const id of addedAfterAudit) delete approval.baseline.functions[id];
     expect(() => makePolicy(approval).baseline(current)).not.toThrow();
   });
 
@@ -1169,7 +1190,7 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
     );
     await policy.afterVerify();
     const writes = sent.mock.calls.map(([wire]) => wire).filter((wire) => wire.method !== 'GET');
-    expect(writes.filter((wire) => wire.method === 'PATCH')).toHaveLength(7);
+    expect(writes.filter((wire) => wire.method === 'PATCH')).toHaveLength(8);
     for (const job of jobs.values()) {
       expect(job.httpTarget.oidcToken).toEqual({
         serviceAccountEmail: runtime,
@@ -1208,16 +1229,17 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
 
 describe('production manifest and pinned Firebase boundaries', () => {
   it('matches the audited 67, 55+12 and disjoint proposed waves', () => {
-    expect(ids).toEqual(Object.keys(stage));
-    expect(ids).toEqual(Object.keys(graph.exports));
+    expect(ids).toHaveLength(69);
+    expect(auditedIds).toEqual(Object.keys(stage));
+    expect(auditedIds).toEqual(Object.keys(graph.exports));
     expect(ids.filter((id) => Object.hasOwn(prod, id))).toHaveLength(55);
     expect(
-      [1, 2, 3, 4, 5].map((w) => ids.filter((id) => graph.exports[id].wave === w).length)
+      [1, 2, 3, 4, 5].map((w) => auditedIds.filter((id) => graph.exports[id].wave === w).length)
     ).toEqual([1, 14, 7, 37, 8]);
     expect(graph.exports.queryLessonPricingSettingsReadModel.wave).toBe(1);
     expect(ids.filter((id) => functions[id].secret)).toHaveLength(42);
     expect(JSON.stringify(manifest)).not.toContain('ski-school-staging');
-    for (const id of ids) {
+    for (const id of auditedIds) {
       const { serviceAccountEmail, revision, secretEnvironmentVariables, ...opts } = stage[id]
         .options as typeof stage.executeCanonicalCommand.options;
       expect(manifest.profiles[functions[id].profile]).toEqual(opts);
@@ -1364,7 +1386,13 @@ describe('production manifest and pinned Firebase boundaries', () => {
 });
 
 describe('metadata gates with mocked read-only APIs', () => {
-  const exercise = async (fault: string, scope: Scope = 'full', transitioning = false) => {
+  const exercise = async (
+    fault: string,
+    scope: Scope = 'full',
+    transitioning = false,
+    absent: string[] = []
+  ) => {
+    const live = ids.filter((id) => !absent.includes(id));
     const f = transitioning ? initialFixture() : fixture(scope);
     const a = f.approval;
     const initialBaseline = transitioning ? initialFixture().approval.baseline : undefined;
@@ -1459,7 +1487,7 @@ describe('metadata gates with mocked read-only APIs', () => {
           };
         case 'cloudscheduler':
           return {
-            jobs: ids.flatMap((id) => {
+            jobs: live.flatMap((id) => {
               const x = functions[id];
               if (x.type !== 'scheduler' || !('schedule' in x)) return [];
               return [
@@ -1492,7 +1520,7 @@ describe('metadata gates with mocked read-only APIs', () => {
           };
         case 'eventarc':
           return {
-            triggers: ids.flatMap((id) => {
+            triggers: live.flatMap((id) => {
               const x = functions[id];
               if (!('document' in x) || (transitioning && a.operations[id] === 'CREATE')) return [];
               return [
@@ -1520,7 +1548,7 @@ describe('metadata gates with mocked read-only APIs', () => {
           };
         case 'cloudfunctions':
           return {
-            functions: ids
+            functions: live
               .filter((id) => a.operations[id] !== 'CREATE')
               .map((id) => {
                 const x = functions[id];
@@ -1602,6 +1630,12 @@ describe('metadata gates with mocked read-only APIs', () => {
           throw new Error('unmocked API');
       }
     });
+    if (absent.length) {
+      // The planned release scope of CA-OPS-01, which has no npm key of its own here.
+      a.scope = 'release' as Scope;
+      await liveGate(a, { get, principal: 'test' }, null, {});
+      return { result: undefined as never, f };
+    }
     const result = await runReleaseCommand(f.script.split(' '), {
       ...f.options,
       production: {
@@ -1651,6 +1685,21 @@ describe('metadata gates with mocked read-only APIs', () => {
       const { result, f } = await exercise('compute', scope);
       expect(result.report.reason).toContain('identity transition');
       expect(f.spawnDeploy).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['hosting', 'rules'] as const)(
+    'keeps a planned %s release possible until the pinned Functions are created',
+    async (scope) => {
+      await expect(exercise('', scope, false, addedAfterAudit)).resolves.toBeDefined();
+      // Half of the addition is an interrupted transition, any other gap is a wrong fleet.
+      for (const id of addedAfterAudit)
+        await expect(exercise('', scope, false, [id])).rejects.toThrow('interrupted transition');
+      await expect(
+        exercise('', scope, false, [...addedAfterAudit, 'optimizeImage'])
+      ).rejects.toThrow('initial fleet transition required');
+      await expect(
+        exercise('public managed service', scope, false, addedAfterAudit)
+      ).rejects.toThrow('unexpected public IAM binding');
     }
   );
   it('accepts the complete baseline and stops at failed local build', async () => {
@@ -2090,7 +2139,7 @@ it('reports partial Functions writes without continuing to Rules', async () => {
     changed: [ids[0]],
     drift: 'fleet drift',
   });
-  expect(outcome.report.unchanged).toHaveLength(66);
+  expect(outcome.report.unchanged).toHaveLength(68);
   expect(f.spawnDeploy).toHaveBeenCalledTimes(3);
 });
 it('rejects a production environment on the staging path', async () => {
@@ -2207,7 +2256,7 @@ it('checks pinned CREATE invoker calls for the entire 12-function transition wit
   const poll = vi.spyOn(poller, 'pollOperation');
   const request = vi.spyOn(Client.prototype, 'request').mockResolvedValue({ body: {} });
   try {
-    const targets = ids.filter((id) => graph.exports[id].action === 'CREATE');
+    const targets = auditedIds.filter((id) => graph.exports[id].action === 'CREATE');
     expect(targets).toHaveLength(12);
     expect(manifest.initialCreates).toEqual(targets);
     for (const id of targets) {

@@ -225,7 +225,12 @@ export const AuthBookingForm: React.FC<AuthBookingFormProps> = ({ workspace }) =
           t={t}
         />
 
-        {lessonSettingsUnavailable && (
+        {pricingSettingsLoading && (
+          <p role="status" className="px-4 pt-2 type-caption text-[var(--ink-dim)]">
+            {t('loading')}
+          </p>
+        )}
+        {!pricingSettingsLoading && lessonSettingsUnavailable && (
           <p className="px-4 pt-2 type-caption text-rose-600 dark:text-rose-400">
             {language === 'ru'
               ? 'Настройки урока не заданы; отправка недоступна.'

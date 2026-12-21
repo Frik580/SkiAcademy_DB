@@ -219,7 +219,7 @@ test('Coach recommendations paginate within a lesson and preserve participant sc
     const tile = page.locator('[data-dashboard-tile="instructorRecommendations"]');
     const attention = page.locator('[data-dashboard-tile="needsAttention"]');
     const selector = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible');
     const quoteA = 'Держи корпус спокойным и переноси вес раньше, до входа в дугу.';
     // The cold Home opens B by ID even though its limited feedback history misses the lesson.

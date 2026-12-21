@@ -254,7 +254,7 @@ test('authenticated mastery progression and admin qualification preserve factual
     await waitForCabinetReady(page, runtime.studentParticipantId);
     expect((await participantRead).ok()).toBe(true);
     const switcher = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible');
     const target = switcher.locator(`[data-participant-id="${participantId}"]`);
     await expect(target).toBeVisible();
@@ -281,7 +281,7 @@ test('authenticated mastery progression and admin qualification preserve factual
       const levelLabel = language === 'ru' ? 'Мастерство' : 'Performance';
       await page.setViewportSize({ width: 1440, height: 1000 });
       await page
-        .getByRole('banner')
+        .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
         .getByRole('button', { name: language.toUpperCase(), exact: true })
         .click();
       for (const width of [1440, 390]) {

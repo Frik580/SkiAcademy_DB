@@ -113,7 +113,7 @@ export const useBookingModal = ({
   const [additionalParticipantSurchargePerHourKzt, setAdditionalParticipantSurchargePerHourKzt] =
     useState<number | undefined>();
   const [maxParticipantsPerLesson, setMaxParticipantsPerLesson] = useState<number | undefined>();
-  const [pricingSettingsLoading, setPricingSettingsLoading] = useState(false);
+  const [pricingSettingsLoading, setPricingSettingsLoading] = useState(true);
 
   const [activeInstructor, setActiveInstructor] = useState<Instructor | null>(instructor);
   const targetInstructor = activeInstructor || instructor;
@@ -182,6 +182,7 @@ export const useBookingModal = ({
 
   useEffect(() => {
     if (!isOpen || !userProfile?.uid) {
+      setPricingSettingsLoading(true);
       setAdditionalParticipantSurchargePerHourKzt(undefined);
       setMaxParticipantsPerLesson(undefined);
       return;

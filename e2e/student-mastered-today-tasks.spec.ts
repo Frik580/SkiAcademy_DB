@@ -80,7 +80,7 @@ test('maximum skill rating removes only its participant Today task live and pres
   const healthyCoach = watchBrowserFailures(coach);
   const select = async (id: string) => {
     const button = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible')
       .locator(`[data-participant-id="${id}"]`);
     await expect(button).toBeVisible();

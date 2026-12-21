@@ -190,6 +190,9 @@ export const translations = {
     authVerificationReturnSignIn: 'Sign in or finish registration',
     authVerificationReturnHome: 'Back to Carve Academy',
     authVerificationResend: 'Resend confirmation email',
+    authVerificationSending: 'Requesting a confirmation email…',
+    authVerificationRequested: 'Email requested. Check your inbox and spam folder.',
+    authVerificationRateLimited: 'Email requests are temporarily limited. Try again later.',
     authVerificationPending: 'Your email is not confirmed yet. Open the confirmation link first.',
     authVerificationSendFailed:
       'Your account was created, but the confirmation email could not be sent. Try resending it.',
@@ -2940,6 +2943,9 @@ export const translations = {
     authVerificationReturnSignIn: 'Войти или завершить регистрацию',
     authVerificationReturnHome: 'Вернуться в Carve Academy',
     authVerificationResend: 'Отправить письмо повторно',
+    authVerificationSending: 'Запрашиваем отправку письма…',
+    authVerificationRequested: 'Запрос принят. Проверьте входящие письма и папку «Спам».',
+    authVerificationRateLimited: 'Отправка временно ограничена. Повторите попытку позже.',
     authVerificationPending: 'Почта ещё не подтверждена. Сначала откройте ссылку из письма.',
     authVerificationSendFailed:
       'Аккаунт создан, но письмо подтверждения не отправлено. Попробуйте отправить его повторно.',

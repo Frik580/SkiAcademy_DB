@@ -182,7 +182,7 @@ test('Needs Attention preserves mixed scope, navigation, dismissal and responsiv
     const rowForCoach = (name: string) =>
       tile.locator('.sc-attention-row').filter({ hasText: name });
     const selector = page
-      .getByRole('banner')
+      .getByRole('navigation', { name: /Navigation menu|Меню навигации/ })
       .locator('[data-testid="navbar-participant-switcher"]:visible');
     for (const [i, id] of [
       [0, ids[0]],

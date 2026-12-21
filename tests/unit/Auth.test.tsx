@@ -319,6 +319,7 @@ describe('Auth', () => {
       expect(onSuccess).not.toHaveBeenCalled();
       await userEvent.click(screen.getByRole('button', { name: 'authVerificationResend' }));
       expect(mockSendEmailVerification).toHaveBeenCalledTimes(2);
+      expect(await screen.findByText('authVerificationRequested')).toBeInTheDocument();
       expect(mockSendEmailVerification).toHaveBeenCalledWith(user, {
         url: expect.stringMatching(/\/email-verified\?lang=en$/),
         handleCodeInApp: false,
@@ -356,6 +357,35 @@ describe('Auth', () => {
       expect(mockCreateUserWithEmailAndPassword).toHaveBeenCalledTimes(1);
     }
   );
+
+  it('shows the pending resend and reports Firebase throttling without claiming delivery', async () => {
+    const user = { uid: 'pending-signup', email: 'test@example.com', emailVerified: false };
+    mockCreateUserWithEmailAndPassword.mockResolvedValue({ user });
+    let rejectResend!: (error: FirebaseError) => void;
+    const resend = new Promise<void>((_resolve, reject) => {
+      rejectResend = reject;
+    });
+    mockSendEmailVerification.mockResolvedValueOnce(undefined).mockReturnValueOnce(resend);
+    render(<Auth onSuccess={onSuccess} />);
+
+    await userEvent.click(screen.getByRole('button', { name: /noAccount/i }));
+    await userEvent.type(screen.getByPlaceholderText('fullName'), 'Alex Carter');
+    await userEvent.type(screen.getByPlaceholderText('emailAddress'), user.email);
+    await userEvent.type(screen.getByPlaceholderText('password'), 'password123');
+    await userEvent.click(screen.getByRole('button', { name: /signUpBtn/i }));
+    expect(await screen.findByText('authVerificationRequested')).toBeInTheDocument();
+
+    const button = screen.getByRole('button', { name: 'authVerificationResend' });
+    await userEvent.click(button);
+    expect(screen.getByText('authVerificationSending')).toBeInTheDocument();
+    expect(button).toBeDisabled();
+    expect(screen.queryByText('authVerificationRequested')).not.toBeInTheDocument();
+
+    rejectResend(new FirebaseError('auth/too-many-requests', 'Throttled'));
+    expect(await screen.findByText('authVerificationRateLimited')).toBeInTheDocument();
+    expect(button).toBeEnabled();
+    expect(onSuccess).not.toHaveBeenCalled();
+  });
 
   it('uses Russian for Firebase verification emails and the return URL', async () => {
     mockLanguage.current = 'ru';

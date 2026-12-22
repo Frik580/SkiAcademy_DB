@@ -161,6 +161,8 @@ export const InstructorCard = React.forwardRef<HTMLDivElement, InstructorCardPro
           <ProtectedImage
             src={instructor.avatarUrl}
             alt={instructor.name}
+            loading="lazy"
+            decoding="async"
             style={{
               WebkitBackfaceVisibility: 'hidden',
               backfaceVisibility: 'hidden',

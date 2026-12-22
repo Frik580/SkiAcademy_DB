@@ -13,6 +13,9 @@ import { Course, UserProfile } from '../../../types';
 import { courseLevelBadgeLabel, getCourseLevelCardBadgeClass } from '../../../domain/course';
 import { useCurrency } from '../../../app/providers/CurrencyContext';
 import { optimizedImageUrl } from '../../../lib/optimizedImageUrl';
+import { staticStill } from '../../../lib/staticMedia';
+import { useCurrentMedia } from '../../../lib/staticMediaFreshness';
+import { StaticPicture } from '../../../ui/StaticPicture';
 import type {
   CourseCatalogOperationalState,
   CourseEnrollmentCabinetItem,
@@ -69,6 +72,7 @@ export const GroupCourseCard: React.FC<GroupCourseCardProps> = ({
   const { t } = useLanguage();
   const { formatPrice } = useCurrency();
   const course = translateCourse(rawCourse, language);
+  const imageUrl = useCurrentMedia([course.bgImageUrl])(course.bgImageUrl);
   const enrollment =
     selectEnrollmentForCourseParticipant({
       enrollments: courseEnrollments,
@@ -131,19 +135,30 @@ export const GroupCourseCard: React.FC<GroupCourseCardProps> = ({
             )}
           </div>
         )}
-        <ProtectedImage
-          src={optimizedImageUrl(
-            course.bgImageUrl ||
-              'https://images.unsplash.com/photo-1551698618-1ffdfe1d9772?auto=format&fit=crop&q=80&w=800',
-            960
-          )}
-          referrerPolicy="no-referrer"
+        <StaticPicture
+          still={staticStill(imageUrl, 1024)}
+          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 523px"
           alt={course.title}
           loading="lazy"
           decoding="async"
           fetchpriority="low"
-          sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 523px"
           className="w-full h-full object-cover"
+          fallback={
+            <ProtectedImage
+              src={optimizedImageUrl(
+                imageUrl ||
+                  'https://images.unsplash.com/photo-1551698618-1ffdfe1d9772?auto=format&fit=crop&q=80&w=800',
+                960
+              )}
+              referrerPolicy="no-referrer"
+              alt={course.title}
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
+              sizes="(max-width: 640px) 100vw, (max-width: 1024px) 50vw, 523px"
+              className="w-full h-full object-cover"
+            />
+          }
         />
       </div>
 

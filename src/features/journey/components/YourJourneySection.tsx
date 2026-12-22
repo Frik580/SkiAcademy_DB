@@ -36,6 +36,9 @@ import type { JourneyEarnedSkill, YourJourneySectionProps } from './types';
 import { useBreakpoint } from './useBreakpoint';
 import { useCabinetJourneyLayout } from './useCabinetJourneyLayout';
 import { optimizedImageUrl } from '../../../lib/optimizedImageUrl';
+import { staticStill } from '../../../lib/staticMedia';
+import { useCurrentMedia } from '../../../lib/staticMediaFreshness';
+import { StaticPicture } from '../../../ui/StaticPicture';
 import { getCourseLevelCardBadgeClass, userLevelToCourseLevel } from '../../../domain/course';
 import './journeyCabinet.css';
 
@@ -378,7 +381,8 @@ export const YourJourneySection: React.FC<YourJourneySectionProps> = ({
       .replace('{skills}', String(skills))
       .replace('{achievements}', String(achievements));
 
-  const bgUrl = optimizedImageUrl(isDark ? JOURNEY_BG.dark : JOURNEY_BG.light, 1920);
+  const bgSourceUrl = isDark ? JOURNEY_BG.dark : JOURNEY_BG.light;
+  const bgOriginUrl = useCurrentMedia([isCabinet ? undefined : bgSourceUrl])(bgSourceUrl);
 
   const activateLevel = (levelId: number) => {
     if (
@@ -419,8 +423,9 @@ export const YourJourneySection: React.FC<YourJourneySectionProps> = ({
       } ${effectiveFillViewport ? 'cabinet-journey-fill' : ''}`}
     >
       {!isCabinet && (
-        <ProtectedImage
-          src={bgUrl}
+        <StaticPicture
+          still={staticStill(bgOriginUrl)}
+          sizes="100vw"
           alt=""
           loading="lazy"
           decoding="async"
@@ -428,6 +433,18 @@ export const YourJourneySection: React.FC<YourJourneySectionProps> = ({
           className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
           draggable={false}
           aria-hidden="true"
+          fallback={
+            <ProtectedImage
+              src={optimizedImageUrl(bgOriginUrl, 1920)}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              fetchpriority="low"
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+              draggable={false}
+              aria-hidden="true"
+            />
+          }
         />
       )}
       {!isCabinet && (

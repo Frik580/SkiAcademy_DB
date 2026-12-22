@@ -8,7 +8,9 @@ import {
   resolveBannerFocalPoint,
   type BannerMediaMode,
 } from '../lib/bannerMedia';
+import type { StaticStill } from '../lib/staticMedia';
 import { logger } from '../shared';
+import { StaticPicture } from './StaticPicture';
 
 export interface BannerMediaProps {
   imageUrl: string;
@@ -29,6 +31,16 @@ export interface BannerMediaProps {
   shouldPreloadVideo?: boolean;
   /** Keep an admitted resource paused in the DOM within the carousel's video budget. */
   retainVideo?: boolean;
+  /** Prepared responsive variants of the image itself. */
+  still?: StaticStill;
+  /** Prepared first frame of the video, shown under it until (and unless) the video plays. */
+  poster?: StaticStill;
+  /** Compressed copy of the video; the source is used when it cannot be loaded. */
+  preparedVideoUrl?: string;
+  /** Show the poster or image instead of the video, as with reduced motion. */
+  stillOnly?: boolean;
+  /** The slide's still image or poster has loaded, or cannot be loaded. */
+  onStillSettled?: () => void;
   /** Startup completed; false means terminal failure without a usable image fallback. */
   onVideoReady?: (hasVisibleMedia: boolean, failureKind?: BannerVideoFailureKind) => void;
   /** Invalidates the caller's readiness when playback restarts, including source/mode changes. */
@@ -117,6 +129,11 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
   shouldLoadVideo: shouldLoadVideoProp,
   shouldPreloadVideo = false,
   retainVideo = false,
+  still,
+  poster,
+  preparedVideoUrl,
+  stillOnly = false,
+  onStillSettled,
   onVideoReady,
   onVideoActivationStart,
   videoRole,
@@ -149,12 +166,22 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
   const isActive = isActiveProp ?? shouldLoadVideo;
 
   const derivationBase = videoSourceImageUrl || imageUrl;
-  const videoUrl = deriveBannerVideoUrl(derivationBase);
-  const preferVideo = mode === 'video' && !shouldReduceMotion && Boolean(videoUrl);
+  const [failedPreparedVideo, setFailedPreparedVideo] = useState<string>();
+  const videoUrl =
+    preparedVideoUrl && failedPreparedVideo !== preparedVideoUrl
+      ? preparedVideoUrl
+      : deriveBannerVideoUrl(derivationBase);
+  const preferVideo = mode === 'video' && !shouldReduceMotion && !stillOnly && Boolean(videoUrl);
   const requestedVideo = shouldLoadVideo || shouldPreloadVideo;
+  // The poster goes first: the video must not compete with it for bandwidth.
+  const [settledPoster, setSettledPoster] = useState<string>();
+  const [failedPoster, setFailedPoster] = useState<string>();
+  const posterSettled = !poster || settledPoster === poster.src;
+  const usablePoster = poster && failedPoster !== poster.src ? poster : undefined;
   const mountVideo =
     preferVideo &&
     !videoFailed &&
+    posterSettled &&
     (requestedVideo || (retainVideo && retainedVideoUrl === videoUrl));
   if (HERO_VIDEO_DEBUG && videoUrl.includes('girl.mp4')) {
     logger.debug('[girl-video]', 'render-state', {
@@ -177,7 +204,24 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
     : videoSourceImageUrl && !isBannerVideoUrl(videoSourceImageUrl)
       ? videoSourceImageUrl
       : undefined;
-  const showImage = (!preferVideo || videoFailed) && Boolean(fallbackImageUrl);
+  // A stalled poster request must not hold the video and the carousel timer.
+  const waitsForPoster = preferVideo && requestedVideo && !posterSettled;
+  const posterSrc = poster?.src;
+  useEffect(() => {
+    if (!waitsForPoster) return;
+    const id = window.setTimeout(
+      () => setSettledPoster(posterSrc),
+      BANNER_VIDEO_STARTUP_WATCHDOG_MS
+    );
+    return () => window.clearTimeout(id);
+  }, [waitsForPoster, posterSrc]);
+  const showImage = Boolean(fallbackImageUrl) && (!preferVideo || (videoFailed && !usablePoster));
+  const showPoster =
+    mode === 'video' &&
+    Boolean(usablePoster) &&
+    !showImage &&
+    (!preferVideo || requestedVideo || (retainVideo && retainedVideoUrl === videoUrl));
+  const hasStillFallback = Boolean(fallbackImageUrl || usablePoster);
   useEffect(() => {
     if (retainVideo && mountVideo) setRetainedVideoUrl(videoUrl);
     else if (!retainVideo || !preferVideo) setRetainedVideoUrl(null);
@@ -266,7 +310,13 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
 
   const markVideoFailed = useCallback((reason: string, video: HTMLVideoElement) => {
     const code = video.error?.code;
-    failureKindRef.current = code === 3 || code === 4 ? 'resource' : 'activation';
+    const failureKind = code === 3 || code === 4 ? 'resource' : 'activation';
+    if (failureKind === 'resource' && video.getAttribute('src')?.startsWith('/assets/')) {
+      traceRef.current('prepared-video-failure', video, { reason });
+      setFailedPreparedVideo(video.getAttribute('src')!);
+      return;
+    }
+    failureKindRef.current = failureKind;
     traceRef.current('video-failure', video, { reason, failureKind: failureKindRef.current });
     if (HERO_VIDEO_DEBUG && video.getAttribute('src')?.includes('girl.mp4')) {
       logger.debug('[girl-video]', 'video-failed', {
@@ -485,19 +535,42 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
 
   useEffect(() => {
     if (!isActive || !videoFailed || !preferVideo || failureKindRef.current === null) return;
-    onVideoReadyRef.current?.(Boolean(fallbackImageUrl), failureKindRef.current);
-  }, [isActive, videoFailed, preferVideo, fallbackImageUrl]);
+    onVideoReadyRef.current?.(hasStillFallback, failureKindRef.current);
+  }, [isActive, videoFailed, preferVideo, hasStillFallback]);
 
   const focalStyle =
     mobileFocalPointX === undefined ? undefined : heroMobileFocalStyle(mobileFocalPointX);
 
   return (
     <>
+      {showPoster ? (
+        <StaticPicture
+          still={usablePoster}
+          sizes={sizes ?? '100vw'}
+          fallback={null}
+          alt=""
+          aria-hidden="true"
+          data-hero-poster=""
+          fetchpriority={fetchpriority}
+          decoding={decoding}
+          draggable={draggable}
+          className={className}
+          style={focalStyle}
+          onLoad={() => {
+            setSettledPoster(poster?.src);
+            onStillSettled?.();
+          }}
+          onError={() => {
+            setSettledPoster(poster?.src);
+            setFailedPoster(poster?.src);
+            onStillSettled?.();
+          }}
+        />
+      ) : null}
       {showImage ? (
-        <img
-          src={fallbackImageUrl}
-          srcSet={fallbackImageUrl === imageUrl ? srcSet : undefined}
-          sizes={sizes}
+        <StaticPicture
+          still={still}
+          sizes={sizes ?? '100vw'}
           alt=""
           aria-hidden="true"
           fetchpriority={fetchpriority}
@@ -506,6 +579,24 @@ export const BannerMedia: React.FC<BannerMediaProps> = ({
           draggable={draggable}
           className={className}
           style={focalStyle}
+          onLoad={onStillSettled}
+          fallback={
+            <img
+              src={fallbackImageUrl}
+              srcSet={fallbackImageUrl === imageUrl ? srcSet : undefined}
+              sizes={sizes}
+              alt=""
+              aria-hidden="true"
+              fetchpriority={fetchpriority}
+              decoding={decoding}
+              loading={loading}
+              draggable={draggable}
+              className={className}
+              style={focalStyle}
+              onLoad={onStillSettled}
+              onError={onStillSettled}
+            />
+          }
         />
       ) : null}
       {mountVideo ? (

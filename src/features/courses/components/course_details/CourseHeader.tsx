@@ -3,6 +3,9 @@ import { X } from 'lucide-react';
 import { Course } from '../../../../types';
 import { getCourseLevelModalClass } from '../../../../domain/course';
 import { useLanguage } from '../../../../app/providers/LanguageContext';
+import { staticStill } from '../../../../lib/staticMedia';
+import { useCurrentMedia } from '../../../../lib/staticMediaFreshness';
+import { StaticPicture } from '../../../../ui/StaticPicture';
 
 interface CourseHeaderProps {
   course: Course;
@@ -12,16 +15,26 @@ interface CourseHeaderProps {
 export const CourseHeader: React.FC<CourseHeaderProps> = ({ course, onClose }) => {
   const { t } = useLanguage();
 
+  const imageUrl = useCurrentMedia([course.bgImageUrl])(course.bgImageUrl);
+
   return (
     <div className="relative h-40 sm:h-50 shrink-0 border-b border-[var(--border)] bg-black">
-      <img
-        src={
-          course.bgImageUrl ||
-          'https://images.unsplash.com/photo-1551698618-1ffdfe1d9772?auto=format&fit=crop&q=80&w=1200'
-        }
-        referrerPolicy="no-referrer"
+      <StaticPicture
+        still={staticStill(imageUrl)}
+        sizes="(max-width: 1024px) 100vw, 1024px"
         alt={course.title}
         className="w-full h-full object-cover object-center sm:object-[center_-200px] grayscale opacity-75 brightness-[0.7] scale-102 transition duration-700 hover:scale-100"
+        fallback={
+          <img
+            src={
+              imageUrl ||
+              'https://images.unsplash.com/photo-1551698618-1ffdfe1d9772?auto=format&fit=crop&q=80&w=1200'
+            }
+            referrerPolicy="no-referrer"
+            alt={course.title}
+            className="w-full h-full object-cover object-center sm:object-[center_-200px] grayscale opacity-75 brightness-[0.7] scale-102 transition duration-700 hover:scale-100"
+          />
+        }
       />
       <div className="absolute inset-0 bg-gradient-to-t from-black via-black/40 to-black/20" />
 

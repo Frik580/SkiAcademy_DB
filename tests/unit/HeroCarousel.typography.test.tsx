@@ -51,8 +51,15 @@ function firstBackgroundMediaChild(container: HTMLElement): Element | null {
   return slideLayer?.firstElementChild ?? null;
 }
 
+/** A prepared picture must not add a layout box between the slide layer and its image. */
+function expectBoxlessPicture(media: Element | null | undefined) {
+  expect(media?.tagName).toBe('PICTURE');
+  expect(media).toHaveClass('contents');
+  expect(media?.querySelector(':scope > img')).not.toBeNull();
+}
+
 describe('HeroCarousel typography vs media mode', () => {
-  it('keeps background img as direct child of slide layer in image mode', () => {
+  it('keeps the background picture as direct child of slide layer in image mode', () => {
     const { container } = render(
       <HeroCarousel
         data={{
@@ -64,7 +71,7 @@ describe('HeroCarousel typography vs media mode', () => {
         actions={{ onScrollToSection: vi.fn() }}
       />
     );
-    expect(firstBackgroundMediaChild(container)?.tagName).toBe('IMG');
+    expectBoxlessPicture(firstBackgroundMediaChild(container));
   });
 
   it('uses identical hero copy classes for image and video modes', () => {
@@ -135,7 +142,7 @@ describe('HeroCarousel typography vs media mode', () => {
     const after = heroCopyClasses(container);
 
     expect(after).toEqual(before);
-    expect(firstBackgroundMediaChild(container)?.tagName).toBe('IMG');
+    expectBoxlessPicture(firstBackgroundMediaChild(container));
   });
 });
 

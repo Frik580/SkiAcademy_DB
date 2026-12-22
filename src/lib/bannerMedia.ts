@@ -14,6 +14,15 @@ export function resolveBannerFocalPoint(value: unknown): number {
   return Math.min(100, Math.max(0, value));
 }
 
+/** Data saver or a 2G-class connection: a multi-megabyte background video is not worth starting. */
+export function isConstrainedConnection(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const { connection } = navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  };
+  return connection?.saveData === true || /(^|-)2g$/.test(connection?.effectiveType ?? '');
+}
+
 const IMAGE_EXTENSIONS = /\.(webp|jpe?g|png|avif)$/i;
 const VIDEO_EXTENSIONS = /\.(mp4|webm|mov)$/i;
 

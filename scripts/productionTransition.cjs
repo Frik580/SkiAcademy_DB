@@ -1,20 +1,19 @@
-// The one approved addition to the Production fleet. An ordinary release never creates a
-// Function: only `--transition <id>` may create exactly these, and nothing else in that release.
-// Remove the entry (set it to null) in the first change after the transition is accepted.
+// An approved addition to the Production fleet. An ordinary release never creates a Function:
+// only `--transition <id>` may create exactly the pinned ones, and nothing else in that release.
+//
+// None is pending: ca-perf-02 (67 -> 69) was completed on 22.12.2026. Until the next one is pinned
+// here by its own reviewed change, no release can create a Function and a missing one is drift.
+// A transition is a frozen object:
+//   id                 the --transition argument and part of the typed phrase
+//   creates            the exact private Functions (scheduler or eventarc) it adds
+//   publicationSwitch  Firestore document that must hold enabled=false before they exist
+//   schedulerTargets   created jobs moved from the Firebase CLI URL (cloudfunctions.net) to the
+//                      manifest URL (run.app) before the ordinary job check
 const { isDeepStrictEqual: equal } = require('node:util');
 const { functions, project } = require('./productionIdentity.json');
 const { runtimeMember, serviceOf } = require('./productionInitial.cjs');
 
-const pending = Object.freeze({
-  id: 'ca-perf-02',
-  creates: Object.freeze(['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating']),
-  // The new Functions publish guest-visible data on their first run unless this is false.
-  publicationSwitch: 'public_read_model_state/home',
-  // The Firebase CLI targets a Scheduler job it creates at the new Function's cloudfunctions.net
-  // URL; Production jobs call the run.app URL pinned in the manifest. Only these jobs, only on
-  // their CREATE, are moved to the manifest URL and audience before the ordinary job check.
-  schedulerTargets: Object.freeze(['scheduledReconcilePublicHome']),
-});
+const pending = null;
 
 const phraseOf = (transition) =>
   'CREATE ' + transition.creates.length + ' FUNCTIONS ' + transition.id;
@@ -42,7 +41,7 @@ const approvalOf = (transition) => ({
 
 // Which approved Functions Production still lacks: all of them or none. Half is an interrupted
 // transition and stops every release until the created half is deleted by its own procedure.
-function missingCreates(liveIds, check, transition = pending) {
+function missingCreates(liveIds, check, transition = module.exports.pending) {
   if (!transition) return [];
   const missing = transition.creates.filter((id) => !liveIds.includes(id));
   check(
@@ -57,7 +56,7 @@ function missingCreates(liveIds, check, transition = pending) {
 }
 
 // The owner turns publication off before the Functions exist; an absent document is not enough.
-async function requirePublicationOff(get, check, transition = pending) {
+async function requirePublicationOff(get, check, transition = module.exports.pending) {
   const path = transition.publicationSwitch;
   const doc = await get(
     'firestore',
@@ -67,7 +66,7 @@ async function requirePublicationOff(get, check, transition = pending) {
   return path + ' enabled=false';
 }
 
-function validateTransition(a, check, transition = pending) {
+function validateTransition(a, check, transition = module.exports.pending) {
   check(
     transition &&
       a.mode === 'normal' &&

@@ -1,7 +1,7 @@
 // @vitest-environment node
 // CA-OPS-01: end-to-end runner scenarios against an emulated Production. The generated approval
 // bundle is checked by the real Deploy Guard readApproval and validatePlan.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,7 +15,19 @@ import {
   readJournal,
 } from '../../scripts/release/releaseApproval.mjs';
 import { canonicalIndex } from '../../scripts/release/releasePlanner.mjs';
-import { NEW, OLD, analysisOf, snapshotOf } from './productionDeployFixtures';
+import {
+  CA_PERF_02,
+  NEW,
+  OLD,
+  REPOSITORY_TRANSITION,
+  analysisOf,
+  pinTransition,
+  snapshotOf,
+} from './productionDeployFixtures';
+
+// No transition is pinned in the repository; the scenarios below run the ca-perf-02 one.
+beforeEach(() => pinTransition(CA_PERF_02));
+afterEach(() => pinTransition(REPOSITORY_TRANSITION));
 
 const project = manifest.project;
 const ids = Object.keys(manifest.functions);

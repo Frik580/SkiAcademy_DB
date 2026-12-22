@@ -6,7 +6,15 @@ import manifest from '../../scripts/productionIdentity.json';
 import { planRelease } from '../../scripts/release/releasePlanner.mjs';
 import { validatePlan } from '../../scripts/productionRelease.mjs';
 import { parseArgs } from '../../scripts/productionDeploy.mjs';
-import { analysisOf, candidateOf, releaseApproval, snapshotOf } from './productionDeployFixtures';
+import {
+  CA_PERF_02,
+  REPOSITORY_TRANSITION,
+  analysisOf,
+  candidateOf,
+  pinTransition,
+  releaseApproval,
+  snapshotOf,
+} from './productionDeployFixtures';
 
 const require = createRequire(import.meta.url);
 const {
@@ -21,6 +29,8 @@ const SCHEDULED = 'scheduledReconcilePublicHome';
 const RATING = 'syncPublicHomeInstructorRating';
 const created = [SCHEDULED, RATING];
 const PHRASE = 'CREATE 2 FUNCTIONS ca-perf-02';
+beforeEach(() => pinTransition(CA_PERF_02));
+afterEach(() => pinTransition(REPOSITORY_TRANSITION));
 
 function before(present: string[] = []) {
   const snapshot = snapshotOf();
@@ -40,6 +50,37 @@ const approved = () => {
   return releaseApproval(transitionPlan(snapshot), snapshot);
 };
 const codes = (p: any) => p.blocked.map((b: any) => b.code);
+
+describe('no pending transition', () => {
+  beforeEach(() => pinTransition(REPOSITORY_TRANSITION));
+
+  it('pins none after ca-perf-02 and keeps both Functions in the fleet', () => {
+    expect(REPOSITORY_TRANSITION).toBeNull();
+    expect(Object.keys(manifest.functions)).toHaveLength(69);
+    expect(Object.keys(manifest.functions)).toEqual(expect.arrayContaining(created));
+  });
+
+  it('refuses the completed transition and every other CREATE', () => {
+    for (const snapshot of [before(), before(created)])
+      expect(codes(transitionPlan(snapshot))).toContain('UNKNOWN_TRANSITION');
+    for (const scope of ['auto', 'full', 'functions']) {
+      const p = plan({ scope });
+      expect(p.status).toBe('BLOCKED');
+      expect(codes(p)).toContain('GUARD_CREATE_INVOKER');
+      expect(JSON.stringify(p.blocked)).not.toContain('--transition');
+    }
+    expect(plan({ scope: 'functions' }, before(created)).status).toBe('NO_CHANGES');
+  });
+
+  it('rejects an old approval and tolerates no missing Function', () => {
+    pinTransition(CA_PERF_02);
+    const a = approved();
+    pinTransition(REPOSITORY_TRANSITION);
+    expect(() => validatePlan(a)).toThrow('unapproved transition');
+    expect(() => makePolicy(a)).toThrow('unapproved transition');
+    expect(transitions.missingCreates([], assertOk)).toEqual([]);
+  });
+});
 
 describe('fleet transition plan', () => {
   it('pins exactly the two private Functions', () => {

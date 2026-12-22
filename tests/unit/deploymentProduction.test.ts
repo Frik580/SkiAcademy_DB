@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
   mkdtempSync,
@@ -34,6 +34,7 @@ import graph from '../../docs/operations/ca-sec-07h-graph.json';
 import stage from '../../docs/operations/ca-sec-07h-stage.json';
 import prod from '../../docs/operations/ca-sec-07h-prod.json';
 import infra from '../../docs/operations/ca-sec-07h-infra.json';
+import { CA_PERF_02, REPOSITORY_TRANSITION, pinTransition } from './productionDeployFixtures';
 
 const require = createRequire(import.meta.url);
 const {
@@ -1690,6 +1691,12 @@ describe('metadata gates with mocked read-only APIs', () => {
   it.each(['hosting', 'rules'] as const)(
     'keeps a planned %s release possible until the pinned Functions are created',
     async (scope) => {
+      // With no transition pinned a missing Function is a wrong fleet for every release.
+      await expect(exercise('', scope, false, addedAfterAudit)).rejects.toThrow(
+        'initial fleet transition required'
+      );
+      pinTransition(CA_PERF_02);
+      onTestFinished(() => pinTransition(REPOSITORY_TRANSITION));
       await expect(exercise('', scope, false, addedAfterAudit)).resolves.toBeDefined();
       // Half of the addition is an interrupted transition, any other gap is a wrong fleet.
       for (const id of addedAfterAudit)

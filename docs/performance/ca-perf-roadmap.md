@@ -25,7 +25,7 @@
 
 ## CA-PERF-02 — Public Catalog Read Model
 
-Статус: **PRODUCTION_RELEASED, кабинеты после входа NOT VERIFIED**, `57789455`, 22.12.2026. Отклонение по скорости на Staging (холодная p50 2,90 с, повторная 1,10 с) принято владельцем; скорость в Production не измерялась. [Реализация, приёмка и выпуск](ca-perf-02-implementation-and-acceptance.md). Переход Production 67 → 69 [выполнен](../operations/ca-ops-01-production-release.md#13-переход-парка-67--69-ca-perf-02).
+Статус: **DONE / PRODUCTION_VERIFIED**, `57789455`, 22.12.2026. Отклонение по скорости на Staging (холодная p50 2,90 с, повторная 1,10 с) принято владельцем; скорость в Production не измерялась. [Реализация, приёмка и выпуск](ca-perf-02-implementation-and-acceptance.md). Переход Production 67 → 69 [выполнен](../operations/ca-ops-01-production-release.md#13-переход-парка-67--69-ca-perf-02).
 
 - **Объём**: [план](ca-perf-01-public-read-model-design.md#8-план-ca-perf-02).
 - **Зависимости**: ответы на [открытые вопросы](ca-perf-01-public-read-model-design.md#9-открытые-вопросы).

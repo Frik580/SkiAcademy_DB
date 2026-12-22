@@ -1,0 +1,147 @@
+{
+  "wall.webp": {
+    "file": "wall-8fff417552",
+    "width": 7680,
+    "height": 4320,
+    "widths": [640, 1024, 1920],
+    "etag": "ca70e5a2a457288ed05c002391491e41",
+    "modified": "Fri, 01 Nov 2024 14:32:24 GMT"
+  },
+  "wall2.webp": {
+    "file": "wall2-0e74a1566b",
+    "width": 1920,
+    "height": 1280,
+    "widths": [640, 1024, 1920],
+    "etag": "746045ceab745939569a12551891c594",
+    "modified": "Fri, 01 Nov 2024 15:48:35 GMT"
+  },
+  "wall3.webp": {
+    "file": "wall3-3c621126d5",
+    "width": 2100,
+    "height": 1350,
+    "widths": [640, 1024, 1920],
+    "etag": "6767336ebff882fa2019ec43cf626c84",
+    "modified": "Sat, 02 Nov 2024 17:34:34 GMT"
+  },
+  "wall4.webp": {
+    "file": "wall4-79b2bb3ea8",
+    "width": 3000,
+    "height": 2000,
+    "widths": [640, 1024, 1920],
+    "etag": "f55c323e5e6738695895d511b4c59b14",
+    "modified": "Sat, 02 Nov 2024 19:00:48 GMT"
+  },
+  "wall5.webp": {
+    "file": "wall5-6b3ee0d3c6",
+    "width": 2560,
+    "height": 1600,
+    "widths": [640, 1024, 1920],
+    "etag": "f9f863fd06c86d4d6c21659ee4ac0d9f",
+    "modified": "Sat, 02 Nov 2024 19:00:52 GMT"
+  },
+  "wall6.webp": {
+    "file": "wall6-550d2af8d1",
+    "width": 3840,
+    "height": 2400,
+    "widths": [640, 1024, 1920],
+    "etag": "6dd53cf9b2e3d6d4cad24b8df741400e",
+    "modified": "Sat, 02 Nov 2024 19:00:49 GMT"
+  },
+  "wall7.webp": {
+    "file": "wall7-9725cd60c0",
+    "width": 5120,
+    "height": 2880,
+    "widths": [640, 1024, 1920],
+    "etag": "e8d96ad898c1a15852899cceb6c174ad",
+    "modified": "Sat, 02 Nov 2024 19:00:51 GMT"
+  },
+  "images/about.jpg": {
+    "file": "about-dd5122440b",
+    "width": 4000,
+    "height": 2667,
+    "widths": [640, 1024, 1920],
+    "etag": "3108edc193f5a88b7003e4b73864546f",
+    "modified": "Tue, 04 Aug 2026 15:48:14 GMT"
+  },
+  "images/group.png": {
+    "file": "group-50420fc86c",
+    "width": 1672,
+    "height": 941,
+    "widths": [640, 1024, 1672],
+    "etag": "d6d32677a68cd176a802a2eda8e357eb",
+    "modified": "Mon, 28 Sep 2026 18:42:36 GMT"
+  },
+  "images/girl.mp4": {
+    "file": "girl-poster-322c8ac962",
+    "width": 1264,
+    "height": 720,
+    "widths": [640, 1024, 1264],
+    "etag": "5ca8070826b56368f3c98fefce8fd765",
+    "modified": "Mon, 28 Sep 2026 17:12:28 GMT",
+    "video": "girl-a3c0995a79.mp4"
+  },
+  "wall2.mp4": {
+    "file": "wall2-poster-b19eeeea0f",
+    "width": 1168,
+    "height": 768,
+    "widths": [640, 1024, 1168],
+    "etag": "c4ea0f75603dcf20880d71ddaecbb8af",
+    "modified": "Sat, 26 Sep 2026 12:52:39 GMT"
+  },
+  "wall3.mp4": {
+    "file": "wall3-poster-1db3b1ae51",
+    "width": 1184,
+    "height": 768,
+    "widths": [640, 1024, 1184],
+    "etag": "10848689589c3da4a9be9cf28832a6d5",
+    "modified": "Fri, 25 Sep 2026 15:22:25 GMT"
+  },
+  "wall4.mp4": {
+    "file": "wall4-poster-e38dca2ab0",
+    "width": 1168,
+    "height": 768,
+    "widths": [640, 1024, 1168],
+    "etag": "d4a142417ddb80a1eacc4e6123b7a650",
+    "modified": "Fri, 25 Sep 2026 15:25:10 GMT"
+  },
+  "wall5.mp4": {
+    "file": "wall5-poster-33c4b0fa61",
+    "width": 1200,
+    "height": 752,
+    "widths": [640, 1024, 1200],
+    "etag": "f5e9f0e0cf7ca765e11d9713e88bc3ef",
+    "modified": "Fri, 25 Sep 2026 15:29:58 GMT"
+  },
+  "level/dark.png": {
+    "file": "dark-fcc3b9d650",
+    "width": 1536,
+    "height": 1024,
+    "widths": [640, 1024, 1536],
+    "etag": "478e3acb3682fc316ee415ff5674c4d9",
+    "modified": "Sat, 01 Aug 2026 14:55:39 GMT"
+  },
+  "level/light.png": {
+    "file": "light-7e0462e3bb",
+    "width": 1536,
+    "height": 1024,
+    "widths": [640, 1024, 1536],
+    "etag": "ce0ee18ca1bab90607a2db902b43f739",
+    "modified": "Sat, 01 Aug 2026 14:55:48 GMT"
+  },
+  "courses/beginners.jpg": {
+    "file": "beginners-0d91eed0f2",
+    "width": 700,
+    "height": 700,
+    "widths": [640, 700],
+    "etag": "90619efe3baa281688e7fc62b0aedf61",
+    "modified": "Sun, 19 Jul 2026 18:00:06 GMT"
+  },
+  "courses/carve.jpg": {
+    "file": "carve-f82c105a1c",
+    "width": 4000,
+    "height": 2667,
+    "widths": [640, 1024, 1920],
+    "etag": "f6f48904eacfa8fc7bd24f85f345feae",
+    "modified": "Sun, 19 Jul 2026 18:00:30 GMT"
+  }
+}

@@ -15,7 +15,14 @@ import {
   resolveHeroBackgroundUrl,
   resolveHeroOriginUrl,
 } from '../../lib/mediaAssets';
-import { normalizeBannerMediaMode, resolveBannerFocalPoint } from '../../lib/bannerMedia';
+import {
+  deriveBannerVideoUrl,
+  isConstrainedConnection,
+  normalizeBannerMediaMode,
+  resolveBannerFocalPoint,
+} from '../../lib/bannerMedia';
+import { staticStill, staticVideo } from '../../lib/staticMedia';
+import { useCurrentMedia } from '../../lib/staticMediaFreshness';
 import {
   BannerMedia,
   type BannerVideoFailureKind,
@@ -80,11 +87,14 @@ const buildScrimGradient = (theme: Theme, isMobile = false): string => {
 
 const padSlideIndex = (n: number) => String(n).padStart(2, '0');
 
-const slideUsesVideo = (
-  slide: CustomHeroSlide | undefined,
-  reduceMotion: boolean | null
-): boolean =>
-  normalizeBannerMediaMode(slide?.backgroundMediaMode) === 'video' && reduceMotion !== true;
+const isVideoSlide = (slide: CustomHeroSlide | undefined): boolean =>
+  normalizeBannerMediaMode(slide?.backgroundMediaMode) === 'video';
+
+/** Configured URL of the media that the slide shows: its image, or the video derived from it. */
+const slideMediaUrl = (slide: CustomHeroSlide | undefined, slideIndex: number): string => {
+  const origin = resolveHeroOriginUrl(resolveSlideBackgroundKey(slide, slideIndex));
+  return isVideoSlide(slide) ? deriveBannerVideoUrl(origin) : origin;
+};
 
 export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   data: {
@@ -100,6 +110,9 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   const { t } = useLanguage();
   const sectionRef = useRef<HTMLElement | null>(null);
   const shouldReduceMotion = useReducedMotion();
+  const [constrainedConnection] = useState(isConstrainedConnection);
+  /** The first slide's still has loaded, so other slides may use the connection. */
+  const [leadStillSettled, setLeadStillSettled] = useState(false);
   const [carousel, setCarousel] = useState<{
     current: number;
     presented: number | null;
@@ -187,6 +200,31 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     }
     return base;
   }, [rawSlides, slidesRandomOrder, configReady]);
+  const currentMedia = useCurrentMedia(slides.map(slideMediaUrl));
+  /** Background URL of a slide; a replaced file gets a versioned URL. */
+  const slideOrigin = useCallback(
+    (slide: CustomHeroSlide | undefined, slideIndex: number): string => {
+      const media = slideMediaUrl(slide, slideIndex);
+      const current = currentMedia(media);
+      return current === media
+        ? resolveHeroOriginUrl(resolveSlideBackgroundKey(slide, slideIndex))
+        : current;
+    },
+    [currentMedia]
+  );
+  /** Prepared first frame of the slide's video, when that video is a known one. */
+  const slidePoster = useCallback(
+    (slide: CustomHeroSlide | undefined, slideIndex: number) =>
+      isVideoSlide(slide) ? staticStill(currentMedia(slideMediaUrl(slide, slideIndex))) : undefined,
+    [currentMedia]
+  );
+  const usesVideo = useCallback(
+    (slide: CustomHeroSlide | undefined): boolean =>
+      isVideoSlide(slide) &&
+      shouldReduceMotion !== true &&
+      !(constrainedConnection && slidePoster(slide, 0)),
+    [shouldReduceMotion, constrainedConnection, slidePoster]
+  );
 
   const slideInterval = slideIntervalSeconds || 6;
 
@@ -226,18 +264,15 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
   }, [slides.length, currentSlide, setCurrentSlide]);
 
   const activeSlide = slides[currentSlide];
-  const activeNeedsVideo = slideUsesVideo(activeSlide, shouldReduceMotion);
-  const activeVideoSource = resolveHeroOriginUrl(
-    resolveSlideBackgroundKey(activeSlide, currentSlide)
-  );
+  const activeNeedsVideo = usesVideo(activeSlide);
+  const activeVideoSource = slideOrigin(activeSlide, currentSlide);
   slideReadinessRef.current = (index, activation) => {
-    const video = slideUsesVideo(slides[index], shouldReduceMotion);
+    const video = usesVideo(slides[index]);
     const settled =
       !video ||
       (readyVideo?.activation === activation &&
         readyVideo.slideId === slides[index]?.id &&
-        readyVideo.source ===
-          resolveHeroOriginUrl(resolveSlideBackgroundKey(slides[index], index)));
+        readyVideo.source === slideOrigin(slides[index], index));
     return { video, settled, visible: !video || (settled && readyVideo?.hasVisibleMedia === true) };
   };
   const activeFrameReady =
@@ -250,11 +285,14 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     Boolean(activeSlide) &&
     (!activeNeedsVideo || (activeFrameReady && readyVideo?.hasVisibleMedia === true));
   // Commit all presentation bindings in the same render; keep the full previous slide while preparing.
-  const presentedSlide = activeMediaVisible ? currentSlide : carousel.presented;
+  // Nothing presented yet: show the copy at once, its media appears underneath when it arrives.
+  const presentedSlide =
+    activeMediaVisible || (carousel.presented === null && activeSlide)
+      ? currentSlide
+      : carousel.presented;
   const sourceKey = useCallback(
-    (index: number) =>
-      `${slides[index]?.id}:${resolveHeroOriginUrl(resolveSlideBackgroundKey(slides[index], index))}`,
-    [slides]
+    (index: number) => `${slides[index]?.id}:${slideOrigin(slides[index], index)}`,
+    [slides, slideOrigin]
   );
   const mediaConfiguration = slides
     .map(
@@ -388,11 +426,10 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     }, HERO_CROSSFADE_MS);
     return () => window.clearTimeout(id);
   }, [outgoingSlide, currentSlide, carousel.activation, activeMediaVisible, presentedSlide]);
-  const carouselHasVideo = slides.some((slide) => slideUsesVideo(slide, shouldReduceMotion));
+  const carouselHasVideo = slides.some((slide) => usesVideo(slide));
   // Keep the two banner decoders/resources across cycles, including image slides.
   // Larger configurations retain the existing active/outgoing/next eviction budget.
-  const retainVideos =
-    slides.filter((slide) => slideUsesVideo(slide, shouldReduceMotion)).length <= 2;
+  const retainVideos = slides.filter((slide) => usesVideo(slide)).length <= 2;
 
   // Image-only carousels keep a continuous interval that does not reset on manual navigation.
   useEffect(() => {
@@ -434,34 +471,28 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     transitionTimingFunction: 'cubic-bezier(0.4, 0, 0.2, 1)',
   } as const;
 
-  // Preload the first slide image only when that slide is not a healthy video.
+  // Preload the first slide image only when it is dynamic and not a healthy video.
+  // A prepared picture is requested in the same commit, with its own format and priority.
   useLayoutEffect(() => {
     if (slides.length === 0) return;
-    if (slideUsesVideo(slides[0], shouldReduceMotion)) {
+    if (usesVideo(slides[0])) {
       return preloadHeroLcpImage('');
     }
-    const lcpKey = resolveSlideBackgroundKey(slides[0], 0);
+    const lcpKey = slideOrigin(slides[0], 0);
+    if (staticStill(lcpKey)) return preloadHeroLcpImage('');
     const lcpUrl = resolveHeroBackgroundUrl(lcpKey);
     return preloadHeroLcpImage(lcpUrl, heroBackgroundSrcSet(lcpKey));
-  }, [slides, shouldReduceMotion]);
+  }, [slides, usesVideo, slideOrigin]);
 
-  // Warm the next image slide. Video successors are buffered by BannerMedia instead.
-  useEffect(() => {
-    if (slides.length <= 1) return;
-    const nextIdx = (currentSlide + 1) % slides.length;
-    const nextSlide = slides[nextIdx];
-    if (slideUsesVideo(nextSlide, shouldReduceMotion)) return;
-    const nextUrl = resolveHeroBackgroundUrl(resolveSlideBackgroundKey(nextSlide, nextIdx));
-    const img = new Image();
-    img.src = nextUrl;
-  }, [slides, currentSlide, shouldReduceMotion]);
+  const leadHasStill = Boolean(slidePoster(slides[0], 0) ?? staticStill(slideOrigin(slides[0], 0)));
+  // After any navigation a slide that is no longer active may still be the visible one.
+  const otherSlidesAllowed = !leadHasStill || leadStillSettled || carousel.activation > 0;
 
   const scrim = buildScrimGradient(theme, isMobile);
-  const outgoingVideoRetained =
-    outgoingSlide !== null && slideUsesVideo(slides[outgoingSlide], shouldReduceMotion);
+  const outgoingVideoRetained = outgoingSlide !== null && usesVideo(slides[outgoingSlide]);
   const nextVideoIndex = slides.length > 1 ? (currentSlide + 1) % slides.length : -1;
   const videoRoles = new Map<number, BannerVideoRole>();
-  if (slideUsesVideo(slides[currentSlide], shouldReduceMotion)) {
+  if (usesVideo(slides[currentSlide])) {
     videoRoles.set(currentSlide, 'ACTIVE');
   }
   if (
@@ -476,7 +507,7 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
     !outgoingVideoRetained &&
     nextVideoIndex >= 0 &&
     nextVideoIndex !== currentSlide &&
-    slideUsesVideo(slides[nextVideoIndex], shouldReduceMotion) &&
+    usesVideo(slides[nextVideoIndex]) &&
     !videoRoles.has(nextVideoIndex)
   ) {
     videoRoles.set(nextVideoIndex, 'NEXT_PRELOAD');
@@ -539,11 +570,11 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
             const isActive = idx === currentSlide;
             const isVisible = idx === presentedSlide;
             const videoRole = videoRoles.get(idx);
-            const bgKey = resolveSlideBackgroundKey(slide, idx);
-            const bgOriginUrl = resolveHeroOriginUrl(bgKey);
-            const slideIsVideo = slideUsesVideo(slide, shouldReduceMotion);
-            const bgUrl = slideIsVideo ? bgOriginUrl : resolveHeroBackgroundUrl(bgKey);
-            const srcSet = slideIsVideo ? undefined : heroBackgroundSrcSet(bgKey);
+            const bgOriginUrl = slideOrigin(slide, idx);
+            const slideIsVideo = usesVideo(slide);
+            const bgUrl = slideIsVideo ? bgOriginUrl : resolveHeroBackgroundUrl(bgOriginUrl);
+            const srcSet = slideIsVideo ? undefined : heroBackgroundSrcSet(bgOriginUrl);
+            const mountMedia = idx === 0 || isActive || otherSlidesAllowed;
             return (
               <div
                 key={slide.id || `hero-bg-${idx}`}
@@ -555,54 +586,61 @@ export const HeroCarousel: React.FC<HeroCarouselProps> = ({
                   zIndex: isActive ? 2 : 1,
                 }}
               >
-                <BannerMedia
-                  imageUrl={bgUrl}
-                  videoSourceImageUrl={bgOriginUrl}
-                  mediaMode={slide.backgroundMediaMode}
-                  isActive={isActive}
-                  shouldLoadVideo={videoRole === 'ACTIVE'}
-                  shouldPreloadVideo={videoRole === 'NEXT_PRELOAD' || videoRole === 'OUTGOING'}
-                  retainVideo={retainVideos}
-                  videoRole={videoRole}
-                  slideIndex={idx}
-                  slideId={slide.id}
-                  onVideoActivationStart={
-                    videoRole === 'ACTIVE'
-                      ? () => {
-                          setReadyVideo(null);
-                          // A source/mode replacement cannot retain a presentation whose resource was replaced.
-                          setCarousel((prev) => ({
-                            ...prev,
-                            activation: prev.activation + 1,
-                            presented:
-                              prev.presented === idx && prev.current === idx
-                                ? null
-                                : prev.presented,
-                          }));
-                        }
-                      : undefined
-                  }
-                  onVideoReady={
-                    videoRole === 'ACTIVE'
-                      ? (hasVisibleMedia, failureKind) =>
-                          setReadyVideo({
-                            activation: carousel.activation,
-                            slideId: slide.id,
-                            source: bgOriginUrl,
-                            hasVisibleMedia,
-                            failureKind,
-                          })
-                      : undefined
-                  }
-                  mobileFocalPointX={resolveBannerFocalPoint(slide.mobileFocalPointX)}
-                  className="hero-banner-media absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
-                  srcSet={srcSet}
-                  sizes="100vw"
-                  fetchpriority={idx === 0 ? 'high' : 'low'}
-                  decoding={isActive ? 'sync' : 'async'}
-                  loading={idx === 0 ? 'eager' : 'lazy'}
-                  draggable={false}
-                />
+                {mountMedia && (
+                  <BannerMedia
+                    imageUrl={bgUrl}
+                    videoSourceImageUrl={bgOriginUrl}
+                    mediaMode={slide.backgroundMediaMode}
+                    still={staticStill(bgOriginUrl)}
+                    poster={slidePoster(slide, idx)}
+                    preparedVideoUrl={staticVideo(currentMedia(slideMediaUrl(slide, idx)))}
+                    stillOnly={!slideIsVideo}
+                    onStillSettled={idx === 0 ? () => setLeadStillSettled(true) : undefined}
+                    isActive={isActive}
+                    shouldLoadVideo={videoRole === 'ACTIVE'}
+                    shouldPreloadVideo={videoRole === 'NEXT_PRELOAD' || videoRole === 'OUTGOING'}
+                    retainVideo={retainVideos}
+                    videoRole={videoRole}
+                    slideIndex={idx}
+                    slideId={slide.id}
+                    onVideoActivationStart={
+                      videoRole === 'ACTIVE'
+                        ? () => {
+                            setReadyVideo(null);
+                            // A source/mode replacement cannot retain a presentation whose resource was replaced.
+                            setCarousel((prev) => ({
+                              ...prev,
+                              activation: prev.activation + 1,
+                              presented:
+                                prev.presented === idx && prev.current === idx
+                                  ? null
+                                  : prev.presented,
+                            }));
+                          }
+                        : undefined
+                    }
+                    onVideoReady={
+                      videoRole === 'ACTIVE'
+                        ? (hasVisibleMedia, failureKind) =>
+                            setReadyVideo({
+                              activation: carousel.activation,
+                              slideId: slide.id,
+                              source: bgOriginUrl,
+                              hasVisibleMedia,
+                              failureKind,
+                            })
+                        : undefined
+                    }
+                    mobileFocalPointX={resolveBannerFocalPoint(slide.mobileFocalPointX)}
+                    className="hero-banner-media absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+                    srcSet={srcSet}
+                    sizes="100vw"
+                    fetchpriority={idx === 0 ? 'high' : 'low'}
+                    decoding={isActive ? 'sync' : 'async'}
+                    loading={idx === 0 ? 'eager' : 'lazy'}
+                    draggable={false}
+                  />
+                )}
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{ backgroundImage: scrim }}

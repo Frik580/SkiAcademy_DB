@@ -7,6 +7,7 @@ import { HERO_CROSSFADE_MS, HeroCarousel } from '../../src/app/components/HeroCa
 import { BANNER_VIDEO_STARTUP_WATCHDOG_MS } from '../../src/ui/BannerMedia';
 import type { CustomHeroSlide } from '../../src/types';
 import { mockBannerVideoFrames } from './helpers/bannerVideoFrames';
+import { staticVideo } from '../../src/lib/staticMedia';
 
 const play = vi.fn(() => Promise.resolve());
 const pause = vi.fn();
@@ -39,6 +40,7 @@ const originalLoad = HTMLMediaElement.prototype.load;
 afterEach(() => {
   document.querySelectorAll('link[data-hero-lcp-preload]').forEach((node) => node.remove());
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   Object.defineProperty(HTMLMediaElement.prototype, 'load', {
     configurable: true,
     value: originalLoad,
@@ -132,7 +134,8 @@ function expectPresentation(container: HTMLElement, index: number) {
   );
 }
 
-const CARVE_GIRL_MP4 = 'https://storage.yandexcloud.net/carve/images/girl.mp4';
+// Not in the static media manifest: these lifecycle scenarios cover videos without a prepared poster.
+const CARVE_GIRL_MP4 = 'https://storage.yandexcloud.net/carve/images/girl-custom.mp4';
 
 describe('HeroCarousel video preload', () => {
   it('plays carve mp4 banners directly without /api/img', () => {
@@ -149,7 +152,7 @@ describe('HeroCarousel video preload', () => {
     const activeVideo = layer.querySelector('video');
     expect(activeVideo).toHaveAttribute('src', CARVE_GIRL_MP4);
     expect(activeVideo?.getAttribute('src')).not.toContain('/api/img');
-    expect(layer.innerHTML).not.toContain('girl.mp4.mp4');
+    expect(layer.innerHTML).not.toContain('.mp4.mp4');
     expect(layer.querySelector('img')).toBeNull();
   });
 
@@ -360,10 +363,12 @@ describe('HeroCarousel video preload', () => {
     act(() => {
       vi.advanceTimersByTime(5000);
     });
-    expect(backgroundLayers(container)[0]).toHaveClass('opacity-0');
+    // The copy is already presented; only the video itself waits for its frame.
+    expect(container.querySelector('video')).toHaveStyle({ opacity: '0' });
+    expectPresentation(container, 0);
 
     fireEvent.canPlay(container.querySelector('video')!);
-    expect(backgroundLayers(container)[0]).toHaveClass('opacity-0');
+    expect(container.querySelector('video')).toHaveStyle({ opacity: '0' });
     confirmPlayback(container.querySelector('video')!);
 
     act(() => {
@@ -879,12 +884,12 @@ describe('HeroCarousel activation frames', () => {
         const video = layerVideo(container, 0);
         expect(video).toHaveAttribute('data-video-role', 'ACTIVE');
         expect(container.querySelector('section')).toHaveAttribute('data-desired-slide', '0');
-        expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '');
+        expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '0');
         act(() => {
           vi.advanceTimersByTime(7000);
         });
         expect(layerVideo(container, 0)).toBe(video);
-        expect(container.querySelector('[aria-hidden="false"]')).toBeNull();
+        expect(video).toHaveStyle({ opacity: '0' });
         expect(container.querySelector('section')).toHaveAttribute('data-desired-slide', '0');
         setMediaState(video, 2, 1);
         fireEvent.loadedMetadata(video);
@@ -893,7 +898,7 @@ describe('HeroCarousel activation frames', () => {
         act(() => {
           vi.advanceTimersByTime(249);
         });
-        expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '');
+        expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '0');
         frames.deliver(video);
         expectPresentation(container, 0);
         act(() => {
@@ -927,7 +932,7 @@ describe('HeroCarousel activation frames', () => {
       });
       expect(layerVideo(container, 0)).toBe(video);
       expect(container.querySelector('section')).toHaveAttribute('data-desired-slide', '0');
-      expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '');
+      expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '0');
       act(() => {
         vi.advanceTimersByTime(1);
       });
@@ -946,7 +951,7 @@ describe('HeroCarousel activation frames', () => {
     const video = layerVideo(container, 0);
     setMediaState(video, 2, 1);
     fireEvent.loadedData(video);
-    expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '');
+    expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '0');
     fireEvent.playing(video);
     expectPresentation(container, 0);
   });
@@ -1043,7 +1048,7 @@ describe('HeroCarousel activation frames', () => {
       vi.advanceTimersByTime(BANNER_VIDEO_STARTUP_WATCHDOG_MS * 3);
     });
     expect(play).toHaveBeenCalledTimes(2);
-    expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '');
+    expect(container.querySelector('section')).toHaveAttribute('data-presented-slide', '1');
   });
 
   it('restarts girl.mp4 through five full cycles without resource churn or stale readiness', () => {
@@ -1071,7 +1076,7 @@ describe('HeroCarousel activation frames', () => {
         expect(video).toHaveAttribute('src', CARVE_GIRL_MP4);
         expect(video.currentTime).toBe(0);
         expect(video).toHaveStyle({ opacity: '0' });
-        expect(backgroundLayers(container)[0]).toHaveClass('opacity-0');
+        if (cycle > 0) expect(backgroundLayers(container)[0]).toHaveClass('opacity-0');
         if (cycle > 0) expect(backgroundLayers(container)[2]).toHaveClass('opacity-100');
         if (cycle > 0) expectPresentation(container, 2);
         // Old readiness must neither reveal nor start the new slide's interval.
@@ -1403,7 +1408,6 @@ describe('HeroCarousel activation frames', () => {
         rerender(view(original));
         const video = layerVideo(container, 0);
         setMediaState(video, 2, 1);
-        expect(backgroundLayers(container)[0]).toHaveClass('opacity-0');
         expect(video).toHaveStyle({ opacity: '0' });
         act(() => {
           vi.advanceTimersByTime(5000);
@@ -1421,6 +1425,136 @@ describe('HeroCarousel activation frames', () => {
 function focalX(element: Element | null): string {
   return (element as HTMLElement | null)?.style.getPropertyValue('--hero-mobile-position-x') ?? '';
 }
+
+describe('HeroCarousel prepared media', () => {
+  const PREPARED_VIDEO = 'https://storage.yandexcloud.net/carve/images/girl.mp4';
+  const COMPRESSED_VIDEO = staticVideo(PREPARED_VIDEO)!;
+  const PREPARED_IMAGE = 'https://storage.yandexcloud.net/carve/images/group.png';
+  const poster = (container: HTMLElement) =>
+    container.querySelector<HTMLImageElement>('img[data-hero-poster]');
+
+  it('shows copy and poster at once, then loads the video and the other slides', () => {
+    vi.stubEnv('VITE_IMAGE_PROXY', 'true');
+    const { container } = renderCarousel([
+      slide('girl', 'video', PREPARED_VIDEO),
+      slide('group', 'image', PREPARED_IMAGE),
+    ]);
+    expectPresentation(container, 0);
+    expect(poster(container)?.getAttribute('src')).toMatch(/^\/assets\/media\/girl-poster-/);
+    expect(container.querySelector('video')).toBeNull();
+    expect(container.querySelectorAll('.z-0 img')).toHaveLength(1);
+
+    fireEvent.load(poster(container)!);
+    const video = container.querySelector('video')!;
+    expect(video).toHaveAttribute('src', COMPRESSED_VIDEO);
+    expect(video).toHaveStyle({ opacity: '0' });
+    const next = backgroundLayers(container)[1].querySelector('img');
+    expect(next?.getAttribute('src')).toMatch(/^\/assets\/media\/group-/);
+    expect(container.innerHTML).not.toContain('/api/img');
+    expect(document.querySelector('link[data-hero-lcp-preload]')).toBeNull();
+
+    confirmPlayback(video);
+    expect(video).toHaveStyle({ opacity: '1' });
+    expect(poster(container)).not.toBeNull();
+  });
+
+  it('keeps the poster and the carousel running when autoplay is refused', async () => {
+    vi.useFakeTimers();
+    play.mockImplementation(() => Promise.reject(new Error('autoplay blocked')));
+    const { container } = renderCarousel(
+      [slide('girl', 'video', PREPARED_VIDEO), slide('group', 'image', PREPARED_IMAGE)],
+      5
+    );
+    fireEvent.load(poster(container)!);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(container.querySelector('video')).toBeNull();
+    expect(poster(container)).not.toBeNull();
+    expectPresentation(container, 0);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    expectPresentation(container, 1);
+  });
+
+  it('still plays the video when the poster file is missing', () => {
+    const { container } = renderCarousel([slide('girl', 'video', PREPARED_VIDEO)]);
+    fireEvent.error(poster(container)!);
+    expect(poster(container)).toBeNull();
+    expect(container.querySelector('video')).toHaveAttribute('src', COMPRESSED_VIDEO);
+  });
+
+  it('plays the source video when the compressed copy cannot be loaded', () => {
+    const { container } = renderCarousel([slide('girl', 'video', PREPARED_VIDEO)]);
+    fireEvent.load(poster(container)!);
+    const compressed = container.querySelector('video')!;
+    expect(compressed).toHaveAttribute('src', COMPRESSED_VIDEO);
+    Object.defineProperty(compressed, 'error', { configurable: true, value: { code: 4 } });
+    fireEvent.error(compressed);
+    const source = container.querySelector('video')!;
+    expect(source).toHaveAttribute('src', PREPARED_VIDEO);
+    Reflect.deleteProperty(source, 'error');
+    confirmPlayback(source);
+    expect(source).toHaveStyle({ opacity: '1' });
+  });
+
+  it('starts the video when the poster request stalls', () => {
+    vi.useFakeTimers();
+    const { container } = renderCarousel([slide('girl', 'video', PREPARED_VIDEO)]);
+    act(() => {
+      vi.advanceTimersByTime(BANNER_VIDEO_STARTUP_WATCHDOG_MS - 1);
+    });
+    expect(container.querySelector('video')).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(container.querySelector('video')).toHaveAttribute('src', COMPRESSED_VIDEO);
+  });
+
+  it('keeps the visible slide mounted when navigation starts before the first poster loads', () => {
+    const { container } = renderCarousel([
+      slide('girl', 'video', PREPARED_VIDEO),
+      slide('group', 'image', PREPARED_IMAGE),
+      slide('other', 'video'),
+    ]);
+    const next = () => fireEvent.click(container.querySelector('button[aria-label^="goToSlide"]')!);
+    next();
+    expectPresentation(container, 1);
+    next();
+    expectPresentation(container, 1);
+    expect(backgroundLayers(container)[1].querySelector('img')).not.toBeNull();
+  });
+
+  it('does not download a known video with data saver, but keeps an unknown one', () => {
+    Object.defineProperty(navigator, 'connection', {
+      configurable: true,
+      value: { saveData: true, effectiveType: '4g' },
+    });
+    try {
+      const known = renderCarousel([slide('girl', 'video', PREPARED_VIDEO)]);
+      fireEvent.load(poster(known.container)!);
+      expect(known.container.querySelector('video')).toBeNull();
+      expect(poster(known.container)).not.toBeNull();
+      known.unmount();
+      const unknown = renderCarousel([slide('girl', 'video', CARVE_GIRL_MP4)]);
+      expect(unknown.container.querySelector('video')).not.toBeNull();
+    } finally {
+      Reflect.deleteProperty(navigator, 'connection');
+    }
+  });
+
+  it('falls back to the dynamic image for a URL that an administrator replaced', () => {
+    vi.stubEnv('VITE_IMAGE_PROXY', 'true');
+    const { container } = renderCarousel([
+      slide('new', 'image', 'https://storage.yandexcloud.net/carve/images/new-group.png'),
+    ]);
+    const image = container.querySelector('.z-0 img');
+    expect(image?.getAttribute('src')).toContain('/api/img?');
+    expect(container.querySelector('picture')).toBeNull();
+  });
+});
 
 describe('HeroCarousel mobile focal point', () => {
   it('centers an existing banner that has no mobileFocalPointX', () => {

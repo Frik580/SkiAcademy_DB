@@ -3,6 +3,9 @@ import type { ReactNode } from 'react';
 import { vi } from 'vitest';
 import './helpers/firestoreNetworkGuard';
 
+// Unit tests never ask the real bucket whether a prepared image is still current.
+vi.mock('../src/lib/staticMediaProbe', () => ({ probeLastModified: vi.fn(async () => undefined) }));
+
 vi.mock('../src/app/providers/CurrencyContext', () => ({
   useCurrency: () => ({
     currency: 'KZT' as const,

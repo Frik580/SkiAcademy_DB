@@ -8,32 +8,32 @@
 
 ## 2. Аудит: что было необходимой защитой, а что следствием архитектуры
 
-| Ограничение до CA-OPS-01 | Класс | Решение |
-| --- | --- | --- |
-| Approval привязан к SHA, project, scope, фазам, baseline, TTL ≤ 1 ч, digest каждого evidence | необходимая защита | сохранено без изменений; bundle теперь пишет runner |
-| Digest передаётся «отдельным каналом» (`CARVE_APPROVAL_SHA256`) | способ доказать решение владельца | заменено: подтверждение только в интерактивном TTY, в CI и средах агентов отклоняется; digest передаётся in-process |
-| Ручные evidence `compatibility`, `rollback`, `candidateReview`, `transitionOrder`, `iam` | ручная организация процесса | автоматизированы из реальных чтений (§6) |
-| Каждая Function в каждом выпуске (`approved.size === ids.length`, `SKIP` только при live SHA = SHA выпуска) | следствие архитектуры | selective deploy при доказанной изоляции (§4) |
-| Один SHA на весь fleet в проверках | следствие архитектуры | каждая Function проверяется по своему ожидаемому SHA |
-| `indexDelta` всегда `[]` | следствие архитектуры | управляемая фаза `indexes` (§5) |
-| Запрет DELETE/recreation Functions, IAM-записей, Scheduler DELETE, посторонних ресурсов | необходимая защита | сохранено; planner блокирует такие планы до сборки |
-| Live gate до и после каждой фазы, проверка revision/image/SA/labels/Eventarc/Scheduler/invoker | необходимая защита | сохранено, расширено на смешанные SHA |
-| Rollback вне runner'а, вручную по runbook | ручная организация | `deploy:prod:rollback` с readback (§8) |
-| Partial release требовал ручной сверки и нового bundle | ручная организация | журнал и `deploy:prod:complete` (§8) |
+| Ограничение до CA-OPS-01                                                                                    | Класс                             | Решение                                                                                                             |
+| ----------------------------------------------------------------------------------------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Approval привязан к SHA, project, scope, фазам, baseline, TTL ≤ 1 ч, digest каждого evidence                | необходимая защита                | сохранено без изменений; bundle теперь пишет runner                                                                 |
+| Digest передаётся «отдельным каналом» (`CARVE_APPROVAL_SHA256`)                                             | способ доказать решение владельца | заменено: подтверждение только в интерактивном TTY, в CI и средах агентов отклоняется; digest передаётся in-process |
+| Ручные evidence `compatibility`, `rollback`, `candidateReview`, `transitionOrder`, `iam`                    | ручная организация процесса       | автоматизированы из реальных чтений (§6)                                                                            |
+| Каждая Function в каждом выпуске (`approved.size === ids.length`, `SKIP` только при live SHA = SHA выпуска) | следствие архитектуры             | selective deploy при доказанной изоляции (§4)                                                                       |
+| Один SHA на весь fleet в проверках                                                                          | следствие архитектуры             | каждая Function проверяется по своему ожидаемому SHA                                                                |
+| `indexDelta` всегда `[]`                                                                                    | следствие архитектуры             | управляемая фаза `indexes` (§5)                                                                                     |
+| Запрет DELETE/recreation Functions, IAM-записей, Scheduler DELETE, посторонних ресурсов                     | необходимая защита                | сохранено; planner блокирует такие планы до сборки                                                                  |
+| Live gate до и после каждой фазы, проверка revision/image/SA/labels/Eventarc/Scheduler/invoker              | необходимая защита                | сохранено, расширено на смешанные SHA                                                                               |
+| Rollback вне runner'а, вручную по runbook                                                                   | ручная организация                | `deploy:prod:rollback` с readback (§8)                                                                              |
+| Partial release требовал ручной сверки и нового bundle                                                      | ручная организация                | журнал и `deploy:prod:complete` (§8)                                                                                |
 
 ## 3. Команды
 
-| Команда | Что делает | Изменение семантики |
-| --- | --- | --- |
-| `deploy:prod` | планирует и выпускает всё, что отличается от Production | **было** только Hosting (`hosting:prod`) |
-| `deploy:prod:plan` | read-only план, сохраняется в `~/.carve-release/ski-school-8f3ca/plans/` | новая |
-| `deploy:prod:full` | все управляемые компоненты: все Functions PATCH, оба набора Rules, Hosting, недостающие LIVE-индексы | теперь через planner и автоматический bundle |
-| `deploy:prod:complete` | продолжает прерванный выпуск по журналу | **было** completion scope внешнего approval |
-| `deploy:prod:rollback` | откат журналированного выпуска; `-- --release-pins` снимает закрепление трафика | новая |
-| `deploy:hosting:prod` | только Hosting (DEPLOY или SYNC clone) | новая |
-| `deploy:functions:prod` | только Functions, выборочно; `-- --function a,b` сужает объём | **было** весь fleet |
-| `deploy:rules:prod` | Firestore и Storage Rules, только изменившиеся | **было** только Firestore Rules |
-| `deploy:indexes:prod` | Production-индексы; `-- --allow-index-deletion <name>` для удаления | новая |
+| Команда                 | Что делает                                                                                           | Изменение семантики                          |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| `deploy:prod`           | планирует и выпускает всё, что отличается от Production                                              | **было** только Hosting (`hosting:prod`)     |
+| `deploy:prod:plan`      | read-only план, сохраняется в `~/.carve-release/ski-school-8f3ca/plans/`                             | новая                                        |
+| `deploy:prod:full`      | все управляемые компоненты: все Functions PATCH, оба набора Rules, Hosting, недостающие LIVE-индексы | теперь через planner и автоматический bundle |
+| `deploy:prod:complete`  | продолжает прерванный выпуск по журналу; если выпущено всё, только проверяет и наблюдает (§14)       | **было** completion scope внешнего approval  |
+| `deploy:prod:rollback`  | откат журналированного выпуска; `-- --release-pins` снимает закрепление трафика                      | новая                                        |
+| `deploy:hosting:prod`   | только Hosting (DEPLOY или SYNC clone)                                                               | новая                                        |
+| `deploy:functions:prod` | только Functions, выборочно; `-- --function a,b` сужает объём                                        | **было** весь fleet                          |
+| `deploy:rules:prod`     | Firestore и Storage Rules, только изменившиеся                                                       | **было** только Firestore Rules              |
+| `deploy:indexes:prod`   | Production-индексы; `-- --allow-index-deletion <name>` для удаления                                  | новая                                        |
 
 Обратная совместимость: если задан `CARVE_PRODUCTION_APPROVAL` (или `CARVE_APPROVAL_SHA256`), команды выполняют прежний внешний approval-выпуск без изменений: `deploy:prod`/`deploy:hosting:prod` → `hosting:prod`, `deploy:functions:prod` → `functions:prod`, `deploy:rules:prod` → `rules:prod`, `deploy:prod:full` → `full:prod`, `deploy:prod:complete` → `completion:prod`. Ключи `node scripts/runReleaseCommand.mjs <key>` и `functions/package.json deploy:prod` не менялись. Активный CA-LAUNCH-03B с внешним bundle продолжает работать.
 
@@ -64,15 +64,15 @@ Guard: новый scope `release`. Firebase CLI получает `--only functio
 
 ## 6. Approval и evidence
 
-| Evidence | Как получено |
-| --- | --- |
-| `candidateReview` | чистый checkout на кандидате, коммит в `origin/main` (`git fetch`), все GitHub check runs коммита успешны |
-| `compatibility` | итог planner'а: риск, причины, отсутствие удаления/IAM/managed-изменений, изоляция SKIP |
-| `transitionOrder` | канонический порядок `indexes → functions → firestore → storage → hosting` с обоснованием |
-| `rollback` | цели отката из baseline; baseline revisions целевых Functions `Ready`, rulesets сохранены |
-| `iam` | метод `automated-iam-check`: обязательные project- и scoped-bindings runtime/builder/service agents, отсутствие deny policy, `actAs` deploy-принципала через `testIamPermissions`; etag сверяется со snapshot |
-| `isolation` | fingerprint каждой `SKIP`-Function с чужим SHA |
-| `newFunctionsRollback` | для CREATE: автоматического отката нет, подтверждается фразой `CREATE <n> FUNCTIONS <id>`; там же результат проверки выключателя публикации |
+| Evidence               | Как получено                                                                                                                                                                                                  |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `candidateReview`      | чистый checkout на кандидате, коммит в `origin/main` (`git fetch`), все GitHub check runs коммита успешны                                                                                                     |
+| `compatibility`        | итог planner'а: риск, причины, отсутствие удаления/IAM/managed-изменений, изоляция SKIP                                                                                                                       |
+| `transitionOrder`      | канонический порядок `indexes → functions → firestore → storage → hosting` с обоснованием                                                                                                                     |
+| `rollback`             | цели отката из baseline; baseline revisions целевых Functions `Ready`, rulesets сохранены                                                                                                                     |
+| `iam`                  | метод `automated-iam-check`: обязательные project- и scoped-bindings runtime/builder/service agents, отсутствие deny policy, `actAs` deploy-принципала через `testIamPermissions`; etag сверяется со snapshot |
+| `isolation`            | fingerprint каждой `SKIP`-Function с чужим SHA                                                                                                                                                                |
+| `newFunctionsRollback` | для CREATE: автоматического отката нет, подтверждается фразой `CREATE <n> FUNCTIONS <id>`; там же результат проверки выключателя публикации                                                                   |
 
 Approval: TTL 60 мин с момента подтверждения, привязка к SHA, проекту, baseline (включая digest плана), операциям, фазам и подтверждению. Bundle лежит в `~/.carve-release/ski-school-8f3ca/releases/<id>/`, вне репозитория. Guard перечитывает его перед каждой фазой и сравнивает с исходным.
 
@@ -82,14 +82,14 @@ Approval: TTL 60 мин с момента подтверждения, привя
 
 ## 7. Уровни риска
 
-| Уровень | Примеры | Подтверждение |
-| --- | --- | --- |
-| STANDARD | Hosting DEPLOY/SYNC, PATCH существующих Functions | `DEPLOY` |
-| ELEVATED | Rules, новые индексы, общие входы сборки, утверждённый переход парка | `DEPLOY`; для перехода дополнительно `CREATE <n> FUNCTIONS <id>` |
-| CRITICAL | удаление индексов, миграции | `DEPLOY` + `DELETE <n> INDEXES` / `MIGRATION` |
-| CRITICAL, блокируется | IAM, удаление/переименование Functions, смена типа триггера | runner не выполняет; отдельная процедура CA-SEC |
+| Уровень               | Примеры                                                              | Подтверждение                                                    |
+| --------------------- | -------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| STANDARD              | Hosting DEPLOY/SYNC, PATCH существующих Functions                    | `DEPLOY`                                                         |
+| ELEVATED              | Rules, новые индексы, общие входы сборки, утверждённый переход парка | `DEPLOY`; для перехода дополнительно `CREATE <n> FUNCTIONS <id>` |
+| CRITICAL              | удаление индексов, миграции                                          | `DEPLOY` + `DELETE <n> INDEXES` / `MIGRATION`                    |
+| CRITICAL, блокируется | IAM, удаление/переименование Functions, смена типа триггера          | runner не выполняет; отдельная процедура CA-SEC                  |
 
-Наблюдение после выпуска: STANDARD 5 мин, ELEVATED 15, CRITICAL 30 (`--observe <мин>` переопределяет).
+Наблюдение после выпуска: STANDARD 5 мин, ELEVATED 15, CRITICAL 30 (`--observe <мин>` переопределяет). С `--observe 0` выпуск не считается проверенным и получает `OBSERVATION_INCOMPLETE`.
 
 ## 8. Журнал, продолжение и rollback
 
@@ -97,13 +97,13 @@ Approval: TTL 60 мин с момента подтверждения, привя
 
 Каждый запуск пишет журнал в свой каталог `~/.carve-release/ski-school-8f3ca/releases/<id>`. Указатель `latest` перемещается только после подтверждения владельцем; выпуск без подтверждения и снятие закреплений (`pins/<id>`) его не трогают. Параллельный запуск блокирует `release.lock`; lock процесса, которого уже нет (Ctrl+C, закрытый терминал), заменяется автоматически.
 
-`deploy:prod:complete`: тот же SHA кандидата; drift-проверка (каждый live-ресурс равен baseline или результату этого выпуска, иначе `DRIFT` и остановка); повторное планирование от live-состояния, поэтому выполняются только незавершённые операции. Подтверждение переиспользуется, только если остаток — подмножество подтверждённого плана и исходный approval действует ещё ≥ 5 мин; срок не продлевается. Иначе — новое подтверждение.
+`deploy:prod:complete`: тот же SHA кандидата; drift-проверка (каждый live-ресурс равен baseline или результату этого выпуска, иначе `DRIFT` и остановка); повторное планирование от live-состояния, поэтому выполняются только незавершённые операции. Если все фазы уже выпущены, команда ничего не выпускает и подтверждения не запрашивает (§14). Подтверждение переиспользуется, только если остаток — подмножество подтверждённого плана и исходный approval действует ещё ≥ 5 мин; срок не продлевается. Иначе — новое подтверждение.
 
 `deploy:prod:rollback`: порядок Hosting → Functions → Rules. Hosting — `firebase hosting:clone <site>:@<baseline version> <site>:live`, Functions — 100% трафика на baseline revision (Cloud Run API), Rules — release на baseline ruleset. Для выпуска, завершённого через `complete`, откат охватывает всю цепочку `continuationOf` и возвращает к baseline первого выпуска. Functions — PATCH полного ресурса Cloud Run Service с его `etag`, меняется только `traffic`. Подтверждение `ROLLBACK`. Статус `ROLLBACK_VERIFIED` только после чтения Production обратно, иначе `ROLLBACK_INCOMPLETE`. Атомарного отката нет; данные не восстанавливаются; созданные индексы и новые Functions остаются. Закреплённый трафик блокирует следующий выпуск этих Functions (`PINNED_TRAFFIC`) до `deploy:prod:rollback -- --release-pins`.
 
 ## 9. Post-deploy verification
 
-Gate'ы guard'а после каждой фазы, затем: live-состояние равно approval (SHA и revision каждой Function, build-info обоих сайтов, Rules), повторный план `NO_CHANGES` для `deploy:prod`/`full`, smoke `/` на `ski-school-8f3ca.web.app`, `carveacademy.web.app`, `carve.academy`, окно наблюдения Cloud Logging: новые сигнатуры `ERROR+`/5xx затронутых сервисов против такого же окна до выпуска. Итог печатается одним блоком и пишется в журнал.
+Gate'ы guard'а после каждой фазы, затем: live-состояние равно approval (SHA и revision каждой Function, build-info обоих сайтов, Rules), повторный план `NO_CHANGES` для `deploy:prod`/`full`, smoke `/` на `ski-school-8f3ca.web.app`, `carveacademy.web.app`, `carve.academy`, окно наблюдения Cloud Logging: новые сигнатуры `ERROR+`/5xx затронутых сервисов против такого же окна до выпуска. Итог печатается одним блоком и пишется в журнал. Повторы, итоговые статусы и восстановление — §14.
 
 ## 10. Известные ограничения
 
@@ -128,13 +128,13 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ### Инвентарь Production после перехода
 
-| Ресурс | Значение (чтение 22.12.2026) |
-| --- | --- |
+| Ресурс                        | Значение (чтение 22.12.2026)                                                                            |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Functions и сервисы Cloud Run | 69 и 69: 46 HTTP, 15 Eventarc, 8 Scheduler; все `ACTIVE`, `57789455`, runtime `carve-functions-runtime` |
-| Eventarc `eur3` | 15, все от runtime |
-| Scheduler | 8 `ENABLED`, OIDC от runtime, адреса `run.app` |
-| `run.invoker` | 23 приватных сервиса — только runtime; 46 HTTP — `allUsers`, как до перехода |
-| Метрики и политики | 2 и 4, только CA-PERF-02; каналов уведомлений 0 |
+| Eventarc `eur3`               | 15, все от runtime                                                                                      |
+| Scheduler                     | 8 `ENABLED`, OIDC от runtime, адреса `run.app`                                                          |
+| `run.invoker`                 | 23 приватных сервиса — только runtime; 46 HTTP — `allUsers`, как до перехода                            |
+| Метрики и политики            | 2 и 4, только CA-PERF-02; каналов уведомлений 0                                                         |
 
 ### Почему обычный выпуск останавливается
 
@@ -148,14 +148,14 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 [`productionTransition.cjs`](../../scripts/productionTransition.cjs) во время выпуска содержал один закреплённый переход `ca-perf-02`; сейчас `pending = null`. Имена берутся только из этого файла, параметром их задать нельзя.
 
-| Ресурс | Точное значение |
-| --- | --- |
-| Function `scheduledReconcilePublicHome` | Gen 2, `us-central1`, profile 6 |
-| Function `syncPublicHomeInstructorRating` | Gen 2, `us-central1`, profile 4 |
-| Cloud Run | два приватных сервиса с теми же именами в нижнем регистре |
-| Scheduler | `firebase-schedule-scheduledReconcilePublicHome-us-central1`, каждые 30 минут, UTC, OIDC от runtime; адрес и audience — URL `run.app` из manifest, как у остальных задач |
-| Eventarc | один триггер в `eur3`, `google.cloud.firestore.document.v1.written`, `instructor_rating_summaries/{id}`, с повтором доставки; создаётся вместе с Function |
-| IAM | runtime → `roles/run.invoker`, только на двух новых сервисах |
+| Ресурс                                    | Точное значение                                                                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Function `scheduledReconcilePublicHome`   | Gen 2, `us-central1`, profile 6                                                                                                                                          |
+| Function `syncPublicHomeInstructorRating` | Gen 2, `us-central1`, profile 4                                                                                                                                          |
+| Cloud Run                                 | два приватных сервиса с теми же именами в нижнем регистре                                                                                                                |
+| Scheduler                                 | `firebase-schedule-scheduledReconcilePublicHome-us-central1`, каждые 30 минут, UTC, OIDC от runtime; адрес и audience — URL `run.app` из manifest, как у остальных задач |
+| Eventarc                                  | один триггер в `eur3`, `google.cloud.firestore.document.v1.written`, `instructor_rating_summaries/{id}`, с повтором доставки; создаётся вместе с Function                |
+| IAM                                       | runtime → `roles/run.invoker`, только на двух новых сервисах                                                                                                             |
 
 Проектные роли, `allUsers`, новые учётные записи, изменение существующих Functions, Rules, Hosting и индексов в переход не входят. Проверки CI, IAM, инвентаря, identity и секретов выполняются как в обычном выпуске.
 
@@ -178,12 +178,12 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ### Поведение выпусков
 
-| Состояние Production | Hosting, Rules, индексы | Functions, `deploy:prod`, `full` |
-| --- | --- | --- |
-| Обе Functions отсутствуют (сразу после слияния) | работают отдельными командами | `BLOCKED`, в сообщении команда перехода |
-| Создана одна | остановлены: `interrupted transition` | `BLOCKED` |
-| Созданы обе, право вызова не выдано | остановлены проверкой `run.invoker` | остановлены ею же |
-| Переход завершён | работают | работают |
+| Состояние Production                            | Hosting, Rules, индексы               | Functions, `deploy:prod`, `full`        |
+| ----------------------------------------------- | ------------------------------------- | --------------------------------------- |
+| Обе Functions отсутствуют (сразу после слияния) | работают отдельными командами         | `BLOCKED`, в сообщении команда перехода |
+| Создана одна                                    | остановлены: `interrupted transition` | `BLOCKED`                               |
+| Созданы обе, право вызова не выдано             | остановлены проверкой `run.invoker`   | остановлены ею же                       |
+| Переход завершён                                | работают                              | работают                                |
 
 Слияние в `main` поэтому не блокирует срочный выпуск Hosting или Rules, но до перехода нельзя выпустить исправление Functions. Если нужна возможность такого исправления, слияние и переход планируются на один день.
 
@@ -220,12 +220,12 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 Автоматического удаления нет: guard запрещает DELETE.
 
-| Что произошло | Действие |
-| --- | --- |
-| Сбой до создания | устранить причину, `npm run deploy:prod:complete` |
-| Сбой после создания из-за кода guard | `deploy:prod:complete` не поможет: он повторит тот же коммит. Исправить guard отдельным PR, слить, затем удалить созданные Functions и повторить шаги 2–4 с нового коммита `main` |
-| Создана одна или обе, но переход не завершён | публикация выключена, гости ничего не замечают. Удалить созданные Functions отдельной утверждённой командой ниже, затем повторить шаги 2–4 |
-| Переход завершён, нужен отказ от проекции | оставить Functions, публикация `disable --apply`. Удалять их при коде, где они есть в manifest, нельзя: остановятся выпуски |
+| Что произошло                                | Действие                                                                                                                                                                          |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Сбой до создания                             | устранить причину, `npm run deploy:prod:complete`                                                                                                                                 |
+| Сбой после создания из-за кода guard         | `deploy:prod:complete` не поможет: он повторит тот же коммит. Исправить guard отдельным PR, слить, затем удалить созданные Functions и повторить шаги 2–4 с нового коммита `main` |
+| Создана одна или обе, но переход не завершён | публикация выключена, гости ничего не замечают. Удалить созданные Functions отдельной утверждённой командой ниже, затем повторить шаги 2–4                                        |
+| Переход завершён, нужен отказ от проекции    | оставить Functions, публикация `disable --apply`. Удалять их при коде, где они есть в manifest, нельзя: остановятся выпуски                                                       |
 
 ```powershell
 npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstructorRating --region us-central1 --project ski-school-8f3ca
@@ -239,20 +239,19 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 22.12.2026, `1c4826ae`, журнал `~/.carve-release/ski-school-8f3ca/releases/20261221T235718Z-1c4826ae`.
 
-| Шаг | Результат |
-| --- | --- |
-| 1. `disable --apply` | `enabled: false` |
-| 2. План | `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP` |
-| 3. Переход | `PARTIAL_DEPLOYMENT`: `Production guard: Scheduler drift scheduledReconcilePublicHome` |
+| Шаг                  | Результат                                                                              |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| 1. `disable --apply` | `enabled: false`                                                                       |
+| 2. План              | `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP`                                              |
+| 3. Переход           | `PARTIAL_DEPLOYMENT`: `Production guard: Scheduler drift scheduledReconcilePublicHome` |
 
 Состояние после остановки: 69 Functions `ACTIVE`, 69 сервисов, 15 триггеров (новый от runtime), 7 задач — новая не создана, `run.invoker` на двух новых сервисах не выдан, прежние 67 Functions не изменены, Rules и Hosting не выпускались. Причина: адрес задачи от Firebase CLI (`cloudfunctions.net`) не совпал с manifest (`run.app`), guard отклонил запись до отправки. Staging этого не показал: его выпуск не сверяет задачи с manifest, задача Staging создана с адресом `cloudfunctions.net`.
-
 
 ### Вторая попытка в Production
 
 22.12.2026, `57789455`, журнал `20261222T004430Z-57789455`. Функции первой попытки удалены по отдельной санкции владельца, инвентарь 67 / 67 / 14 / 7 проверен. Переход прошёл: 69 / 69 / 15 / 8, задача создана с адресом и audience `run.app`, `run.invoker` выдан только runtime, прежние 67 Functions и IAM проекта не изменены. Плановые сверки до включения публикации — `disabled`.
 
-Строки `result` в журнале нет: см. ограничение раннера в [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#результат-выпуска).
+Строки `result` в журнале нет: причина и процедура — в разделе 14.
 
 ### Проверка на Staging
 
@@ -266,3 +265,117 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 ### Чего тесты не доказывают
 
 Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Запрос задачи в тесте строит сама функция Firebase CLI `jobFromEndpoint` с адресом, который CLI фактически отправил в Production; без исправления тест падает той же ошибкой. URL нового сервиса совпадает с manifest: проверено на Production после первой попытки (`scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app`). Создание задачи и выдача права подтверждены в Production второй попыткой.
+
+## 14. Наблюдение и итог выпуска
+
+### Причина сбоя 19–22.12.2026
+
+Раннер выпускал ресурсы, проверял фазы и завершался на шаге наблюдения с текстом `An Internal error has occurred. Please try again in a few minutes`. Строки `result` в журнале не было.
+
+| Звено        | Что происходило                                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Квота        | `entries:list` без quota project списывается с проекта Firebase CLI `563584335869`: 60 чтений в минуту на всех пользователей CLI. Ответ — `429 RATE_LIMIT_EXCEEDED` |
+| Текст ошибки | firebase-tools заменяет любую ошибку с номером своего проекта общим текстом и статусом 500. Настоящий ответ остаётся в `error.original`                             |
+| Раннер       | одна ошибка чтения журналов прерывала процесс до записи `result`                                                                                                    |
+
+Проверено 22.12.2026 чтением: без quota project 429 получили 2 запроса из 3, с квотой `ski-school-8f3ca` прошли 3 из 3. Журнал не хранит текст исключения, поэтому для самих выпусков причина установлена по месту обрыва, тексту ошибки и воспроизведению.
+
+К ошибке деплоя это не относится: во всех пяти журналах без итога каждая фаза имеет `phase-verified`.
+
+### Повторы
+
+- Чтение журналов идёт через квоту `ski-school-8f3ca` (`x-goog-user-project`). Новых прав не нужно. Если права на квоту нет, ответ 403 даёт неполный итог, обхода нет.
+- Повторяются 429, 5xx, сетевые ошибки, таймаут и ответ не в JSON. Остальные ответы, например 403, не повторяются.
+- Задержка растёт от 2 до 60 с со случайным разбросом и не бывает меньше `Retry-After`.
+- Бюджет один на весь этап проверки: не больше 20 повторов и 10 минут ожидания. Каждый повтор печатается.
+- Ошибки приложения из журналов не повторяются: первая новая сигнатура сразу даёт `OBSERVATION_FAILED`. HTTP-ответ сайта в smoke тоже не повторяется.
+- `PASS` возможен, только если последний запрос покрыл всё окно.
+
+### Итоговые статусы
+
+| Статус                                                                      | Что известно                                                         | Что делать                           |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------- | ------------------------------------ |
+| `DEPLOYED_AND_VERIFIED`                                                     | выпущено, состояние совпадает, наблюдение пройдено                   | ничего                               |
+| `OBSERVATION_INCOMPLETE`                                                    | выпущено и совпадает, наблюдение не завершено или пропущено          | `deploy:prod:complete`               |
+| `POST_VERIFICATION_INCOMPLETE`                                              | выпущено, но состояние или smoke прочитать не удалось                | `deploy:prod:complete`               |
+| `OBSERVATION_FAILED`                                                        | в журналах Production новые ошибки                                   | разобраться; при необходимости откат |
+| `POST_VERIFICATION_FAILED`                                                  | Production отличается от утверждённого или сайт отвечает ошибкой     | разобраться; при необходимости откат |
+| `PARTIAL_DEPLOYMENT`, `VERIFICATION_FAILED`, `HOSTING_SYNC_FAILED`          | выпуск остановился в фазе                                            | план, затем `complete` или откат     |
+| `PLAN_REJECTED`, `PRECONDITION_FAILED`, `BUILD_FAILED`, `DEPLOYMENT_FAILED` | guard остановил выпуск; фаза и причина в журнале                     | устранить причину                    |
+| `FAILED`                                                                    | раннер остановился до первой фазы, ничего не выпущено                | устранить причину, запустить заново  |
+| нет `result`                                                                | процесс убит или выключен компьютер; раннер показывает `INTERRUPTED` | `deploy:prod:complete`               |
+
+`*_INCOMPLETE` не означает неудачный деплой: повторный выпуск и откат из-за него не нужны. Код выхода 0 только у `DEPLOYED_AND_VERIFIED` и `NO_CHANGES`.
+
+Запись `result` содержит SHA, утверждённые и проверенные фазы, результат сверки состояния, окно и длительность наблюдения, число успешных запросов, временные ошибки, повторы, причину и следующее действие. Почта, номера и токены из текстов ошибок вырезаются.
+
+Ctrl+C и закрытие терминала во время проверки или наблюдения записывают неполный итог. Ctrl+C во время самой фазы и принудительное завершение итог записать не могут. Оборванная последняя строка журнала чтению не мешает.
+
+### Восстановление
+
+`npm run deploy:prod:complete` запускается на том же коммите с чистым checkout.
+
+1. Drift-проверка. При отличии — `DRIFT`, остановка.
+2. Если все фазы проверены guard'ом, выпуск не выполняется, что бы ни показал план. Запросов подтверждения нет.
+3. Если единственная незавершённая фаза уже в Production, но её проверка не записана, повторяется та же проверка guard'а, только чтение.
+4. Сверка состояния, smoke, наблюдение. Окно начинается с начала выпуска, период сравнения до выпуска не удлиняется. Прошедшая часть читается из журналов, ждать нужно только остаток.
+5. В тот же журнал добавляется новый `result`, прежние записи остаются.
+
+`NO_CHANGES` сам по себе итог не подтверждает. Если фазы действительно не выпущены, `complete` работает как раньше (§8).
+
+### Logging недоступен
+
+1. Не выпускать повторно и не откатывать.
+2. Прочитать `Reason` и `Logging` в итоге раннера. `HTTP 429` и `HTTP 5xx` — подождать и запустить `complete`. `HTTP 403` — проверить учётную запись Firebase CLI и её права на проект.
+3. Проверить чтение журналов отдельно:
+
+   ```powershell
+   gcloud logging read "resource.type=cloud_run_revision AND severity>=ERROR" --project ski-school-8f3ca --billing-project ski-school-8f3ca --freshness 1h --limit 5
+   ```
+
+4. Журнал выпуска: `~/.carve-release/ski-school-8f3ca/releases/<id>/journal.jsonl`, последняя строка `result`.
+
+### Ручная приёмка
+
+Для выпуска, который проверен вне раннера и не может быть завершён `complete`. Команда не обращается к облаку и журнал не меняет. Рядом с ним создаётся `manual-acceptance-<время>.json`: digest журнала, источники с коммитом и blob, подтверждение владельца и явное `runnerObservation: NOT RECORDED`. Статус `MANUALLY_ACCEPTED`, не `DEPLOYED_AND_VERIFIED`.
+
+Приёмка действует, пока журнал не изменился: более поздний итог или откат важнее. Команда откажет, если выпуск откачен, если фаза не проверена guard'ом, если итог уже есть и он не `*_INCOMPLETE`, или если источник не закоммичен. Подтверждение `ACCEPT <id>` вводит владелец в своём терминале, агенту оно недоступно.
+
+### Выпуски без итога
+
+| Журнал                      | Выпуск          | Фазы               |
+| --------------------------- | --------------- | ------------------ |
+| `20261219T182457Z-b70cd7ac` | до CA-PERF-02   | Functions, Hosting |
+| `20261222T004430Z-57789455` | переход 67 → 69 | Functions          |
+| `20261222T070956Z-57789455` | Functions       | Functions          |
+| `20261222T075018Z-57789455` | Rules           | Firestore Rules    |
+| `20261222T085607Z-57789455` | Hosting         | Hosting            |
+
+`deploy:prod:complete` на этих коммитах **не запускать**: там прежний раннер, он записал бы `DEPLOYED_AND_VERIFIED` по одному `NO_CHANGES`.
+
+Четыре выпуска CA-PERF-02 приняты вручную, источник — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production). Записать приёмку можно после слияния этого изменения, по одной команде на журнал:
+
+```powershell
+node scripts/productionDeploy.mjs accept --release 20261222T004430Z-57789455 --source "docs/performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production"
+```
+
+```powershell
+node scripts/productionDeploy.mjs accept --release 20261222T070956Z-57789455 --source "docs/performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production"
+```
+
+```powershell
+node scripts/productionDeploy.mjs accept --release 20261222T075018Z-57789455 --source "docs/performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production"
+```
+
+```powershell
+node scripts/productionDeploy.mjs accept --release 20261222T085607Z-57789455 --source "docs/performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production"
+```
+
+Для `20261219T182457Z-b70cd7ac` источник приёмки должен указать владелец.
+
+### Ограничения
+
+- `complete` требует коммит выпуска, поэтому новое поведение доступно только выпускам, сделанным с этим изменением.
+- Окно старше 29 дней не проверяется: журналы хранятся 30 дней. Итог остаётся неполным.
+- Чтения внутри Deploy Guard не менялись: 429 из общей квоты в них по-прежнему виден как `HTTP 500` и останавливает выпуск. `complete` продолжит его.
+- Проверено тестами с подменённым API и чтением живого Logging. На реальном выпуске Production — `NOT VERIFIED`.

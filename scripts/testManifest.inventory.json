@@ -749,5 +749,6 @@
   "tests/unit/publicHomeSync.test.ts": "app-unit",
   "functions/src/canonical/identity/publicInstructorPhoneMigration.emulator.test.ts": "canonical-backend",
   "tests/unit/InstructorPublicContact.test.tsx": "app-unit",
-  "tests/unit/productionTransition.test.ts": "app-unit"
+  "tests/unit/productionTransition.test.ts": "app-unit",
+  "tests/unit/productionReleaseRetry.test.ts": "app-unit"
 }

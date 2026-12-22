@@ -2,7 +2,16 @@
 // CA-OPS-01: end-to-end runner scenarios against an emulated Production. The generated approval
 // bundle is checked by the real Deploy Guard readApproval and validatePlan.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import manifest from '../../scripts/productionIdentity.json';
@@ -11,8 +20,10 @@ import { readApproval, validatePlan } from '../../scripts/productionRelease.mjs'
 import {
   confirmOwner,
   findRelease,
+  appendJournal,
   journalState,
   readJournal,
+  releaseCondition,
 } from '../../scripts/release/releaseApproval.mjs';
 import { canonicalIndex } from '../../scripts/release/releasePlanner.mjs';
 import {
@@ -76,6 +87,8 @@ function harness(
   let publication: boolean | null = false;
   let logEntries: any[] = [];
   let logCalls = 0;
+  let logFailure: ((call: number) => Error | null) | null = null;
+  let logAttempts = 0;
   const reader = {
     principal: 'owner@example.com',
     projectPolicy: async () => ({ ...policy, etag: prod.projectIamEtag }),
@@ -114,7 +127,11 @@ function harness(
     post: async (service: string, path: string, body: any) => {
       writes.push('POST ' + service + ' ' + path);
       // First query of a window is the pre-release baseline; later ones are the observation.
-      if (service === 'logging') return { entries: logCalls++ > 0 ? logEntries : [] };
+      if (service === 'logging') {
+        const failure = logFailure?.(++logAttempts);
+        if (failure) throw failure;
+        return { entries: logCalls++ > 0 ? logEntries : [] };
+      }
       const group = path.split('/collectionGroups/')[1].split('/')[0];
       prod.indexes.push({
         ...canonicalIndex({ collectionGroup: group, ...body }),
@@ -238,6 +255,8 @@ function harness(
       clock.t += ms;
     },
     collectSnapshot: async () => structuredClone(prod),
+    liveGate: vi.fn(async () => undefined),
+    random: () => 0.5,
     candidateReviewOptions: {
       ci: () => ({ ok: true, detail: '10 check run(s), 0 not successful', runs: [] }),
       onMain: () => ({ ok: true, detail: 'on origin/main' }),
@@ -263,6 +282,14 @@ function harness(
     setPublication: (value: boolean | null) => (publication = value),
     setAnalysis: (a: any) => (analysis = a),
     setLogs: (entries: any[]) => (logEntries = entries),
+    // A fresh process: the next logging query is a pre-release baseline again.
+    failLogs: (fn: ((call: number) => Error | null) | null) => {
+      logFailure = fn;
+      logCalls = 0;
+    },
+    logAttempts: () => logAttempts,
+    journal: () => readJournal(findRelease(home)!.dir),
+    result: () => journalState(readJournal(findRelease(home)!.dir)).result,
     cleanup: () => rmSync(home, { recursive: true, force: true }),
   };
 }
@@ -314,7 +341,7 @@ describe('CA-OPS-01 runner', () => {
 
   it('releases Hosting only', async () => {
     const h = harness({ paths: ['src/App.tsx'] });
-    const result = await h.run('release', '--observe', '0');
+    const result = await h.run('release', '--observe', '1');
     expect(result.status).toBe('DEPLOYED_AND_VERIFIED');
     expect(h.approvals[0].phases).toEqual(['hosting']);
     expect(h.approvals[0].hostingMode).toBe('deploy');
@@ -325,7 +352,7 @@ describe('CA-OPS-01 runner', () => {
   it('creates a missing LIVE index before Functions and waits for READY', async () => {
     const h = harness({ changed: ['protectedImages'] });
     const removed = h.prod.indexes.shift();
-    const result = await h.run('release', '--observe', '0');
+    const result = await h.run('release', '--observe', '1');
     expect(result.status).toBe('DEPLOYED_AND_VERIFIED');
     expect(h.approvals[0].phases).toEqual(['indexes', 'functions']);
     expect(h.writes.filter((w) => w.startsWith('POST firestore'))).toHaveLength(1);
@@ -342,7 +369,7 @@ describe('CA-OPS-01 runner', () => {
     const added = ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'];
     for (const id of added) delete h.prod.functions[id];
     expect((await h.run('release')).status).toBe('BLOCKED');
-    const command = ['functions', '--transition', 'ca-perf-02', '--observe', '0'];
+    const command = ['functions', '--transition', 'ca-perf-02', '--observe', '1'];
     for (const value of [true, null]) {
       h.setPublication(value);
       await expect(h.run(...command)).rejects.toThrow();
@@ -358,7 +385,7 @@ describe('CA-OPS-01 runner', () => {
     expect(h.prod.functions.syncClientCourseSignal.sha).toBe(OLD);
 
     expect((await h.run(...command)).status).toBe('BLOCKED');
-    expect((await h.run('release', '--observe', '0')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect((await h.run('release', '--observe', '1')).status).toBe('DEPLOYED_AND_VERIFIED');
     expect(h.approvals[1].functionTargets).toEqual(['syncClientCourseSignal']);
     h.cleanup();
   });
@@ -370,13 +397,13 @@ describe('CA-OPS-01 runner', () => {
     const saved = h.prod.functions[first];
     for (const id of added) delete h.prod.functions[id];
     h.failAt('functions');
-    const result = await h.run('functions', '--transition', 'ca-perf-02', '--observe', '0');
+    const result = await h.run('functions', '--transition', 'ca-perf-02', '--observe', '1');
     expect(result.status).toBe('PARTIAL_DEPLOYMENT');
     h.failAt(null);
     h.prod.functions[first] = { ...saved, sha: NEW };
     expect((await h.run('complete')).status).toBe('BLOCKED');
     delete h.prod.functions[first];
-    expect((await h.run('complete', '--observe', '0')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect((await h.run('complete', '--observe', '1')).status).toBe('DEPLOYED_AND_VERIFIED');
     h.cleanup();
   });
 
@@ -396,7 +423,7 @@ describe('CA-OPS-01 runner', () => {
     const first = await h.run('release');
     expect(first.status).toBe('PARTIAL_DEPLOYMENT');
     h.failAt(null);
-    const second = await h.run('complete', '--observe', '0');
+    const second = await h.run('complete', '--observe', '1');
     expect(second.status).toBe('DEPLOYED_AND_VERIFIED');
     expect(h.confirm).toHaveBeenCalledTimes(1); // reused, not asked again
     expect(h.approvals[1].phases).toEqual(['hosting']);
@@ -411,7 +438,7 @@ describe('CA-OPS-01 runner', () => {
     await h.run('release');
     h.failAt(null);
     h.clock.t += 2 * 3600000;
-    const second = await h.run('complete', '--observe', '0');
+    const second = await h.run('complete', '--observe', '1');
     expect(second.status).toBe('DEPLOYED_AND_VERIFIED');
     expect(h.confirm).toHaveBeenCalledTimes(2);
     expect(h.approvals[1].confirmation.reusedFrom).toBeUndefined();
@@ -439,7 +466,7 @@ describe('CA-OPS-01 runner', () => {
 
   it('rolls back Hosting and Functions with readback evidence, then requires releasing pins', async () => {
     const h = harness({ changed: ['protectedImages'], paths: ['src/App.tsx'] });
-    await h.run('release', '--observe', '0');
+    await h.run('release', '--observe', '1');
     const base = h.approvals[0].baseline;
     const result = await h.run('rollback');
     expect(result.status).toBe('ROLLBACK_VERIFIED');
@@ -463,7 +490,7 @@ describe('CA-OPS-01 runner', () => {
     h.failAt('hosting');
     await h.run('release');
     h.failAt(null);
-    await h.run('complete', '--observe', '0');
+    await h.run('complete', '--observe', '1');
     const first = findRelease(h.home)!;
     const continued = journalState(readJournal(first.dir)).approval.approval;
     expect(continued.continuationOf).toBeTruthy(); // `latest` is the continuation
@@ -479,7 +506,7 @@ describe('CA-OPS-01 runner', () => {
 
   it('moves `latest` only for approved releases, never for pins or refused confirmations', async () => {
     const h = harness({ changed: ['protectedImages'] });
-    await h.run('release', '--observe', '0');
+    await h.run('release', '--observe', '1');
     const released = findRelease(h.home)!.id;
     await h.run('rollback');
     await h.run('rollback', '--release-pins');
@@ -507,7 +534,7 @@ describe('CA-OPS-01 runner', () => {
 
   it('does not report a rollback as verified without readback', async () => {
     const h = harness({ changed: ['protectedImages'] });
-    await h.run('release', '--observe', '0');
+    await h.run('release', '--observe', '1');
     h.deps.writer = () => ({
       patch: async () => ({}),
       post: async () => ({}),
@@ -571,5 +598,428 @@ describe('CA-OPS-01 runner', () => {
     ).toBe(false);
     expect(withinOriginal({ ...base, phases: ['functions', 'firestore'] }, base)).toBe(false);
     expect(withinOriginal({ ...base, confirmations: ['DEPLOY', 'MIGRATION'] }, base)).toBe(false);
+  });
+});
+
+// What firebase-tools throws when the quota of its own project is spent.
+const maskedQuotaError = () =>
+  Object.assign(new Error('An Internal error has occurred. Please try again in a few minutes.'), {
+    status: 500,
+    original: Object.assign(new Error('Quota exceeded'), {
+      status: 429,
+      context: {
+        response: { statusCode: 429 },
+        body: { error: { status: 'RESOURCE_EXHAUSTED' } },
+      },
+    }),
+  });
+const apiError = (apiStatus: number, extra = {}) =>
+  Object.assign(new Error('Cloud Logging HTTP ' + apiStatus), { apiStatus, ...extra });
+const locked = (home: string) => existsSync(join(home, 'release.lock'));
+const boom = {
+  resource: { labels: { service_name: 'protectedimages' } },
+  textPayload: 'TypeError: boom for ivan@example.com',
+};
+
+describe('CA-OPS-01 observation and journal reliability', () => {
+  const functionsRelease = () => harness({ changed: ['protectedImages'] });
+
+  it('records a complete result for an ordinary release and frees the lock', async () => {
+    const h = functionsRelease();
+    expect(await h.run('release')).toMatchObject({ status: 'DEPLOYED_AND_VERIFIED', exitCode: 0 });
+    const result = h.result();
+    expect(result).toMatchObject({
+      sha: NEW,
+      phases: { approved: ['functions'], verified: ['functions'] },
+      postVerification: 'PASS',
+      problems: [],
+      observation: { status: 'PASS', observedMinutes: 5, requiredMinutes: 5, retries: 0 },
+    });
+    expect(result.observation.successfulQueries).toBeGreaterThan(2);
+    expect(result.next).toBeUndefined();
+    expect(locked(h.home)).toBe(false);
+    h.cleanup();
+  });
+
+  it('retries the masked 429 of the Firebase CLI quota and still verifies', async () => {
+    const h = functionsRelease();
+    h.failLogs((call) => (call === 1 ? maskedQuotaError() : null));
+    expect((await h.run('release')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.result().observation).toMatchObject({
+      retries: 1,
+      transientErrors: { 'HTTP 429 RESOURCE_EXHAUSTED': 1 },
+    });
+    expect(h.lines.join('\n')).toContain('temporary HTTP 429 RESOURCE_EXHAUSTED, retry 1/20');
+    h.cleanup();
+  });
+
+  it('survives several different temporary failures', async () => {
+    const h = functionsRelease();
+    const failures = [
+      apiError(503),
+      Object.assign(new Error('x'), { original: { code: 'ECONNRESET' } }),
+    ];
+    h.failLogs((call) => failures[call - 2] ?? null);
+    expect((await h.run('release')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.result().observation.transientErrors).toEqual({ 'HTTP 503': 1, ECONNRESET: 1 });
+    h.cleanup();
+  });
+
+  it('ends as OBSERVATION_INCOMPLETE when the budget is spent, and completes without deploying', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => maskedQuotaError());
+    expect(await h.run('release')).toMatchObject({ status: 'OBSERVATION_INCOMPLETE', exitCode: 1 });
+    const first = h.result();
+    expect(first.reason).toMatch(/Cloud Logging unavailable.*429.*retry budget exhausted/);
+    expect(first.observation.retries).toBeLessThanOrEqual(20);
+    expect(first.observation.waitedMs).toBeLessThanOrEqual(600000);
+    expect(first.next).toMatch(/not a reason to deploy again.*deploy:prod:complete/);
+    expect(locked(h.home)).toBe(false);
+
+    // Still no logs: NO_CHANGES alone must not verify the release.
+    expect((await h.run('complete')).status).toBe('OBSERVATION_INCOMPLETE');
+    h.failLogs(null);
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.result().completedBy).toBe('complete (read-only)');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+    expect(h.writes.every((w) => w.startsWith('POST logging'))).toBe(true);
+    // The first outcome stays in the journal.
+    expect(
+      h
+        .journal()
+        .filter((e: any) => e.type === 'result')
+        .map((e: any) => e.status)
+    ).toEqual(['OBSERVATION_INCOMPLETE', 'OBSERVATION_INCOMPLETE', 'DEPLOYED_AND_VERIFIED']);
+    h.cleanup();
+  });
+
+  it('does not retry a refused request', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(403, { apiReason: 'PERMISSION_DENIED' }));
+    expect((await h.run('release')).status).toBe('OBSERVATION_INCOMPLETE');
+    expect(h.logAttempts()).toBe(1);
+    expect(h.result().reason).toContain('HTTP 403 PERMISSION_DENIED');
+    h.cleanup();
+  });
+
+  it('keeps a real Production error through completion and redacts it', async () => {
+    const h = functionsRelease();
+    h.setLogs([boom]);
+    expect((await h.run('release')).status).toBe('OBSERVATION_FAILED');
+    expect(h.result().observation.newErrors).toEqual([
+      'protectedimages | TypeError: boom for [email]',
+    ]);
+    h.failLogs(null);
+    expect((await h.run('complete')).status).toBe('OBSERVATION_FAILED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('records a failed post-deploy snapshot and recovers from it read-only', async () => {
+    const h = functionsRelease();
+    const collect = h.deps.collectSnapshot;
+    let broken = true;
+    h.deps.collectSnapshot = async () => {
+      if (broken && h.runRelease.mock.calls.length)
+        throw new Error('Missing or incomplete evidence cloudfunctions v2/x (HTTP 503, attempt 1)');
+      return collect();
+    };
+    expect((await h.run('release')).status).toBe('POST_VERIFICATION_INCOMPLETE');
+    expect(h.result()).toMatchObject({
+      postVerification: 'INCOMPLETE',
+      observation: { status: 'NOT RUN' },
+    });
+    await expect(h.run('complete')).rejects.toThrow(/unavailable: HTTP 503/);
+    expect(h.result().status).toBe('POST_VERIFICATION_INCOMPLETE');
+    expect(locked(h.home)).toBe(false);
+    broken = false;
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('writes an incomplete result for an unexpected exception after the deployment', async () => {
+    const h = functionsRelease();
+    h.deps.writer = () => {
+      throw new Error('client is broken');
+    };
+    // The index applier is not needed here; only the observation asks for a writer.
+    h.deps.production = { applyIndexes: async () => undefined };
+    expect((await h.run('release')).status).toBe('OBSERVATION_INCOMPLETE');
+    expect(h.result().reason).toBe('client is broken');
+    expect(locked(h.home)).toBe(false);
+    h.cleanup();
+  });
+
+  it('writes a result when the release throws before or during deployment', async () => {
+    for (const [started, status] of [
+      [false, 'FAILED'],
+      [true, 'PARTIAL_DEPLOYMENT'],
+    ] as const) {
+      const h = functionsRelease();
+      h.runRelease.mockImplementationOnce(async (_key: string, options: any) => {
+        if (started) options.onEvent({ type: 'phase-start', phase: 'functions' });
+        throw new Error('crashed');
+      });
+      await expect(h.run('release')).rejects.toThrow('crashed');
+      expect(h.result()).toMatchObject({ status, reason: 'crashed', sha: NEW });
+      expect(locked(h.home)).toBe(false);
+      h.cleanup();
+    }
+  });
+
+  it('never verifies a release whose observation was skipped', async () => {
+    const h = functionsRelease();
+    expect(await h.run('release', '--observe', '0')).toMatchObject({
+      status: 'OBSERVATION_INCOMPLETE',
+      exitCode: 1,
+    });
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    h.cleanup();
+  });
+
+  it('does not deploy the fleet again when a full release lost its observation', async () => {
+    const h = harness();
+    h.failLogs(() => apiError(429));
+    expect((await h.run('full')).status).toBe('OBSERVATION_INCOMPLETE');
+    h.failLogs(null);
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('finishes the observation of a transition, which can no longer be planned', async () => {
+    const h = harness();
+    for (const id of ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'])
+      delete h.prod.functions[id];
+    h.failLogs(() => apiError(429));
+    expect((await h.run('functions', '--transition', 'ca-perf-02')).status).toBe(
+      'OBSERVATION_INCOMPLETE'
+    );
+    h.failLogs(null);
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('does not take a missing build-info for a different build', async () => {
+    const h = harness({ paths: ['src/App.tsx'] });
+    h.failLogs(() => apiError(429));
+    expect((await h.run('release')).status).toBe('OBSERVATION_INCOMPLETE');
+    h.failLogs(null);
+    const builds = h.prod.hosting.builds;
+    h.prod.hosting.builds = { [project]: null, carveacademy: null } as any;
+    await expect(h.run('complete')).rejects.toThrow(/snapshot unavailable/);
+    expect(h.result().status).toBe('POST_VERIFICATION_INCOMPLETE');
+    h.prod.hosting.builds = builds;
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('refuses to finish an observation after drift', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    h.failLogs(null);
+    h.prod.functions.optimizeImage.revision = 'optimizeimage-00009-zzz';
+    expect(await h.run('complete')).toMatchObject({ status: 'DRIFT', exitCode: 4 });
+    expect(h.result().status).toBe('OBSERVATION_INCOMPLETE');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('detects a killed runner by its journal and finishes it, even after a torn write', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    h.failLogs(null);
+    const { dir } = findRelease(h.home)!;
+    const path = join(dir, 'journal.jsonl');
+    const kept = h.journal().filter((e: any) => e.type !== 'result');
+    writeFileSync(path, kept.map((e: any) => JSON.stringify(e)).join('\n') + '\n{"at":"2026');
+    expect(releaseCondition(dir)).toBe('INTERRUPTED');
+    await h.run('plan');
+    expect(h.lines.join('\n')).toContain('is INTERRUPTED');
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(releaseCondition(dir)).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('repeats the guard check of a phase whose verification was not journaled', async () => {
+    const h = functionsRelease();
+    h.runRelease.mockImplementationOnce(async (_key: string, options: any) => {
+      const approval = readApproval(options.env);
+      options.onEvent({ type: 'phase-start', phase: 'functions' });
+      h.prod.functions.protectedImages = {
+        ...h.prod.functions.protectedImages,
+        revision: 'protectedimages-00002-new',
+        sha: approval.sha,
+      };
+      return {
+        exitCode: 1,
+        verified: false,
+        report: { status: 'VERIFICATION_FAILED', reason: 'unreadable', completed: [] },
+      };
+    });
+    expect((await h.run('release')).status).toBe('VERIFICATION_FAILED');
+    h.deps.liveGate.mockRejectedValueOnce(new Error('Production guard: wrong image'));
+    expect((await h.run('complete')).status).toBe('POST_VERIFICATION_FAILED');
+    expect((await h.run('complete')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.deps.liveGate.mock.calls.map((c: any[]) => c[2])).toEqual(['functions', 'functions']);
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('records an interruption by a signal once', async () => {
+    const h = functionsRelease();
+    let interrupt: (signal: string) => void = () => undefined;
+    const off = vi.fn();
+    h.deps.onInterrupt = (finish: any) => {
+      interrupt = finish;
+      return off;
+    };
+    const sleep = h.deps.sleep;
+    const statuses: string[] = [];
+    h.deps.sleep = async (ms: number) => {
+      if (!statuses.length) {
+        interrupt('SIGINT'); // the real handler exits the process right after this
+        statuses.push(h.result().status, h.result().reason);
+        interrupt('SIGINT');
+        expect(h.journal().filter((e: any) => e.type === 'result')).toHaveLength(1);
+      }
+      return sleep(ms);
+    };
+    await h.run('release');
+    expect(statuses).toEqual(['OBSERVATION_INCOMPLETE', 'interrupted by SIGINT']);
+    expect(off).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('separates an unanswered smoke request from a failing site', async () => {
+    const h = functionsRelease();
+    const fetchImpl = h.deps.fetchImpl;
+    h.deps.fetchImpl = async () => {
+      throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ETIMEDOUT' } });
+    };
+    expect((await h.run('release')).status).toBe('POST_VERIFICATION_INCOMPLETE');
+    let calls = 0;
+    h.deps.fetchImpl = async () => {
+      calls++;
+      return { ok: false, status: 503, headers: { get: () => 'text/html' } };
+    };
+    expect((await h.run('complete')).status).toBe('POST_VERIFICATION_FAILED');
+    expect(calls).toBe(3); // one per origin: an HTTP answer is never retried
+    h.deps.fetchImpl = fetchImpl;
+    h.cleanup();
+  });
+
+  it('records a manual acceptance beside the journal, only on owner confirmation', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    const { id, dir } = findRelease(h.home)!;
+    const before = readFileSync(join(dir, 'journal.jsonl'), 'utf8');
+    h.deps.sourceRecord = (path: string) => ({ path, commit: NEW, blob: OLD });
+    const accept = ['accept', '--release', id, '--source', 'docs/x.md'];
+    const confirm = h.deps.confirm;
+    h.deps.confirm = (o: any) => confirmOwner({ ...o, env: { CLAUDECODE: '1' } });
+    await expect(h.run(...accept)).rejects.toThrow(/automated/);
+    expect(readdirSync(dir).some((f) => f.startsWith('manual-acceptance'))).toBe(false);
+    h.deps.confirm = confirm;
+    await expect(h.run('accept', '--release', id)).rejects.toThrow(/--source/);
+    const { status, path } = await h.run(...accept);
+    expect(status).toBe('MANUALLY_ACCEPTED');
+    expect(h.confirm.mock.calls.at(-1)![0].phrases).toEqual(['ACCEPT ' + id]);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+      status: 'MANUALLY_ACCEPTED',
+      runnerObservation: 'NOT RECORDED',
+      sources: [{ path: 'docs/x.md', commit: NEW }],
+    });
+    expect(readFileSync(join(dir, 'journal.jsonl'), 'utf8')).toBe(before);
+    expect(releaseCondition(dir)).toBe('MANUALLY_ACCEPTED');
+    h.cleanup();
+  });
+
+  it('refuses to accept a partial or failed release manually', async () => {
+    const h = harness({ changed: ['protectedImages'], paths: ['src/App.tsx'] });
+    h.failAt('hosting');
+    await h.run('release');
+    const { id } = findRelease(h.home)!;
+    await expect(h.run('accept', '--release', id, '--source', 'x')).rejects.toThrow(
+      /without guard verification: hosting.*PARTIAL_DEPLOYMENT/
+    );
+    h.cleanup();
+  });
+
+  it('does not verify or accept a release that was rolled back', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    h.failLogs(null);
+    await h.run('rollback'); // pins traffic, the deployed revision stays
+    const { id, dir } = findRelease(h.home)!;
+    expect(releaseCondition(dir)).toBe('ROLLBACK_VERIFIED');
+    await expect(h.run('accept', '--release', id, '--source', 'x')).rejects.toThrow(/rolled back/);
+    expect((await h.run('complete')).status).toBe('POST_VERIFICATION_FAILED');
+    expect(h.result().reason).toContain('traffic is pinned');
+    expect(h.runRelease).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('lets a later result override an earlier manual acceptance', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    const { id, dir } = findRelease(h.home)!;
+    h.deps.sourceRecord = (path: string) => ({ path });
+    writeFileSync(join(dir, 'manual-acceptance-20260101T000000Z.json'), '{"kind":');
+    expect(releaseCondition(dir)).toBe('OBSERVATION_INCOMPLETE'); // damaged: accepts nothing
+    await h.run('accept', '--release', id, '--source', 'x');
+    expect(releaseCondition(dir)).toBe('MANUALLY_ACCEPTED');
+    h.failLogs(null);
+    h.setLogs([boom]);
+    await h.run('complete');
+    expect(releaseCondition(dir)).toBe('OBSERVATION_FAILED');
+    h.cleanup();
+  });
+
+  it('records a refused snapshot during completion and a problem found before an interrupt', async () => {
+    const h = functionsRelease();
+    h.failLogs(() => apiError(429));
+    await h.run('release');
+    const collect = h.deps.collectSnapshot;
+    h.deps.collectSnapshot = async () => {
+      throw apiError(403);
+    };
+    await expect(h.run('complete')).rejects.toThrow(/HTTP 403/);
+    expect(h.result().status).toBe('POST_VERIFICATION_INCOMPLETE');
+    h.deps.collectSnapshot = collect;
+    h.prod.functions.protectedImages.allTrafficOnLatestRevision = false;
+    let interrupt: (signal: string) => void = () => undefined;
+    h.deps.onInterrupt = (finish: any) => {
+      interrupt = finish;
+      return () => undefined;
+    };
+    const fetchImpl = h.deps.fetchImpl;
+    let status = '';
+    h.deps.fetchImpl = async (url: string) => {
+      interrupt('SIGINT');
+      status ||= h.result().status;
+      return fetchImpl(url);
+    };
+    await h.run('complete');
+    expect(status).toBe('POST_VERIFICATION_FAILED');
+    h.cleanup();
+  });
+
+  it('starts a new journal line after a torn one', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ca-ops-01-journal-'));
+    appendFileSync(join(dir, 'journal.jsonl'), '{"type":"pl');
+    appendJournal(dir, { type: 'result', status: 'X' });
+    expect(readJournal(dir).map((e: any) => e.type)).toEqual(['corrupt', 'result']);
+    rmSync(dir, { recursive: true, force: true });
   });
 });

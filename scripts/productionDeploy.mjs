@@ -3,23 +3,18 @@
 //   deploy:prod              planned release of everything that differs from Production
 //   deploy:prod:plan         read-only plan (no Production writes)
 //   deploy:prod:full         every managed component
-//   deploy:prod:complete     resume an interrupted release from its journal
+//   deploy:prod:complete     resume an interrupted release from its journal; read-only when
+//                            only verification or observation is missing
 //   deploy:prod:rollback     managed rollback of a journaled release
 //   deploy:hosting:prod | deploy:functions:prod | deploy:rules:prod | deploy:indexes:prod
+//   node scripts/productionDeploy.mjs accept --release <id> --source <file>
+//                            optional: record an acceptance made outside the runner (no cloud access)
 //
 // The runner observes Production, plans, collects evidence, asks the owner once and then
 // drives the existing Deploy Guard (runRelease 'release:prod') with a bundle it wrote itself.
 // With CARVE_PRODUCTION_APPROVAL set, the legacy external-approval release runs unchanged.
 import { spawnSync } from 'node:child_process';
-import {
-  closeSync,
-  existsSync,
-  openSync,
-  readFileSync,
-  unlinkSync,
-  writeFileSync,
-  mkdirSync,
-} from 'node:fs';
+import { closeSync, openSync, readFileSync, unlinkSync, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -52,6 +47,7 @@ import {
   transitionOrder,
 } from './release/releaseEvidence.mjs';
 import {
+  acceptanceBlockers,
   appendJournal,
   buildApproval,
   confirmOwner,
@@ -60,7 +56,9 @@ import {
   markLatest,
   journalState,
   readJournal,
+  releaseCondition,
   releaseHome,
+  writeAcceptance,
   writeBundle,
 } from './release/releaseApproval.mjs';
 import transitions from './productionTransition.cjs';
@@ -79,6 +77,7 @@ import {
   smoke,
   verifyAgainstApproval,
 } from './release/releaseObservation.mjs';
+import { classifyReadError, createRetryBudget, redact } from './release/releaseRetry.mjs';
 import testOnlyIndexes from './release/testOnlyIndexes.json' with { type: 'json' };
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
@@ -93,11 +92,12 @@ export const COMMANDS = {
   indexes: { scope: 'indexes' },
   complete: { legacy: 'completion:prod' },
   rollback: {},
+  accept: {},
 };
 
 export function parseArgs(argv) {
   const [command, ...rest] = argv;
-  const options = { command, functions: [], allowIndexDeletion: [], observe: null };
+  const options = { command, functions: [], allowIndexDeletion: [], sources: [], observe: null };
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
     const value = () => {
@@ -120,6 +120,7 @@ export function parseArgs(argv) {
           .filter(Boolean)
       );
     else if (flag === '--observe') options.observe = Number(value());
+    else if (flag === '--source') options.sources.push(value());
     else if (flag === '--release') options.release = value();
     else if (flag === '--release-home') options.home = value();
     else if (flag === '--scope') options.scope = value();
@@ -140,6 +141,8 @@ export function parseArgs(argv) {
     throw new Error('--observe expects minutes >= 0');
   if (options.transition && !['functions', 'plan'].includes(command))
     throw new Error('--transition is only valid for deploy:functions:prod');
+  if (options.sources.length && command !== 'accept')
+    throw new Error('--source is only valid for accept');
   if (options.scope && command !== 'plan')
     throw new Error('--scope is only valid for deploy:prod:plan');
   return options;
@@ -156,6 +159,34 @@ async function defaultRunRelease(key, options) {
 }
 function defaultSpawn(command, env) {
   return spawnSync(command, { stdio: 'inherit', shell: true, env: { ...env, CARVE_RELEASE: '1' } });
+}
+async function defaultLiveGate(...args) {
+  const { liveGate } = await import('./productionRelease.mjs');
+  return liveGate(...args);
+}
+// Ctrl+C or a closed terminal during verification: `finish` writes the result synchronously.
+const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'];
+function defaultOnInterrupt(finish) {
+  const handler = (signal) => {
+    try {
+      finish(signal);
+    } finally {
+      process.exit(130);
+    }
+  };
+  for (const signal of INTERRUPTS) process.on(signal, handler);
+  return () => INTERRUPTS.forEach((signal) => process.off(signal, handler));
+}
+// A source must be a committed file, so that the record can name its exact content.
+function defaultSourceRecord(source) {
+  const cwd = process.cwd();
+  const [name, section] = source.split('#');
+  const path = name.replaceAll('\\', '/');
+  const commit = runGit(cwd, ['rev-parse', 'HEAD']);
+  const blob = runGit(cwd, ['rev-parse', 'HEAD:' + path]);
+  if (!blob || runGit(cwd, ['status', '--porcelain', '--', path]) !== '')
+    throw new Error('acceptance source is not a committed, unchanged file: ' + path);
+  return { path, ...(section ? { section } : {}), commit, blob };
 }
 export function defaultDeps() {
   const cwd = process.cwd();
@@ -178,6 +209,10 @@ export function defaultDeps() {
     now: Date.now,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
     collectSnapshot,
+    liveGate: defaultLiveGate,
+    onInterrupt: defaultOnInterrupt,
+    sourceRecord: defaultSourceRecord,
+    random: Math.random,
     candidateReviewOptions: {},
   };
 }
@@ -252,15 +287,29 @@ function withLock(home, fn) {
   }
   writeFileSync(fd, String(process.pid));
   closeSync(fd);
+  // Removes only its own lock and never replaces the outcome of the release with a lock error:
+  // a lock that could not be removed is stale as soon as this process is gone.
+  const release = () => {
+    try {
+      if (readFileSync(path, 'utf8') === String(process.pid)) unlinkSync(path);
+    } catch {
+      // Already removed, or stale from now on.
+    }
+  };
+  process.once('exit', release); // process.exit() after an interrupt skips finally
   return Promise.resolve()
     .then(fn)
-    .finally(() => existsSync(path) && unlinkSync(path));
+    .finally(() => {
+      process.off('exit', release);
+      release();
+    });
 }
 
 // ---------- planning ----------
 async function observeAndPlan(
   deps,
-  { scope, functions = [], allowIndexDeletion = [], transition }
+  { scope, functions = [], allowIndexDeletion = [], transition },
+  collect = async (reader) => deps.collectSnapshot(reader, { fetchImpl: deps.fetchImpl })
 ) {
   const local = localPreconditions(deps);
   const sha = local.gitHead;
@@ -268,7 +317,7 @@ async function observeAndPlan(
   const ids = Object.keys(candidate.manifest.functions);
   const analysis = deps.analysis ?? buildAnalysis(deps.tree, ids);
   const reader = await deps.reader();
-  const snapshot = await deps.collectSnapshot(reader, { fetchImpl: deps.fetchImpl });
+  const snapshot = await collect(reader);
   const plan = planRelease({
     snapshot,
     candidate,
@@ -330,15 +379,249 @@ function summarize(deps, title, fields) {
     if (value !== undefined) deps.log(key.padEnd(14) + ' ' + value);
 }
 
+// ---------- results ----------
+const NEXT = {
+  VERIFY:
+    'Production is deployed; this status is not a reason to deploy again or roll back. Run npm run deploy:prod:complete from the same commit: it only reads',
+  RESUME: 'npm run deploy:prod:plan; then deploy:prod:complete to resume or deploy:prod:rollback',
+  INVESTIGATE: 'Investigate; npm run deploy:prod:rollback reverts this release',
+  RETRY: 'Nothing was deployed. Fix the cause and start the release again',
+};
+const NEXT_OF = {
+  DEPLOYED_AND_VERIFIED: undefined,
+  OBSERVATION_INCOMPLETE: NEXT.VERIFY,
+  POST_VERIFICATION_INCOMPLETE: NEXT.VERIFY,
+  OBSERVATION_FAILED: NEXT.INVESTIGATE,
+  POST_VERIFICATION_FAILED: NEXT.INVESTIGATE,
+  FAILED: NEXT.RETRY,
+};
+
+// The one place that writes a final result, so that every status carries the same facts.
+function writeResult(deps, dir, status, fields) {
+  const { approval, plan, verified } = journalState(readJournal(dir));
+  const next = Object.hasOwn(NEXT_OF, status) ? NEXT_OF[status] : NEXT.RESUME;
+  appendJournal(dir, {
+    at: new Date(deps.now()).toISOString(),
+    type: 'result',
+    status,
+    sha: approval?.approval.sha ?? plan?.candidateSha,
+    phases: { approved: approval?.approval.phases ?? [], verified: [...new Set(verified)] },
+    ...fields,
+    next,
+  });
+  return next;
+}
+
+const retryBudget = (deps) =>
+  createRetryBudget({ sleep: deps.sleep, random: deps.random, log: deps.log });
+
+// Read-only and repeated within the budget. A missing build-info is an unanswered question, not
+// a different build: planning on it would deploy Hosting again.
+function snapshotWithRetry(deps, budget, { needsHosting, reader }) {
+  return budget.run(
+    'Production snapshot',
+    async () => {
+      const snapshot = await deps.collectSnapshot(reader ?? (await deps.reader()), {
+        fetchImpl: deps.fetchImpl,
+      });
+      if (needsHosting && SITES.some((site) => !snapshot.hosting.builds[site]))
+        throw new Error('Missing or incomplete evidence build-info (incomplete response)');
+      return snapshot;
+    },
+    { maxAttempts: 5 }
+  );
+}
+
+// ---------- acceptance ----------
+// Everything after the last deployed phase: live state, smoke and observation. Only reads, so
+// deploy:prod:complete repeats it without a deployment and without a confirmation. A check that
+// could not be made ends as *_INCOMPLETE, never as success and never as a failed deployment.
+async function accept(
+  deps,
+  {
+    release,
+    approval,
+    plan,
+    candidate,
+    analysis,
+    scope,
+    releaseStart,
+    observeFrom,
+    minutes,
+    ...rest
+  }
+) {
+  const { snapshot, gate, report, completedBy, budget = retryBudget(deps) } = rest;
+  const problems = [];
+  const progress = {};
+  const fn = plan.components.functions;
+  let smokeResults = [];
+  let observation = { status: 'NOT RUN', newErrors: [] };
+  let unavailable = null;
+  let stage = 'POST_VERIFICATION_INCOMPLETE';
+  let written = false;
+  const finish = (status, reason) => {
+    written = true;
+    const next = writeResult(deps, release.dir, status, {
+      reason,
+      postVerification: problems.length ? 'FAIL' : unavailable ? 'INCOMPLETE' : 'PASS',
+      problems,
+      smoke: smokeResults,
+      observation: { ...observation, ...budget.stats },
+      completedBy,
+      report,
+    });
+    summarize(deps, 'CA-OPS-01 release ' + release.id, {
+      Status: status,
+      Candidate: approval.sha,
+      Risk: plan.risk,
+      Phases: approval.phases.join(' -> '),
+      Functions: fn?.targets.length
+        ? fn.targets.length +
+          ' deployed, ' +
+          (Object.keys(fn.operations).length - fn.targets.length) +
+          ' unchanged'
+        : undefined,
+      Hosting:
+        plan.components.hosting?.action !== 'NONE' ? plan.components.hosting?.action : undefined,
+      Indexes: plan.components.indexes?.create.length
+        ? plan.components.indexes.create.length + ' created READY'
+        : undefined,
+      Verification: problems.length
+        ? problems.join('; ')
+        : unavailable
+          ? 'NOT COMPLETE'
+          : 'live state matches approval',
+      Smoke: smokeResults.map((s) => s.origin.replace('https://', '') + ' ' + s.status).join(', '),
+      Observation:
+        observation.status +
+        (observation.requiredMinutes
+          ? ' (' + observation.observedMinutes + ' of ' + observation.requiredMinutes + ' min)'
+          : '') +
+        (observation.newErrors.length ? ': ' + observation.newErrors.join(' / ') : ''),
+      Logging:
+        observation.successfulQueries !== undefined || budget.stats.retries
+          ? (observation.successfulQueries ?? 0) +
+            ' successful queries, ' +
+            budget.stats.retries +
+            ' retries'
+          : undefined,
+      Reason: reason,
+      Journal: release.dir,
+      Next: next,
+    });
+    return { exitCode: status === 'DEPLOYED_AND_VERIFIED' ? 0 : 1, release, status };
+  };
+  const stopListening = deps.onInterrupt?.((signal) => {
+    if (written) return;
+    if (stage === 'OBSERVATION_INCOMPLETE')
+      observation = { ...progress, status: 'INCOMPLETE', newErrors: [] };
+    else unavailable = signal;
+    finish(problems.length ? 'POST_VERIFICATION_FAILED' : stage, 'interrupted by ' + signal);
+  });
+  try {
+    try {
+      const after =
+        snapshot ??
+        (await snapshotWithRetry(deps, budget, {
+          needsHosting: approval.phases.includes('hosting') || ['auto', 'full'].includes(scope),
+        }));
+      problems.push(...verifyAgainstApproval({ snapshot: after, approval, candidate }));
+      if (gate) await gate(after, budget, problems);
+      if (['auto', 'full'].includes(scope)) {
+        const replan = planRelease({
+          snapshot: after,
+          candidate,
+          analysis,
+          options: { scope: 'auto' },
+        });
+        if (replan.status !== 'NO_CHANGES')
+          problems.push('Production still differs from candidate: ' + replan.phases.join(', '));
+      }
+      smokeResults = await smoke(SMOKE_ORIGINS, deps.fetchImpl, budget);
+      for (const s of smokeResults)
+        if (s.unavailable) unavailable ??= 'smoke ' + s.origin + ' unanswered: ' + s.status;
+        else if (!s.ok) problems.push('smoke ' + s.origin + ' ' + s.status);
+    } catch (error) {
+      unavailable = redact(error.message);
+    }
+    if (problems.length) return finish('POST_VERIFICATION_FAILED', problems.join('; '));
+    if (unavailable) return finish('POST_VERIFICATION_INCOMPLETE', unavailable);
+    stage = 'OBSERVATION_INCOMPLETE';
+    if (!minutes) {
+      observation = { status: 'SKIPPED', newErrors: [] };
+      return finish(stage, 'observation skipped (--observe 0)');
+    }
+    try {
+      observation = await observe({
+        query: logQuery(deps.writer(), { budget }),
+        services: (fn?.targets ?? []).map((id) => id.toLowerCase()),
+        releaseStart,
+        observeFrom,
+        minutes,
+        progress,
+        sleep: deps.sleep,
+        now: deps.now,
+        log: deps.log,
+      });
+    } catch (error) {
+      observation = {
+        ...progress,
+        status: 'INCOMPLETE',
+        newErrors: [],
+        reason: redact(error.message),
+      };
+    }
+    if (observation.status === 'PASS') return finish('DEPLOYED_AND_VERIFIED');
+    return observation.status === 'FAIL'
+      ? finish('OBSERVATION_FAILED', 'new error signatures in Production')
+      : finish(stage, observation.reason);
+  } finally {
+    stopListening?.();
+  }
+}
+
 // ---------- execution ----------
-async function execute(
+// Whatever stops the release after its journal exists, the journal gets a final result.
+async function execute(deps, ctx, options) {
+  const release = createRelease(options.home, ctx.plan.candidateSha, new Date(deps.now()));
+  try {
+    return await deployRelease(deps, ctx, options, release);
+  } catch (error) {
+    try {
+      const state = journalState(readJournal(release.dir));
+      const phases = state.approval?.approval.phases;
+      const status = phases?.every((phase) => state.verified.includes(phase))
+        ? 'POST_VERIFICATION_INCOMPLETE'
+        : state.started.length
+          ? 'PARTIAL_DEPLOYMENT'
+          : 'FAILED';
+      if (!state.result) {
+        const reason = redact(error.message);
+        const next = writeResult(deps, release.dir, status, { reason });
+        summarize(deps, 'CA-OPS-01 release ' + release.id, {
+          Status: status,
+          Reason: reason,
+          Journal: release.dir,
+          Next: next,
+        });
+      }
+    } catch (failure) {
+      deps.error('Release journal is not writable: ' + redact(failure.message));
+    }
+    throw error;
+  }
+}
+
+async function deployRelease(
   deps,
   ctx,
-  { home, observeMinutes, confirmation, expiresAt, continuationOf, scope, options }
+  { home, observeMinutes, confirmation, expiresAt, continuationOf, scope, options },
+  release
 ) {
   const { plan, snapshot, candidate } = ctx;
-  const release = createRelease(home, plan.candidateSha, new Date(deps.now()));
-  const journal = (event) => appendJournal(release.dir, event);
+  const journal = (event) =>
+    appendJournal(release.dir, { at: new Date(deps.now()).toISOString(), ...event });
   journal({
     type: 'plan',
     plan,
@@ -379,6 +662,7 @@ async function execute(
     CARVE_APPROVAL_SHA256: bundle.digest,
   };
   const releaseStart = new Date(deps.now()).toISOString();
+  journal({ type: 'release-start', at: releaseStart });
   const outcome = await deps.runRelease('release:prod', {
     env,
     onEvent: journal,
@@ -409,93 +693,56 @@ async function execute(
     },
   });
   if (outcome.exitCode !== 0 || !outcome.verified) {
-    journal({ type: 'result', status: outcome.report?.status ?? 'FAILED', report: outcome.report });
+    const next = writeResult(deps, release.dir, outcome.report?.status ?? 'FAILED', {
+      reason: outcome.report?.reason,
+      report: outcome.report,
+    });
     summarize(deps, 'CA-OPS-01 release ' + release.id, {
       Status: outcome.report?.status ?? 'FAILED',
       Phase: outcome.report?.failedPhase,
       Reason: outcome.report?.reason,
       Completed: outcome.report?.completed?.join(', '),
       Journal: release.dir,
-      Next: 'npm run deploy:prod:plan; then deploy:prod:complete to resume or deploy:prod:rollback',
+      Next: next,
     });
     return { exitCode: outcome.exitCode || 1, release, status: outcome.report?.status ?? 'FAILED' };
   }
 
-  // ---------- post-deploy verification ----------
-  const after = await deps.collectSnapshot(await deps.reader(), { fetchImpl: deps.fetchImpl });
-  const problems = verifyAgainstApproval({ snapshot: after, approval, candidate });
-  if (['auto', 'full'].includes(scope)) {
-    const replan = planRelease({
-      snapshot: after,
-      candidate,
-      analysis: ctx.analysis,
-      options: { scope: 'auto' },
-    });
-    if (replan.status !== 'NO_CHANGES')
-      problems.push('Production still differs from candidate: ' + replan.phases.join(', '));
-  }
-  const smokeResults = await smoke(SMOKE_ORIGINS, deps.fetchImpl);
-  for (const s of smokeResults) if (!s.ok) problems.push('smoke ' + s.origin + ' ' + s.status);
-  const minutes = observeMinutes ?? OBSERVATION_MINUTES[plan.risk];
-  const fn = plan.components.functions;
-  const services = (fn?.targets ?? []).map((id) => id.toLowerCase());
-  const observation =
-    problems.length || !minutes
-      ? { status: minutes ? 'NOT RUN' : 'SKIPPED', newErrors: [] }
-      : await observe({
-          query: logQuery(deps.writer()),
-          services,
-          releaseStart,
-          minutes,
-          sleep: deps.sleep,
-          now: deps.now,
-          log: deps.log,
-        });
-  const status = problems.length
-    ? 'POST_VERIFICATION_FAILED'
-    : observation.status === 'FAIL'
-      ? 'OBSERVATION_FAILED'
-      : 'DEPLOYED_AND_VERIFIED';
-  journal({
-    type: 'result',
-    status,
-    problems,
-    smoke: smokeResults,
-    observation,
+  return accept(deps, {
+    release,
+    approval,
+    plan,
+    candidate,
+    analysis: ctx.analysis,
+    scope,
+    releaseStart,
+    minutes: observeMinutes ?? OBSERVATION_MINUTES[plan.risk],
     report: outcome.report,
   });
-  summarize(deps, 'CA-OPS-01 release ' + release.id, {
-    Status: status,
-    Candidate: plan.candidateSha,
-    Risk: plan.risk,
-    Phases: plan.phases.join(' -> '),
-    Functions: fn?.targets.length
-      ? fn.targets.length +
-        ' deployed, ' +
-        (Object.keys(fn.operations).length - fn.targets.length) +
-        ' unchanged'
-      : undefined,
-    Hosting:
-      plan.components.hosting?.action !== 'NONE' ? plan.components.hosting.action : undefined,
-    Indexes: plan.components.indexes?.create.length
-      ? plan.components.indexes.create.length + ' created READY'
-      : undefined,
-    Verification: problems.length ? problems.join('; ') : 'live state matches approval',
-    Smoke: smokeResults.map((s) => s.origin.replace('https://', '') + ' ' + s.status).join(', '),
-    Observation:
-      observation.status +
-      (minutes ? ' (' + minutes + ' min)' : '') +
-      (observation.newErrors.length ? ': ' + observation.newErrors.join(' / ') : ''),
-    Journal: release.dir,
-    Next:
-      status === 'DEPLOYED_AND_VERIFIED'
-        ? undefined
-        : 'Investigate; npm run deploy:prod:rollback reverts this release',
-  });
-  return { exitCode: status === 'DEPLOYED_AND_VERIFIED' ? 0 : 1, release, status };
 }
 
 // ---------- commands ----------
+// A release that ended without a final result is visible before the next one starts.
+function noteUnfinished(deps, home) {
+  const found = findRelease(home);
+  const condition = found && releaseCondition(found.dir);
+  if (
+    !['INTERRUPTED', 'OBSERVATION_INCOMPLETE', 'POST_VERIFICATION_INCOMPLETE'].includes(condition)
+  )
+    return;
+  // The runner at an older commit would mark NO_CHANGES as verified without any observation.
+  const older = !journalState(readJournal(found.dir)).releaseStart;
+  deps.log(
+    'Note: release ' +
+      found.id +
+      ' is ' +
+      condition +
+      (older
+        ? '. It was made by an earlier runner: do not run deploy:prod:complete from its commit, record a manual acceptance (CA-OPS-01, section 14).'
+        : '. From its commit, npm run deploy:prod:complete finishes it.')
+  );
+}
+
 async function commandPlan(deps, options, home) {
   const ctx = await observeAndPlan(deps, {
     scope: options.scope ?? (options.transition ? 'functions' : 'auto'),
@@ -504,6 +751,7 @@ async function commandPlan(deps, options, home) {
     transition: options.transition,
   });
   deps.log(options.json ? JSON.stringify(ctx.plan, null, 2) : renderPlan(ctx.plan));
+  if (!options.json) noteUnfinished(deps, home);
   const dir = join(home, 'plans');
   mkdirSync(dir, { recursive: true });
   const file = join(
@@ -524,6 +772,7 @@ async function commandRelease(deps, options, home) {
     transition: options.transition,
   });
   deps.log(renderPlan(ctx.plan));
+  noteUnfinished(deps, home);
   if (ctx.plan.status === 'NO_CHANGES') {
     deps.log(
       'NO_CHANGES: Production is equivalent to ' +
@@ -623,6 +872,33 @@ export function withinOriginal(remaining, original) {
   );
 }
 
+// Repeats the guard's own read-only check of a phase that was deployed but not journaled as
+// verified: the process died, or Production could not be read at that moment.
+function unverifiedPhaseGate(deps, { approval, state, phase, reader, journal }) {
+  return async (snapshot, budget, problems) => {
+    const before = state.live ?? {};
+    const report = () => ({
+      hosting: {
+        ...(before.hosting ?? approval.baseline.hosting),
+        // The clone check expects the primary site to have changed already.
+        ...(phase === 'hosting' ? { [PROJECT]: snapshot.hosting.versions[PROJECT] } : {}),
+      },
+      rules: before.rules ?? approval.baseline.rules,
+    });
+    try {
+      await budget.run(
+        'Deploy Guard check',
+        () => deps.liveGate(approval, reader, phase === 'hosting' ? 'clone' : phase, report()),
+        { maxAttempts: 5 }
+      );
+      journal({ type: 'phase-verified', phase, verifiedBy: 'complete' });
+    } catch (error) {
+      if (classifyReadError(error).code || error.code) throw error;
+      problems.push('Deploy Guard check of ' + phase + ': ' + redact(error.message));
+    }
+  };
+}
+
 async function commandComplete(deps, options, home) {
   const found = findRelease(home, options.release);
   if (!found) throw new Error('no journaled release to complete');
@@ -638,12 +914,36 @@ async function commandComplete(deps, options, home) {
   if (sha256(bytes) !== state.approval.digest) throw new Error('approval record changed on disk');
   const scope = state.plan?.scope && state.plan.scope !== 'auto' ? state.plan.scope : 'auto';
   const planOptions = readJournal(found.dir).find((e) => e.type === 'plan')?.options ?? { scope };
-  const ctx = await observeAndPlan(deps, {
-    scope: planOptions.scope,
-    functions: planOptions.functions,
-    allowIndexDeletion: planOptions.allowIndexDeletion,
-    transition: planOptions.transition,
-  });
+  const journal = (event) =>
+    appendJournal(found.dir, { at: new Date(deps.now()).toISOString(), ...event });
+  if (!state.result) deps.log('The journal of ' + found.id + ' has no result: it was interrupted.');
+  const open = original.phases.filter((phase) => !state.verified.includes(phase));
+  const budget = retryBudget(deps);
+  let ctx;
+  try {
+    ctx = await observeAndPlan(
+      deps,
+      {
+        scope: planOptions.scope,
+        functions: planOptions.functions,
+        allowIndexDeletion: planOptions.allowIndexDeletion,
+        transition: planOptions.transition,
+      },
+      (reader) =>
+        snapshotWithRetry(deps, budget, {
+          reader,
+          needsHosting:
+            state.verified.includes('hosting') ||
+            (!open.length && ['auto', 'full'].includes(planOptions.scope)),
+        })
+    );
+  } catch (error) {
+    const reason = redact(error.message);
+    // Without a snapshot nothing is known about unfinished phases: keep their status.
+    if (open.length || error.transient === undefined) journal({ type: 'complete-failed', reason });
+    else writeResult(deps, found.dir, 'POST_VERIFICATION_INCOMPLETE', { reason });
+    throw error;
+  }
   if (ctx.sha !== original.sha)
     throw new Error(
       'checkout is ' +
@@ -658,23 +958,54 @@ async function commandComplete(deps, options, home) {
     candidate: ctx.candidate,
   });
   if (drift.length) {
-    appendJournal(found.dir, { type: 'complete-refused', drift });
+    journal({ type: 'complete-refused', drift });
     deps.error(
       'DRIFT: Production changed outside the release. Nothing deployed.\n  ' + drift.join('\n  ')
     );
     return { exitCode: 4, status: 'DRIFT', drift };
   }
+  // Once every approved phase is live, completion never deploys, whatever the plan says: `full`
+  // would plan the whole fleet again and a finished transition is BLOCKED as a new one.
+  const live = !verifyAgainstApproval({
+    snapshot: ctx.snapshot,
+    approval: original,
+    candidate: ctx.candidate,
+  }).length;
+  if (!open.length || (open.length === 1 && live)) {
+    deps.log('Every phase of ' + found.id + ' is deployed. Read-only completion, no deployment.');
+    return accept(deps, {
+      release: found,
+      approval: original,
+      plan: state.plan,
+      candidate: ctx.candidate,
+      analysis: ctx.analysis,
+      scope: planOptions.scope,
+      snapshot: ctx.snapshot,
+      gate: open.length
+        ? unverifiedPhaseGate(deps, {
+            approval: original,
+            state,
+            phase: open[0],
+            reader: ctx.reader,
+            journal,
+          })
+        : undefined,
+      budget,
+      releaseStart: state.releaseStart ?? state.approval.at,
+      observeFrom: open.length ? undefined : state.verifiedAt,
+      minutes: options.observe ?? OBSERVATION_MINUTES[state.plan.risk],
+      completedBy: 'complete (read-only)',
+    });
+  }
   deps.log('Remaining work after ' + found.id + ':');
   deps.log(renderPlan(ctx.plan));
   if (ctx.plan.status === 'BLOCKED') return { exitCode: 3, status: 'BLOCKED' };
   if (ctx.plan.status === 'NO_CHANGES') {
-    appendJournal(found.dir, {
-      type: 'result',
-      status: 'DEPLOYED_AND_VERIFIED',
-      completedBy: 'complete (no remaining work)',
-    });
-    deps.log('Production already matches the candidate. Release marked DEPLOYED_AND_VERIFIED.');
-    return { exitCode: 0, status: 'DEPLOYED_AND_VERIFIED' };
+    // No difference is not proof: more than one phase has no recorded guard verification.
+    const reason = 'no recorded guard verification of ' + open.join(', ');
+    writeResult(deps, found.dir, 'POST_VERIFICATION_INCOMPLETE', { reason });
+    deps.error('NO_CHANGES, but ' + reason + '. The release is not verified; nothing deployed.');
+    return { exitCode: 1, status: 'POST_VERIFICATION_INCOMPLETE' };
   }
   const fresh = Date.parse(original.expiresAt) > deps.now() + 5 * 60000;
   const subset = withinOriginal(ctx.plan, state.plan);
@@ -787,6 +1118,28 @@ async function commandRollback(deps, options, home) {
   return { exitCode: status === 'ROLLBACK_VERIFIED' ? 0 : 1, status };
 }
 
+// Records an acceptance that was made outside the runner. No cloud access; the journal stays
+// byte for byte as it is, and the release does not become DEPLOYED_AND_VERIFIED.
+async function commandAccept(deps, options, home) {
+  if (!options.release) throw new Error('accept needs --release <id>');
+  if (!options.sources.length) throw new Error('accept needs at least one --source <file>');
+  const found = findRelease(home, options.release);
+  if (!found) throw new Error('no journaled release ' + options.release);
+  const blockers = acceptanceBlockers(found.dir);
+  if (blockers.length) throw new Error('cannot accept ' + found.id + ': ' + blockers.join('; '));
+  const sources = options.sources.map((source) => deps.sourceRecord(source));
+  deps.log('Manual acceptance of ' + found.id + '. The journal is not changed. Sources:');
+  for (const s of sources) deps.log('  ' + s.path + (s.section ? '#' + s.section : ''));
+  const confirmation = await deps.confirm({ phrases: ['ACCEPT ' + found.id], env: deps.env });
+  const { path } = writeAcceptance(found, {
+    sources,
+    confirmation,
+    now: new Date(deps.now()),
+  });
+  deps.log('MANUALLY_ACCEPTED: ' + path);
+  return { exitCode: 0, status: 'MANUALLY_ACCEPTED', path };
+}
+
 export async function main(argv, deps = defaultDeps()) {
   const options = parseArgs(argv);
   const home = releaseHome(options.home);
@@ -811,6 +1164,7 @@ export async function main(argv, deps = defaultDeps()) {
   if (command.readOnly) return commandPlan(deps, options, home);
   return withLock(home, () => {
     if (options.command === 'complete') return commandComplete(deps, options, home);
+    if (options.command === 'accept') return commandAccept(deps, options, home);
     if (options.command === 'rollback') return commandRollback(deps, options, home);
     return commandRelease(deps, options, home);
   });

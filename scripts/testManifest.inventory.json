@@ -752,5 +752,6 @@
   "tests/unit/productionTransition.test.ts": "app-unit",
   "tests/unit/productionReleaseRetry.test.ts": "app-unit",
   "tests/unit/staticMedia.test.tsx": "app-unit",
-  "tests/unit/staticMediaFreshness.test.tsx": "app-unit"
+  "tests/unit/staticMediaFreshness.test.tsx": "app-unit",
+  "e2e/home-media-admin.spec.ts": "playwright"
 }

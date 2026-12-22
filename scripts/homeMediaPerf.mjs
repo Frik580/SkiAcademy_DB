@@ -4,6 +4,9 @@
  *   node scripts/homeMediaPerf.mjs --target before=.scratch/perf/before --target after=dist
  *   node scripts/homeMediaPerf.mjs --target staging=https://ski-school-staging.web.app --runs 20
  *
+ * `--observe` must be long enough for the title to appear in every load (compare its `n`):
+ * otherwise Chrome reports a smaller element, such as the logo, as LCP.
+ *
  * A directory target is served locally with the Hosting cache headers; `/api/img` is forwarded to
  * Staging Hosting, so both builds use the real optimizer. The application refuses to start on
  * localhost with the production project, so build local targets with `--mode staging`,
@@ -265,8 +268,15 @@ async function main() {
           ...profile.context,
           reducedMotion: values['reduced-motion'] ? 'reduce' : 'no-preference',
         });
-        target.cold.push(await measureLoad(context, target.url, profile, Number(values.observe)));
-        target.warm.push(await measureLoad(context, target.url, profile, Number(values.observe)));
+        try {
+          const cold = await measureLoad(context, target.url, profile, Number(values.observe));
+          const warm = await measureLoad(context, target.url, profile, Number(values.observe));
+          target.cold.push(cold);
+          target.warm.push(warm);
+        } catch (error) {
+          // One lost connection must not discard the series, but it must stay visible.
+          console.log(`${target.name}, run ${run + 1} failed: ${error.message.split('\n')[0]}`);
+        }
         await context.close();
       }
     }

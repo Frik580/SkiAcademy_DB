@@ -42,6 +42,35 @@ function checkJob(job, id, identity = runtime, audience = job.httpTarget?.oidcTo
   );
 }
 
+// The Firebase CLI builds the job of a Function it has just created from that Function's
+// cloudfunctions.net URL (fabricator: endpoint.uri = resultFunction.url) and leaves the OIDC
+// audience to Scheduler. Every Production job calls the run.app URL in the manifest instead.
+// Only a job the approved transition names, only on its CREATE and only from exactly that CLI URL
+// is moved to the manifest URL and audience; checkJob then judges the whole job as always.
+function normalizeTransitionJob(job, id, transition, operations) {
+  if (!transition?.schedulerTargets?.includes(id) || operations?.[id] !== 'CREATE') return job;
+  const spec = functions[id];
+  const target = job.httpTarget;
+  const cli = `https://${region}-${project}.cloudfunctions.net/${id}`;
+  const known = [cli, spec?.uri];
+  check(
+    spec?.type === 'scheduler' &&
+      transition.creates.includes(id) &&
+      job.name === `${parent}/jobs/firebase-schedule-${id}-${region}` &&
+      known.includes(target?.uri) &&
+      (target.oidcToken?.audience === undefined || target.oidcToken.audience === target.uri),
+    'unexpected Scheduler target ' + id
+  );
+  return {
+    ...job,
+    httpTarget: {
+      ...target,
+      uri: spec.uri,
+      oidcToken: { ...target.oidcToken, audience: spec.uri },
+    },
+  };
+}
+
 function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
   const spec = functions[id];
   const config = fn.serviceConfig;
@@ -486,11 +515,12 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
       scheduler.deleteJob = () => {
         throw new Error('Scheduler DELETE blocked');
       };
-      scheduler.createOrReplaceJob = (job) => {
+      scheduler.createOrReplaceJob = (cliJob) => {
         const id = ids.find(
-          (key) => job.name === `${parent}/jobs/firebase-schedule-${key}-${region}`
+          (key) => cliJob.name === `${parent}/jobs/firebase-schedule-${key}-${region}`
         );
         check(attempted.has(id), 'unapproved Scheduler change');
+        const job = normalizeTransitionJob(cliJob, id, transition, operations);
         checkJob(job, id);
         if (initial) {
           check(!cliJobs.has(id), 'duplicate Scheduler operation ' + id);
@@ -637,7 +667,15 @@ function functionsOnly(approval) {
   return targets.map((id) => 'functions:' + id).join(',');
 }
 
-module.exports = { makePolicy, checkConfig, checkJob, nameOf, check, functionsOnly };
+module.exports = {
+  makePolicy,
+  checkConfig,
+  checkJob,
+  normalizeTransitionJob,
+  nameOf,
+  check,
+  functionsOnly,
+};
 
 if (require.main === module) {
   (async () => {

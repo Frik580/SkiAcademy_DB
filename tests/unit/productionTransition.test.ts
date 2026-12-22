@@ -9,7 +9,11 @@ import { parseArgs } from '../../scripts/productionDeploy.mjs';
 import { analysisOf, candidateOf, releaseApproval, snapshotOf } from './productionDeployFixtures';
 
 const require = createRequire(import.meta.url);
-const { makePolicy, nameOf } = require('../../scripts/productionFunctions.cjs');
+const {
+  makePolicy,
+  nameOf,
+  normalizeTransitionJob,
+} = require('../../scripts/productionFunctions.cjs');
 const { serviceOf } = require('../../scripts/productionInitial.cjs');
 const transitions = require('../../scripts/productionTransition.cjs');
 const { project, region, runtime } = manifest;
@@ -122,6 +126,11 @@ describe('fleet transition approval', () => {
     ['other service', (a) => (a.transition.invokers[RATING].service = serviceOf('optimizeImage'))],
     ['third Function', (a) => a.transition.creates.push('optimizeImage')],
     ['another id', (a) => (a.transition.id = 'next')],
+    [
+      'another Scheduler job moved',
+      (a) => a.transition.schedulerTargets.push('scheduledExpireGuestLessonReservations'),
+    ],
+    ['no Scheduler job named', (a) => (a.transition.schedulerTargets = [])],
     ['PATCH beside CREATE', (a) => (a.operations.optimizeImage = 'PATCH')],
     ['third CREATE', (a) => (a.operations.optimizeImage = 'CREATE')],
     ['one CREATE only', (a) => (a.operations[RATING] = 'SKIP')],
@@ -136,6 +145,17 @@ describe('fleet transition approval', () => {
     expect(() => validatePlan(a)).toThrow();
     expect(() => transitions.validateTransition(a, assertOk)).toThrow('unapproved transition');
     expect(() => makePolicy(a)).toThrow('unapproved transition');
+  });
+
+  it('moves the target of exactly one new Scheduler job', () => {
+    expect(transitions.pending.schedulerTargets).toEqual([SCHEDULED]);
+    expect(approved().transition.schedulerTargets).toEqual([SCHEDULED]);
+    const widened = { ...transitions.pending, schedulerTargets: [SCHEDULED, RATING] };
+    const a = approved();
+    a.transition = transitions.approvalOf(widened);
+    expect(() => transitions.validateTransition(a, assertOk, widened)).toThrow(
+      'unapproved transition'
+    );
   });
 
   it('needs publication explicitly switched off before the Functions exist', async () => {
@@ -188,6 +208,7 @@ describe('fleet transition in the Functions child', () => {
     Client.prototype.request = async (wire: any) => {
       wires.push(wire);
       const name = wire.path.slice(1).split(':')[0];
+      if (wire.method === 'GET' && name.includes('/jobs/')) return { status: 404, body: {} };
       if (wire.path.endsWith(':getIamPolicy'))
         return { body: policies.get(name) ?? { etag: 'read' } };
       if (wire.path.endsWith(':setIamPolicy')) {
@@ -320,5 +341,118 @@ describe('fleet transition in the Functions child', () => {
     expect(() =>
       prompts.promptForFailurePolicies({}, backendOf(RATING, 'syncClientCourseSignal'), have)
     ).toThrow('unexpected retry policy');
+  });
+  // CA-PERF-02 Production, 22.12.2026: firebase-tools builds the new job from the Function it has
+  // just created (fabricator: endpoint.uri = resultFunction.url), so its target is the
+  // cloudfunctions.net URL with no audience. The guard stopped it as Scheduler drift.
+  const cliUri = (id: string) => `https://${region}-${project}.cloudfunctions.net/${id}`;
+  const cliJobOf = (id: string, change: (endpoint: any) => void = () => {}) => {
+    const spec: any = manifest.functions[id as keyof typeof manifest.functions];
+    const endpoint: any = {
+      id,
+      project,
+      region,
+      platform: 'gcfv2',
+      entryPoint: id,
+      runtime: manifest.node,
+      uri: cliUri(id),
+      serviceAccount: runtime,
+      timeoutSeconds: 60,
+      scheduleTrigger: { schedule: spec.schedule, timeZone: spec.timeZone, retryConfig: {} },
+    };
+    change(endpoint);
+    return scheduler.jobFromEndpoint(endpoint, region, manifest.number);
+  };
+  const schedulerWrites = () =>
+    wires.filter((wire) => wire.method !== 'GET' && wire.path.includes('/jobs'));
+  const withScheduled = async () => {
+    const policy = await install();
+    policy.payload(createPayload(SCHEDULED), 'create');
+    return policy;
+  };
+
+  it('creates the new job at the manifest URL from the request the Firebase CLI sends', async () => {
+    const job = await cliJobOf(SCHEDULED);
+    expect(job.httpTarget).toEqual({
+      uri: cliUri(SCHEDULED),
+      httpMethod: 'POST',
+      oidcToken: { serviceAccountEmail: runtime },
+    });
+    await withScheduled();
+    await scheduler.createOrReplaceJob(job);
+    const uri = manifest.functions[SCHEDULED].uri;
+    expect(schedulerWrites().map((wire) => [wire.method, wire.path, wire.body])).toEqual([
+      [
+        'POST',
+        `/projects/${project}/locations/${region}/jobs`,
+        {
+          ...job,
+          httpTarget: {
+            uri,
+            httpMethod: 'POST',
+            oidcToken: { serviceAccountEmail: runtime, audience: uri },
+          },
+        },
+      ],
+    ]);
+  });
+
+  const refused: [string, (endpoint: any) => void, string][] = [
+    [
+      'a foreign address',
+      (e) => (e.uri = 'https://example.com/scheduledReconcilePublicHome'),
+      'target',
+    ],
+    ['another Function URL', (e) => (e.uri = cliUri('optimizeImage')), 'target'],
+    [
+      'another project',
+      (e) => (e.uri = cliUri(SCHEDULED).replace(project, 'ski-school-staging')),
+      'target',
+    ],
+    ['another schedule', (e) => (e.scheduleTrigger.schedule = 'every 1 minutes'), 'drift'],
+    [
+      'another identity',
+      (e) => (e.serviceAccount = 'other@example.iam.gserviceaccount.com'),
+      'drift',
+    ],
+    ['a retry policy', (e) => (e.scheduleTrigger.retryConfig = { retryCount: 3 }), 'drift'],
+  ];
+  it.each(refused)('refuses a new job with %s and writes nothing', async (_name, change, error) => {
+    const job = await cliJobOf(SCHEDULED, change);
+    await withScheduled();
+    expect(() => scheduler.createOrReplaceJob(job)).toThrow(
+      error === 'target' ? 'unexpected Scheduler target' : 'Scheduler drift'
+    );
+    expect(schedulerWrites()).toEqual([]);
+  });
+
+  it('refuses a foreign audience and any other Scheduler job', async () => {
+    await withScheduled();
+    const job = await cliJobOf(SCHEDULED);
+    job.httpTarget.oidcToken.audience = 'https://example.com/';
+    expect(() => scheduler.createOrReplaceJob(job)).toThrow('unexpected Scheduler target');
+    const other = await cliJobOf('scheduledExpireGuestLessonReservations');
+    expect(() => scheduler.createOrReplaceJob(other)).toThrow('unapproved Scheduler change');
+    expect(schedulerWrites()).toEqual([]);
+  });
+
+  it('moves nothing outside the transition CREATE', async () => {
+    const job = await cliJobOf(SCHEDULED);
+    const transition = approved().transition;
+    const ops = { [SCHEDULED]: 'CREATE' };
+    expect(normalizeTransitionJob(job, SCHEDULED, undefined, ops)).toBe(job);
+    expect(normalizeTransitionJob(job, SCHEDULED, transition, { [SCHEDULED]: 'PATCH' })).toBe(job);
+    const other = await cliJobOf('scheduledExpireGuestLessonReservations');
+    const otherOps = { scheduledExpireGuestLessonReservations: 'CREATE' };
+    expect(
+      normalizeTransitionJob(other, 'scheduledExpireGuestLessonReservations', transition, otherOps)
+    ).toBe(other);
+    expect(() =>
+      normalizeTransitionJob(job, SCHEDULED, { ...transition, creates: [RATING] }, ops)
+    ).toThrow('unexpected Scheduler target');
+    const renamed = { ...job, name: job.name.replace(region, 'europe-west1') };
+    expect(() => normalizeTransitionJob(renamed, SCHEDULED, transition, ops)).toThrow(
+      'unexpected Scheduler target'
+    );
   });
 });

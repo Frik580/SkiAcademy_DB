@@ -1,6 +1,6 @@
 # CA-PERF-02 — Public Catalog Read Model: реализация и приёмка
 
-Статус: **READY_FOR_PRODUCTION**. Staging принят 22.12.2026, отклонение по скорости принято владельцем (раздел 9). Production проверен только чтением, план выпуска — в разделе 12. Merge, выпуск и запись в Production — по отдельному разрешению.
+Статус: **PRODUCTION_RELEASE_IN_RECOVERY**. Staging принят 22.12.2026, отклонение по скорости принято владельцем (раздел 9). Слито в `main` (`1c4826ae`). Выпуск Production начат 22.12.2026 и остановлен guard на переходе 67 → 69 ([CA-OPS-01, «Первая попытка в Production»](../operations/ca-ops-01-production-release.md#первая-попытка-в-production)); публикация выключена, гостевой каталог не изменён. План выпуска — в разделе 12.
 
 Основание: [дизайн](ca-perf-01-public-read-model-design.md), [матрица тестов](ca-perf-01-security-review.md#4-обязательные-тесты-ca-perf-02), [baseline](ca-perf-01-baseline.md).
 
@@ -404,7 +404,7 @@ gcloud logging read '(resource.labels.service_name="syncpublichomeinstructorrati
 | Этап | Сбой | Действие | Личные номера |
 | --- | --- | --- | --- |
 | 1–2 | — | ничего не изменено, кроме состояния `enabled: false` | не раскрываются |
-| 3 | переход прерван | [CA-OPS-01, раздел 13](../operations/ca-ops-01-production-release.md#частично-выполненный-переход); удаление новых Functions — отдельная санкция | не раскрываются |
+| 3 | переход прерван | [CA-OPS-01, раздел 13](../operations/ca-ops-01-production-release.md#частично-выполненный-переход); удаление новых Functions — отдельная санкция. Первая попытка 22.12.2026 прервана guard на создании задачи: [CA-OPS-01, «Первая попытка в Production»](../operations/ca-ops-01-production-release.md#первая-попытка-в-production) | не раскрываются |
 | 4 | ошибки Functions | `npm run deploy:prod:rollback`: прежние ревизии | **вернётся** прежнее раскрытие номера гостю, как до выпуска. Только при серьёзной регрессии |
 | 5 | неверные данные | `npm run public-home -- disable --project ski-school-8f3ca --apply`; клиенты сразу переходят на callable | не раскрываются |
 | 6 | ошибки Rules | сначала `disable`; откат Rules — `deploy:prod:rollback` | откат Rules **вернёт** прямое чтение прежнего номера |

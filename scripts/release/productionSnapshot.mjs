@@ -3,6 +3,7 @@
 import { createRequire } from 'node:module';
 import { hostingVersions, ruleVersions } from '../productionRelease.mjs';
 import { HOSTING_ENVIRONMENTS, parseHostingBuildInfo } from '../deploymentProvenance.mjs';
+import { retryAfterMs } from './releaseRetry.mjs';
 import { PROJECT, SITES, collectionGroupOf, normalizeRules } from './releasePlanner.mjs';
 
 const require = createRequire(import.meta.url);
@@ -111,13 +112,40 @@ export function assertAllowedWrite(method, service, path) {
       'CA-OPS-01: unapproved Production request ' + method + ' ' + service + ' ' + path
     );
 }
-export function productionWriter() {
-  const { Client } = require('firebase-tools/lib/apiv2');
+// Log reads are charged to the Production project. Without this header they count against the
+// quota of the Firebase CLI project, 60 reads per minute shared by all of its users. The header
+// needs no new grant; an account without the right to use the quota gets 403 and no fallback.
+export const LOGGING_REQUEST = {
+  headers: { 'x-goog-user-project': PROJECT },
+  ignoreQuotaProject: true,
+  resolveOnHTTPError: true,
+  timeout: 60000,
+};
+export function productionWriter({
+  createClient = (options) => new (require('firebase-tools/lib/apiv2').Client)(options),
+} = {}) {
   const call = async (method, service, path, body, queryParams) => {
     assertAllowedWrite(method, service, path);
-    const client = new Client({ urlPrefix: 'https://' + service + '.googleapis.com', auth: true });
-    const { body: result } = await client.request({ method, path: '/' + path, body, queryParams });
-    return result;
+    const client = createClient({
+      urlPrefix: 'https://' + service + '.googleapis.com',
+      auth: true,
+    });
+    const request = { method, path: '/' + path, body, queryParams };
+    if (service !== 'logging') return (await client.request(request)).body;
+    const result = await client.request({
+      ...request,
+      ...LOGGING_REQUEST,
+      headers: { ...LOGGING_REQUEST.headers },
+    });
+    if (result.status >= 400) {
+      const error = result.body?.error;
+      throw Object.assign(new Error('Cloud Logging HTTP ' + result.status), {
+        apiStatus: result.status,
+        apiReason: error?.status,
+        retryAfterMs: retryAfterMs(result.response?.headers?.get('retry-after'), error?.details),
+      });
+    }
+    return result.body;
   };
   return {
     post: (service, path, body) => call('POST', service, path, body),

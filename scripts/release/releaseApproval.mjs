@@ -234,10 +234,15 @@ export function createRelease(root, sha, now = new Date(), kind = 'releases') {
 export function markLatest(root, id) {
   writeFileSync(join(root, 'latest'), id + '\n');
 }
+// Append-only and flushed. A process killed in the middle of a write leaves a torn last line:
+// the next entry starts on its own line and the torn one is read as `corrupt`, proving nothing.
 export function appendJournal(dir, event) {
+  const path = join(dir, 'journal.jsonl');
+  const torn = existsSync(path) && !/(^|\n)$/.test(readFileSync(path, 'utf8'));
   appendFileSync(
-    join(dir, 'journal.jsonl'),
-    JSON.stringify({ at: new Date().toISOString(), ...event }) + '\n'
+    path,
+    (torn ? '\n' : '') + JSON.stringify({ at: new Date().toISOString(), ...event }) + '\n',
+    { flush: true }
   );
 }
 export function readJournal(dir) {
@@ -246,7 +251,13 @@ export function readJournal(dir) {
   return readFileSync(path, 'utf8')
     .split('\n')
     .filter(Boolean)
-    .map((line) => JSON.parse(line));
+    .map((line) => {
+      try {
+        return JSON.parse(line);
+      } catch {
+        return { type: 'corrupt' };
+      }
+    });
 }
 export function findRelease(root, id) {
   const name =
@@ -263,16 +274,103 @@ export function listReleases(root) {
 
 // Derives what a journal proves: last approval, verified phases and the final result.
 export function journalState(events) {
-  const state = { approvals: [], verified: [], result: null, plan: null, observedAfter: {} };
+  const state = {
+    approvals: [],
+    started: [],
+    verified: [],
+    result: null,
+    plan: null,
+    observedAfter: {},
+    live: null,
+    verifiedAt: null,
+    releaseStart: null,
+    rollback: null,
+  };
   for (const event of events) {
     if (event.type === 'plan') state.plan = event.plan;
     if (event.type === 'approved') state.approvals.push(event);
+    if (event.type === 'release-start') state.releaseStart = event.at;
+    if (event.type === 'phase-start') state.started.push(event.phase);
     if (event.type === 'phase-verified') {
       state.verified.push(event.phase);
+      state.live = event.report ?? state.live;
+      state.verifiedAt = event.at;
       state.observedAfter[event.phase] = event.observed ?? null;
     }
     if (event.type === 'result') state.result = event;
+    if (event.type === 'rollback-start') state.rollback = 'ROLLBACK_INCOMPLETE';
+    if (event.type === 'rollback-result') state.rollback = event.status;
   }
   state.approval = state.approvals.at(-1) ?? null;
   return state;
+}
+
+// An approved release without a final result was cut off: closed terminal, power loss, killed
+// process. Nothing can write the result in that case, so the journal has to show it.
+export function releaseCondition(dir) {
+  const state = journalState(readJournal(dir));
+  if (state.rollback) return state.rollback;
+  if (state.result?.status === 'DEPLOYED_AND_VERIFIED') return state.result.status;
+  if (acceptedAsIs(dir)) return 'MANUALLY_ACCEPTED';
+  if (state.result) return state.result.status;
+  return state.approval ? 'INTERRUPTED' : 'NOT_APPROVED';
+}
+
+// ---------- Manual acceptance ----------
+// Acceptance that happened outside the runner is recorded next to the journal, never in it. The
+// record binds the journal by digest, names its sources and is not a runner result.
+const ACCEPTANCE = /^manual-acceptance-[0-9TZ]+\.json$/;
+export function listAcceptances(dir) {
+  return existsSync(dir)
+    ? readdirSync(dir)
+        .filter((name) => ACCEPTANCE.test(name))
+        .sort()
+    : [];
+}
+// An acceptance speaks only for the journal it was made for.
+function acceptedAsIs(dir) {
+  const files = listAcceptances(dir);
+  if (!files.length) return false;
+  const digest = sha256(readFileSync(join(dir, 'journal.jsonl')));
+  return files.some((name) => {
+    try {
+      return JSON.parse(readFileSync(join(dir, name), 'utf8')).journalSha256 === digest;
+    } catch {
+      return false; // a damaged record accepts nothing and must not stop a release
+    }
+  });
+}
+export function acceptanceBlockers(dir) {
+  const state = journalState(readJournal(dir));
+  if (!state.approval) return ['the release was never approved'];
+  const blockers = [];
+  const { phases } = state.approval.approval;
+  const open = phases.filter((phase) => !state.verified.includes(phase));
+  if (open.length) blockers.push('phases without guard verification: ' + open.join(', '));
+  if (state.rollback) blockers.push('the release was rolled back: ' + state.rollback);
+  const status = state.result?.status;
+  if (status && !['OBSERVATION_INCOMPLETE', 'POST_VERIFICATION_INCOMPLETE'].includes(status))
+    blockers.push('the journal already has the result ' + status);
+  return blockers;
+}
+export function writeAcceptance({ id, dir }, { sources, confirmation, now = new Date() }) {
+  const { approval } = journalState(readJournal(dir)).approval;
+  const at = now.toISOString();
+  const file = 'manual-acceptance-' + at.replace(/[-:]|\.\d+/g, '') + '.json';
+  const record = {
+    kind: 'manual-acceptance',
+    status: 'MANUALLY_ACCEPTED',
+    release: id,
+    project: PROJECT,
+    sha: approval.sha,
+    phases: approval.phases,
+    recordedAt: at,
+    runnerObservation: 'NOT RECORDED',
+    journalSha256: sha256(readFileSync(join(dir, 'journal.jsonl'))),
+    sources,
+    confirmation,
+  };
+  // Never overwrites an earlier record.
+  writeFileSync(join(dir, file), JSON.stringify(record, null, 2) + '\n', { flag: 'wx' });
+  return { path: join(dir, file), record };
 }

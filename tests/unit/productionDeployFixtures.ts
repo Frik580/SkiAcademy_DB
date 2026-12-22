@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import manifest from '../../scripts/productionIdentity.json';
+import importedTransitions from '../../scripts/productionTransition.cjs';
 import testOnly from '../../scripts/release/testOnlyIndexes.json';
 import {
   canonicalIndex,
@@ -159,4 +160,24 @@ export function releaseApproval(p: any, snapshot: any, extra: Record<string, unk
     },
   };
   return Object.assign(approval, extra);
+}
+
+// The transition as it ran in Production on 22.12.2026. The repository pins none now, so the
+// mechanism is exercised with this record.
+export const CA_PERF_02 = Object.freeze({
+  id: 'ca-perf-02',
+  creates: Object.freeze(['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating']),
+  publicationSwitch: 'public_read_model_state/home',
+  schedulerTargets: Object.freeze(['scheduledReconcilePublicHome']),
+});
+
+// Vitest gives the .mjs runner and the native require() of the .cjs guard separate instances of
+// the module. Tests must pin the same transition in both.
+const instances: { pending: unknown }[] = [
+  importedTransitions as any,
+  require('../../scripts/productionTransition.cjs'),
+];
+export const REPOSITORY_TRANSITION = instances[1].pending;
+export function pinTransition(transition: unknown) {
+  for (const instance of instances) instance.pending = transition;
 }

@@ -106,7 +106,10 @@ async function captureE2ERunner(
     return (id: string) => {
       if (id === 'node:fs') return filesystem;
       if (id === 'node:child_process')
-        return { spawn, spawnSync: vi.fn(() => ({ status: 0, stdout: '12345 1 fixture-start\n' })) };
+        return {
+          spawn,
+          spawnSync: vi.fn(() => ({ status: 0, stdout: '12345 1 fixture-start\n' })),
+        };
       if (id === 'node:module') return { createRequire: requireWithEffects };
       if (id === 'firebase-admin/app') return { initializeApp, deleteApp };
       if (id === 'firebase-admin/firestore') return { getFirestore };
@@ -304,6 +307,33 @@ describe('firebase environment guard', () => {
         useEmulators: false,
       })
     ).not.toThrow();
+  });
+});
+
+describe('public home flag per build mode', () => {
+  const read = (name: string) => parseEnv(readFileSync(resolve(repoRoot, name), 'utf8'));
+
+  it('is the only thing the tracked production mode file sets', () => {
+    expect(read('.env.production')).toEqual({ VITE_PUBLIC_HOME_READ_MODEL: 'true' });
+  });
+
+  it('reaches production builds only', () => {
+    const files = {
+      '.env': '',
+      '.env.production': readFileSync(resolve(repoRoot, '.env.production'), 'utf8'),
+    };
+    expect(mergeViteEnv('production', files).VITE_PUBLIC_HOME_READ_MODEL).toBe('true');
+    for (const mode of ['staging', 'development', 'e2e', 'test'])
+      expect(mergeViteEnv(mode, files).VITE_PUBLIC_HOME_READ_MODEL).toBeUndefined();
+    expect(read('.env.e2e').VITE_PUBLIC_HOME_READ_MODEL).toBeUndefined();
+  });
+
+  it('keeps every script on the mode it is meant for', () => {
+    const { scripts } = JSON.parse(readFileSync(resolve(repoRoot, 'package.json'), 'utf8'));
+    expect(scripts['build:prod']).toContain('--mode production');
+    expect(scripts['build:staging']).toContain('--mode staging');
+    expect(scripts.dev).toContain('--mode staging');
+    expect(scripts['build:e2e']).toContain('--mode e2e');
   });
 });
 
@@ -589,16 +619,10 @@ describe('vite firebase env resolution', () => {
 
   it('captures separate redacted emulator streams and preserves a failing exit code', async () => {
     const directory = resolve(repoRoot, '.scratch/test-manifest/runner-log-test');
-    const result = await captureE2ERunner(
-      [],
-      { CARVE_MANIFEST_RUN_DIR: directory },
-      7,
-      false,
-      {
-        stdout: ['Functions ready\nGUEST_ACTION_TOKEN_', 'SECRET=private-value\n'],
-        stderr: ['Function failed\n'],
-      }
-    );
+    const result = await captureE2ERunner([], { CARVE_MANIFEST_RUN_DIR: directory }, 7, false, {
+      stdout: ['Functions ready\nGUEST_ACTION_TOKEN_', 'SECRET=private-value\n'],
+      stderr: ['Function failed\n'],
+    });
     expect(result.exitCode).toBe(7);
     expect(result.files.get(resolve(directory, 'emulator-12345.stdout.log'))).toBe(
       'Functions ready\n[redacted sensitive emulator output]\n'

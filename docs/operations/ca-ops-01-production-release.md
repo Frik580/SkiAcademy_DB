@@ -124,7 +124,17 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ## 13. Переход парка 67 → 69 (CA-PERF-02)
 
-Статус: **RECOVERY**. Первая попытка в Production 22.12.2026 на `1c4826ae` остановлена guard (`PARTIAL_DEPLOYMENT`, подробности ниже); исправление guard — `fix/production-scheduler-transition`. Read-only план на реальном Production 22.12.2026 (`1c4826ae`): `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP`. Запуск — только по отдельному разрешению владельца. Полный план выпуска с проверками и откатом — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production).
+Статус: **DONE**. Переход выполнен 22.12.2026 на `57789455` со второй попытки. Раздел описывает выполненный переход; сейчас `pending = null`, команда `--transition ca-perf-02` отклоняется (`UNKNOWN_TRANSITION`). Итоги выпуска — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production).
+
+### Инвентарь Production после перехода
+
+| Ресурс | Значение (чтение 22.12.2026) |
+| --- | --- |
+| Functions и сервисы Cloud Run | 69 и 69: 46 HTTP, 15 Eventarc, 8 Scheduler; все `ACTIVE`, `57789455`, runtime `carve-functions-runtime` |
+| Eventarc `eur3` | 15, все от runtime |
+| Scheduler | 8 `ENABLED`, OIDC от runtime, адреса `run.app` |
+| `run.invoker` | 23 приватных сервиса — только runtime; 46 HTTP — `allUsers`, как до перехода |
+| Метрики и политики | 2 и 4, только CA-PERF-02; каналов уведомлений 0 |
 
 ### Почему обычный выпуск останавливается
 
@@ -136,7 +146,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ### Что разрешено
 
-[`productionTransition.cjs`](../../scripts/productionTransition.cjs) содержит один закреплённый переход `ca-perf-02`. Имена берутся только из этого файла, параметром их задать нельзя.
+[`productionTransition.cjs`](../../scripts/productionTransition.cjs) во время выпуска содержал один закреплённый переход `ca-perf-02`; сейчас `pending = null`. Имена берутся только из этого файла, параметром их задать нельзя.
 
 | Ресурс | Точное значение |
 | --- | --- |
@@ -204,7 +214,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 4. Проверить: 69 Functions `ACTIVE`; задача `ENABLED`; в журнале `scheduledReconcilePublicHome` есть запуск с результатом `disabled`; документа `public_read_models/home` нет.
 5. Обычный выпуск Functions: `npm run deploy:functions:prod`. Общий код `shared-domain` изменён, поэтому план обновит все 67 прежних Functions (`PATCH`), включая три прежних сигнала. Публикация всё ещё выключена. Rules и Hosting выпускаются только после этого шага: новый клиент без новых Functions не сможет опубликовать номер тренера.
 6. Дальше по плану Production из [CA-PERF-02](../performance/ca-perf-02-implementation-and-acceptance.md).
-7. Следующим изменением в репозитории установить `pending = null`: после этого создавать Functions снова нечем, а их отсутствие снова считается нарушением состава.
+7. Выполнено следующим изменением: `pending = null`. Создавать Functions снова нечем, а их отсутствие снова считается нарушением состава.
 
 ### Частично выполненный переход
 
@@ -238,6 +248,12 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 Состояние после остановки: 69 Functions `ACTIVE`, 69 сервисов, 15 триггеров (новый от runtime), 7 задач — новая не создана, `run.invoker` на двух новых сервисах не выдан, прежние 67 Functions не изменены, Rules и Hosting не выпускались. Причина: адрес задачи от Firebase CLI (`cloudfunctions.net`) не совпал с manifest (`run.app`), guard отклонил запись до отправки. Staging этого не показал: его выпуск не сверяет задачи с manifest, задача Staging создана с адресом `cloudfunctions.net`.
 
 
+### Вторая попытка в Production
+
+22.12.2026, `57789455`, журнал `20261222T004430Z-57789455`. Функции первой попытки удалены по отдельной санкции владельца, инвентарь 67 / 67 / 14 / 7 проверен. Переход прошёл: 69 / 69 / 15 / 8, задача создана с адресом и audience `run.app`, `run.invoker` выдан только runtime, прежние 67 Functions и IAM проекта не изменены. Плановые сверки до включения публикации — `disabled`.
+
+Строки `result` в журнале нет: см. ограничение раннера в [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#результат-выпуска).
+
 ### Проверка на Staging
 
 21–22.12.2026, коммит `e66b9500`, выпуск Staging (не этот переход): 67 → 69, триггеров 14 → 15, задач 7 → 8. Подтвердились две особенности Firebase CLI, которые переход закрывает сам:
@@ -249,4 +265,4 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 ### Чего тесты не доказывают
 
-Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Запрос задачи в тесте строит сама функция Firebase CLI `jobFromEndpoint` с адресом, который CLI фактически отправил в Production; без исправления тест падает той же ошибкой. URL нового сервиса совпадает с manifest: проверено на Production после первой попытки (`scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app`). Создание задачи и выдача права после исправления — `NOT VERIFIED` до повторного перехода.
+Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Запрос задачи в тесте строит сама функция Firebase CLI `jobFromEndpoint` с адресом, который CLI фактически отправил в Production; без исправления тест падает той же ошибкой. URL нового сервиса совпадает с manifest: проверено на Production после первой попытки (`scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app`). Создание задачи и выдача права подтверждены в Production второй попыткой.

@@ -10,6 +10,10 @@ const pending = Object.freeze({
   creates: Object.freeze(['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating']),
   // The new Functions publish guest-visible data on their first run unless this is false.
   publicationSwitch: 'public_read_model_state/home',
+  // The Firebase CLI targets a Scheduler job it creates at the new Function's cloudfunctions.net
+  // URL; Production jobs call the run.app URL pinned in the manifest. Only these jobs, only on
+  // their CREATE, are moved to the manifest URL and audience before the ordinary job check.
+  schedulerTargets: Object.freeze(['scheduledReconcilePublicHome']),
 });
 
 const phraseOf = (transition) =>
@@ -32,6 +36,7 @@ const invokersOf = (transition) =>
 const approvalOf = (transition) => ({
   id: transition.id,
   creates: [...transition.creates],
+  schedulerTargets: [...(transition.schedulerTargets ?? [])],
   invokers: invokersOf(transition),
 });
 
@@ -70,6 +75,9 @@ function validateTransition(a, check, transition = pending) {
       equal(a.phases, ['functions']) &&
       equal(a.transition, approvalOf(transition)) &&
       transition.creates.every((id) => functions[id] && functions[id].type !== 'http') &&
+      (transition.schedulerTargets ?? []).every(
+        (id) => transition.creates.includes(id) && functions[id].type === 'scheduler'
+      ) &&
       equal([...a.functionTargets].sort(), [...transition.creates].sort()) &&
       Object.entries(a.operations).every(
         ([id, op]) => op === (transition.creates.includes(id) ? 'CREATE' : 'SKIP')

@@ -124,7 +124,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 
 ## 13. Переход парка 67 → 69 (CA-PERF-02)
 
-Статус: **READY_FOR_PRODUCTION**, в Production **не выполнялся**. Read-only план на реальном Production 22.12.2026 (`6ed8d9d2`): `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP`. Запуск — только по отдельному разрешению владельца. Полный план выпуска с проверками и откатом — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production).
+Статус: **RECOVERY**. Первая попытка в Production 22.12.2026 на `1c4826ae` остановлена guard (`PARTIAL_DEPLOYMENT`, подробности ниже); исправление guard — `fix/production-scheduler-transition`. Read-only план на реальном Production 22.12.2026 (`1c4826ae`): `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP`. Запуск — только по отдельному разрешению владельца. Полный план выпуска с проверками и откатом — [CA-PERF-02, раздел 12](../performance/ca-perf-02-implementation-and-acceptance.md#12-выпуск-production).
 
 ### Почему обычный выпуск останавливается
 
@@ -143,7 +143,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 | Function `scheduledReconcilePublicHome` | Gen 2, `us-central1`, profile 6 |
 | Function `syncPublicHomeInstructorRating` | Gen 2, `us-central1`, profile 4 |
 | Cloud Run | два приватных сервиса с теми же именами в нижнем регистре |
-| Scheduler | `firebase-schedule-scheduledReconcilePublicHome-us-central1`, каждые 30 минут, UTC, OIDC от runtime |
+| Scheduler | `firebase-schedule-scheduledReconcilePublicHome-us-central1`, каждые 30 минут, UTC, OIDC от runtime; адрес и audience — URL `run.app` из manifest, как у остальных задач |
 | Eventarc | один триггер в `eur3`, `google.cloud.firestore.document.v1.written`, `instructor_rating_summaries/{id}`, с повтором доставки; создаётся вместе с Function |
 | IAM | runtime → `roles/run.invoker`, только на двух новых сервисах |
 
@@ -156,6 +156,15 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 - нужно создать ещё что-либо;
 - публикация проекции не выключена явно;
 - approval отличается от закреплённого описания хотя бы одним полем.
+
+Адрес задачи Firebase CLI берёт у только что созданной Function: `https://us-central1-ski-school-8f3ca.cloudfunctions.net/scheduledReconcilePublicHome`, без audience. Все задачи Production вызывают URL `run.app` из manifest. Guard переносит адрес и audience на значение manifest только при всех условиях:
+
+- задача названа в `schedulerTargets` перехода (только `scheduledReconcilePublicHome`), список входит в approval;
+- операция над этой Function — `CREATE` этого перехода;
+- имя задачи — точное имя из manifest;
+- исходный адрес — ровно URL `cloudfunctions.net` этой Function в этом проекте и регионе (или уже URL manifest), audience отсутствует или равен ему.
+
+Иначе запись отклоняется (`unexpected Scheduler target`). После переноса задача проходит обычную проверку целиком: расписание, часовой пояс, срок попытки, отсутствие повторов, метод, OIDC-идентичность. Другие задачи, `PATCH` и обычные выпуски не затрагиваются.
 
 ### Поведение выпусков
 
@@ -204,6 +213,7 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 | Что произошло | Действие |
 | --- | --- |
 | Сбой до создания | устранить причину, `npm run deploy:prod:complete` |
+| Сбой после создания из-за кода guard | `deploy:prod:complete` не поможет: он повторит тот же коммит. Исправить guard отдельным PR, слить, затем удалить созданные Functions и повторить шаги 2–4 с нового коммита `main` |
 | Создана одна или обе, но переход не завершён | публикация выключена, гости ничего не замечают. Удалить созданные Functions отдельной утверждённой командой ниже, затем повторить шаги 2–4 |
 | Переход завершён, нужен отказ от проекции | оставить Functions, публикация `disable --apply`. Удалять их при коде, где они есть в manifest, нельзя: остановятся выпуски |
 
@@ -211,7 +221,22 @@ Functions — NO. Hosting — NO. Rules — NO. Indexes — NO. Migration — NO
 npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstructorRating --region us-central1 --project ski-school-8f3ca
 ```
 
-Команда необратима для этих двух Functions и обходит runner, поэтому нужна отдельная явная санкция владельца. Она удаляет их сервисы, задачу и триггер. Данных в них нет. После неё проверить, что задача и триггер исчезли, а Functions снова 67.
+Команда необратима для этих двух Functions и обходит runner, поэтому нужна отдельная явная санкция владельца. Она удаляет их сервисы, задачу и триггер. Данных в них нет. Перед ней проверить в режиме чтения: прежние 67 Functions не изменены, публикация выключена, документов проекции нет. После неё проверить, что задача и триггер исчезли, а Functions, сервисов Cloud Run, триггеров и задач снова 67 / 67 / 14 / 7.
+
+Фразы подтверждения запрашиваются через интерактивный TTY. Встроенный терминал агента ввод в такой запрос не передаёт: команды с фразами запускать в обычном окне PowerShell.
+
+### Первая попытка в Production
+
+22.12.2026, `1c4826ae`, журнал `~/.carve-release/ski-school-8f3ca/releases/20261221T235718Z-1c4826ae`.
+
+| Шаг | Результат |
+| --- | --- |
+| 1. `disable --apply` | `enabled: false` |
+| 2. План | `READY`, 2 `CREATE`, 0 `PATCH`, 67 `SKIP` |
+| 3. Переход | `PARTIAL_DEPLOYMENT`: `Production guard: Scheduler drift scheduledReconcilePublicHome` |
+
+Состояние после остановки: 69 Functions `ACTIVE`, 69 сервисов, 15 триггеров (новый от runtime), 7 задач — новая не создана, `run.invoker` на двух новых сервисах не выдан, прежние 67 Functions не изменены, Rules и Hosting не выпускались. Причина: адрес задачи от Firebase CLI (`cloudfunctions.net`) не совпал с manifest (`run.app`), guard отклонил запись до отправки. Staging этого не показал: его выпуск не сверяет задачи с manifest, задача Staging создана с адресом `cloudfunctions.net`.
+
 
 ### Проверка на Staging
 
@@ -224,4 +249,4 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 ### Чего тесты не доказывают
 
-Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Реальный ответ Production, URL нового сервиса из manifest и время создания триггера — `NOT VERIFIED`; Staging подтвердил только поведение Firebase CLI, не сам переход. Если фактический URL отличается от manifest, проверка после создания остановит выпуск: это случай «переход не завершён».
+Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Запрос задачи в тесте строит сама функция Firebase CLI `jobFromEndpoint` с адресом, который CLI фактически отправил в Production; без исправления тест падает той же ошибкой. URL нового сервиса совпадает с manifest: проверено на Production после первой попытки (`scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app`). Создание задачи и выдача права после исправления — `NOT VERIFIED` до повторного перехода.

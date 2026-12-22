@@ -25,7 +25,7 @@
 
 ## CA-PERF-02 — Public Catalog Read Model
 
-Статус: **READY_FOR_PRODUCTION**. Staging принят, отклонение по скорости (холодная p50 2,90 с, повторная 1,10 с) принято владельцем. Production не изменён, выпуск — по отдельному разрешению. [Реализация и приёмка](ca-perf-02-implementation-and-acceptance.md). Переход Production 67 → 69 подготовлен и [описан](../operations/ca-ops-01-production-release.md#13-переход-парка-67--69-ca-perf-02), не выполнялся.
+Статус: **PRODUCTION_RELEASE_IN_RECOVERY**. Staging принят, отклонение по скорости (холодная p50 2,90 с, повторная 1,10 с) принято владельцем. Выпуск Production остановлен guard на переходе 67 → 69, восстановление — по CA-OPS-01, раздел 13. [Реализация и приёмка](ca-perf-02-implementation-and-acceptance.md). Переход Production 67 → 69 [описан](../operations/ca-ops-01-production-release.md#13-переход-парка-67--69-ca-perf-02); первая попытка прервана, Functions созданы частично.
 
 - **Объём**: [план](ca-perf-01-public-read-model-design.md#8-план-ca-perf-02).
 - **Зависимости**: ответы на [открытые вопросы](ca-perf-01-public-read-model-design.md#9-открытые-вопросы).

@@ -19,6 +19,14 @@ export class PublicDocumentError extends Error {
   }
 }
 
+/** The read was stopped by its owner or by the time limit; it says nothing about the document. */
+class PublicDocumentCancelled extends Error {
+  constructor() {
+    super('Public document request was cancelled');
+    this.name = 'PublicDocumentCancelled';
+  }
+}
+
 type RestFields = Record<string, unknown>;
 
 /** Firestore keeps nanoseconds, `Date` does not. */
@@ -76,12 +84,20 @@ function documentUrl(path: string): string {
 
 const READ_TIMEOUT_MS = 6_000;
 
-/** A request that never answers has to fail, because the callers then use the SDK. */
-export async function readPublicDocument(path: string): Promise<PublicDocument> {
-  const controller = new AbortController();
+/**
+ * A request that never answers has to fail, because the callers then use the SDK. A cancelled read
+ * fails at once, also while App Check is still pending, and is never sent afterwards.
+ */
+export async function readPublicDocument(
+  path: string,
+  controller = new AbortController()
+): Promise<PublicDocument> {
   const timer = setTimeout(() => controller.abort(), READ_TIMEOUT_MS);
   try {
-    return await requestDocument(path, controller.signal);
+    return await new Promise((resolve, reject) => {
+      controller.signal.addEventListener('abort', () => reject(new PublicDocumentCancelled()));
+      requestDocument(path, controller.signal).then(resolve, reject);
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -91,6 +107,8 @@ async function requestDocument(path: string, signal: AbortSignal): Promise<Publi
   const token = import.meta.env.VITE_APPCHECK_RECAPTCHA_ENTERPRISE_SITE_KEY
     ? await getWebAppCheckToken()
     : undefined;
+  // The token can take seconds. The owner may have moved to another source meanwhile.
+  if (signal.aborted) throw new PublicDocumentCancelled();
   const response = await fetch(documentUrl(path), {
     // The answer must be the current server state, never a stored copy.
     cache: 'no-store',
@@ -111,20 +129,37 @@ async function requestDocument(path: string, signal: AbortSignal): Promise<Publi
 }
 
 const PREFETCH_MAX_AGE_MS = 10_000;
-const prefetched = new Map<string, { at: number; request: Promise<PublicDocument> }>();
+const prefetched = new Map<
+  string,
+  { at: number; request: Promise<PublicDocument>; controller: AbortController }
+>();
 
 /** Starts a read before React renders. The result is used once, see `takePublicDocument`. */
 export function prefetchPublicDocument(path: string): void {
-  const request = readPublicDocument(path);
+  const controller = new AbortController();
+  const request = readPublicDocument(path, controller);
   // The consumer reports the failure; without a consumer it is not an error.
   request.catch(() => undefined);
-  prefetched.set(path, { at: Date.now(), request });
+  prefetched.set(path, { at: Date.now(), request, controller });
 }
 
-export function takePublicDocument(path: string): Promise<PublicDocument> {
-  const early = prefetched.get(path);
+/** Stops an early read that nobody will use. A read already taken belongs to its new owner. */
+export function discardPublicDocument(path: string): void {
+  prefetched.get(path)?.controller.abort();
   prefetched.delete(path);
-  return early && Date.now() - early.at < PREFETCH_MAX_AGE_MS
-    ? early.request
-    : readPublicDocument(path);
+}
+
+/** `signal` stops the read, also one that still waits for App Check and was not sent yet. */
+export function takePublicDocument(path: string, signal?: AbortSignal): Promise<PublicDocument> {
+  const early = prefetched.get(path);
+  if (early && Date.now() - early.at < PREFETCH_MAX_AGE_MS) {
+    prefetched.delete(path);
+    signal?.addEventListener('abort', () => early.controller.abort());
+    return early.request;
+  }
+  // The old answer is not used, so its request must not be sent next to the new one.
+  discardPublicDocument(path);
+  const controller = new AbortController();
+  signal?.addEventListener('abort', () => controller.abort());
+  return readPublicDocument(path, controller);
 }

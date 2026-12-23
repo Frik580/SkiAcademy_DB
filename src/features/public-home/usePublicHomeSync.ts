@@ -1,6 +1,11 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { PUBLIC_HOME_PATH, PublicHomeSchema, type PublicHome } from '@ski-academy/shared-domain';
-import { app, auth, takePublicDocument } from '../../infrastructure/firebase';
+import {
+  app,
+  auth,
+  discardPublicDocument,
+  takePublicDocument,
+} from '../../infrastructure/firebase';
 import { whenPageIsQuiet } from '../../lib/whenPageIsQuiet';
 import { logger } from '../../shared';
 import { useAuthStore } from '../auth/authStore';
@@ -76,12 +81,18 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
     return () => usePublicHomeStore.setState({ owned: false });
   }, [owned]);
 
+  // The early request was a guess. Nobody will take it for an account or another page.
+  useEffect(() => {
+    if (!authLoading && !owned) discardPublicDocument(PUBLIC_HOME_PATH);
+  }, [authLoading, owned]);
+
   useEffect(() => {
     if (!owned) return;
     const projectId = app.options.projectId ?? 'unknown';
     let active = true;
     let current: PublicHome | undefined;
     let confirmed = false;
+    let read: AbortController | undefined;
     let answerTimer: ReturnType<typeof setTimeout> | undefined;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     const isCurrent = () => {
@@ -118,6 +129,8 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
     const switchToCallables = (reason: string, dropData: boolean) => {
       if (!isCurrent()) return;
       active = false;
+      // From here on the callables own the catalogue: the projection must not be requested.
+      read?.abort();
       clearTimeout(answerTimer);
       logger.warn(`Public home projection is unavailable (${reason}); using the callables`);
       if (dropData) {
@@ -201,14 +214,19 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
     };
     // One small request paints the catalogue; the SDK then keeps the same document up to date.
     const readOnce = () => {
-      void takePublicDocument(PUBLIC_HOME_PATH).then(
+      // One request at a time: the answer of a replaced one may be older.
+      read?.abort();
+      const { signal } = (read = new AbortController());
+      void takePublicDocument(PUBLIC_HOME_PATH, signal).then(
         (document) => {
-          if (!isCurrent() || realtime === 'answered') return;
+          if (signal.aborted || !isCurrent() || realtime === 'answered') return;
           receive(document.exists ? document.data : undefined);
           if (confirmed) cancelQuietStart = whenPageIsQuiet(startRealtime);
         },
         // Not an answer about the document: the listener or the timeout decides.
-        () => startRealtime()
+        () => {
+          if (!signal.aborted) startRealtime();
+        }
       );
     };
     window.addEventListener('online', onOnline);
@@ -217,6 +235,7 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
 
     return () => {
       active = false;
+      read?.abort();
       clearTimeout(answerTimer);
       clearTimeout(startTimer);
       window.removeEventListener('online', onOnline);

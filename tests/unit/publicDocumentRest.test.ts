@@ -109,9 +109,62 @@ describe('public document over REST', () => {
         })
     );
     const { readPublicDocument } = await load();
-    const read = expect(readPublicDocument('a/b')).rejects.toThrow('aborted');
+    const read = expect(readPublicDocument('a/b')).rejects.toThrow('cancelled');
     await vi.advanceTimersByTimeAsync(6_000);
     await read;
+  });
+
+  describe('while App Check is pending', () => {
+    let resolveToken: (token: string) => void;
+    beforeEach(() => {
+      vi.stubEnv('VITE_APPCHECK_RECAPTCHA_ENTERPRISE_SITE_KEY', 'key');
+      appCheck.token.mockReturnValue(new Promise((done) => (resolveToken = done)));
+      request.mockImplementation(async () => json({}));
+    });
+    const tokenArrives = async () => {
+      resolveToken('token');
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    };
+
+    it('fails a cancelled read at once and never sends it', async () => {
+      const { prefetchPublicDocument, takePublicDocument } = await load();
+      prefetchPublicDocument('a/b');
+      const owner = new AbortController();
+      const read = expect(takePublicDocument('a/b', owner.signal)).rejects.toThrow('cancelled');
+      owner.abort();
+      await read;
+      await tokenArrives();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('fails at the time limit and sends nothing when the token comes later', async () => {
+      vi.useFakeTimers();
+      const { readPublicDocument } = await load();
+      const read = expect(readPublicDocument('a/b')).rejects.toThrow('cancelled');
+      await vi.advanceTimersByTimeAsync(6_000);
+      await read;
+      await tokenArrives();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('never sends a discarded early read', async () => {
+      const { discardPublicDocument, prefetchPublicDocument } = await load();
+      prefetchPublicDocument('a/b');
+      discardPublicDocument('a/b');
+      discardPublicDocument('a/b');
+      await tokenArrives();
+      expect(request).not.toHaveBeenCalled();
+    });
+
+    it('does not touch a read that already has an owner', async () => {
+      const { discardPublicDocument, prefetchPublicDocument, takePublicDocument } = await load();
+      prefetchPublicDocument('a/b');
+      const read = takePublicDocument('a/b');
+      discardPublicDocument('a/b');
+      await tokenArrives();
+      await expect(read).resolves.toEqual({ exists: true, data: {} });
+      expect(request).toHaveBeenCalledTimes(1);
+    });
   });
 
   it('uses an early request once, and not when it is old', async () => {

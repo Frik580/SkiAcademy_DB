@@ -25,6 +25,10 @@ import {
   usePublicHomeSync,
 } from '../../src/features/public-home/usePublicHomeSync';
 import { useUiStore } from '../../src/features/shell/uiStore';
+import {
+  prefetchPublicDocument,
+  takePublicDocument,
+} from '../../src/infrastructure/firebase/publicDocumentRest';
 import { resetAuthScopedCatalogues, resetUserScopedStores } from '../../src/store/resetDataStores';
 import { publicHome, publicHomeCourse, publicHomeInstructor } from '../helpers/publicHomeFixtures';
 
@@ -37,6 +41,7 @@ const firebase = vi.hoisted(() => ({
   watch: vi.fn(),
   getDoc: vi.fn(),
   rest: vi.fn(),
+  appCheckToken: vi.fn(),
 }));
 const callables = vi.hoisted(() => ({
   courses: vi.fn(),
@@ -63,6 +68,10 @@ vi.mock('../../src/infrastructure/firebase', async (importOriginal) => ({
 vi.mock('../../src/lib/functions/functionsClient', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/functions/functionsClient')>()),
   callFunction: firebase.scoped,
+}));
+vi.mock('../../src/infrastructure/firebase/webAppCheck', () => ({
+  initializeWebAppCheck: vi.fn(),
+  getWebAppCheckToken: firebase.appCheckToken,
 }));
 vi.mock('../../src/features/auth/authSessionService', () => ({
   signOutService: firebase.signOut,
@@ -441,6 +450,201 @@ describe('public home projection client', () => {
     expect(callables.summaries).not.toHaveBeenCalled();
   });
 
+  /** The real reading module; only the App Check token, the network and the clock are controlled. */
+  describe('switch between the projection and the callables', () => {
+    type Request = {
+      signal: AbortSignal;
+      respond: (home: PublicHome) => Promise<void>;
+      fail: () => Promise<void>;
+    };
+    let requests: Request[];
+    let issueToken: () => Promise<void>;
+
+    const encode = (value: unknown): Record<string, unknown> => {
+      if (value === null) return { nullValue: null };
+      if (typeof value === 'string') return { stringValue: value };
+      if (typeof value === 'boolean') return { booleanValue: value };
+      if (typeof value === 'number') return { doubleValue: value };
+      if (Array.isArray(value)) return { arrayValue: { values: value.map(encode) } };
+      return { mapValue: { fields: encodeFields(value as object) } };
+    };
+    const encodeFields = (value: object) =>
+      Object.fromEntries(
+        Object.entries(value)
+          .filter(([, item]) => item !== undefined)
+          .map(([key, item]) => [key, encode(item)])
+      );
+    const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      requests = [];
+      vi.stubEnv('VITE_APPCHECK_RECAPTCHA_ENTERPRISE_SITE_KEY', 'key');
+      const token = new Promise<string>((resolve) => {
+        issueToken = async () => {
+          resolve('token');
+          await wait(0);
+        };
+      });
+      firebase.appCheckToken.mockReturnValue(token);
+      firebase.rest.mockImplementation(takePublicDocument);
+      // The server may answer a cancelled request too, so the mock does not react to the signal.
+      vi.stubGlobal('fetch', (url: string, { signal }: { signal: AbortSignal }) => {
+        expect(url).toContain(HOME);
+        return new Promise((resolve, reject) => {
+          requests.push({
+            signal,
+            respond: async (home) => {
+              resolve(new Response(JSON.stringify({ fields: encodeFields(home) })));
+              await wait(0);
+            },
+            fail: async () => {
+              reject(new TypeError('Failed to fetch'));
+              await wait(0);
+            },
+          });
+        });
+      });
+    });
+    afterEach(() => {
+      cleanup();
+      vi.unstubAllGlobals();
+    });
+
+    const expectCallablesOnly = () => {
+      expect(usePublicHomeStore.getState()).toMatchObject({ fallback: true, answered: false });
+      expect(callables.courses).toHaveBeenCalledTimes(1);
+      expect(courseIds()).toEqual([]);
+      expect(localStorage.getItem(publicHomeCacheKey(PROJECT))).toBeNull();
+      expect(live()).toHaveLength(0);
+    };
+
+    it('uses one read when App Check answers in time', async () => {
+      prefetchPublicDocument(HOME);
+      await mount();
+      await wait(PUBLIC_HOME_TIMEOUT_MS - 1_000);
+      expect(requests).toHaveLength(0);
+      await issueToken();
+      await requests[0]!.respond(publicHome());
+      expect(courseIds()).toEqual(['course_live']);
+      await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+      expect(requests).toHaveLength(1);
+      expect(callableReads()).toBe(0);
+    });
+
+    it.each([true, false])(
+      'never sends the read when App Check answers after the switch (early: %s)',
+      async (early) => {
+        if (early) prefetchPublicDocument(HOME);
+        await mount();
+        await wait(PUBLIC_HOME_TIMEOUT_MS);
+        expect(callables.courses).toHaveBeenCalledTimes(1);
+        await issueToken();
+        await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+        expect(requests).toHaveLength(0);
+        expectCallablesOnly();
+      }
+    );
+
+    it('cancels a read sent just before the switch and ignores its late answer', async () => {
+      prefetchPublicDocument(HOME);
+      await mount();
+      await wait(PUBLIC_HOME_TIMEOUT_MS - 1);
+      await issueToken();
+      // Already on its way: this read cannot be avoided.
+      expect(requests).toHaveLength(1);
+      expect(requests[0]!.signal.aborted).toBe(false);
+      await wait(1);
+      expect(requests[0]!.signal.aborted).toBe(true);
+      await requests[0]!.respond(publicHome());
+      await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+      // Nothing new was started after the switch, and nothing was overwritten.
+      expect(requests).toHaveLength(1);
+      expectCallablesOnly();
+    });
+
+    it('starts nothing when the network error arrives after the switch', async () => {
+      await mount();
+      await issueToken();
+      await wait(PUBLIC_HOME_TIMEOUT_MS);
+      await requests[0]!.fail();
+      await settle();
+      await act(async () => void window.dispatchEvent(new Event('online')));
+      await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+      expect(requests).toHaveLength(1);
+      expect(homeWatchers()).toHaveLength(0);
+      expectCallablesOnly();
+    });
+
+    it('stops the listener that replaced a failed read when the callables take over', async () => {
+      await mount();
+      await issueToken();
+      await requests[0]!.fail();
+      await settle();
+      expect(live()).toHaveLength(1);
+      expect(callableReads()).toBe(0);
+      await wait(PUBLIC_HOME_TIMEOUT_MS);
+      expect(live()).toHaveLength(0);
+      answer(publicHome());
+      expect(requests).toHaveLength(1);
+      expectCallablesOnly();
+    });
+
+    it('sends nothing for an account that signs in while App Check is pending', async () => {
+      prefetchPublicDocument(HOME);
+      await mount();
+      act(() => publishAuth('account_a'));
+      await issueToken();
+      await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+      expect(requests).toHaveLength(0);
+      expect(usePublicHomeStore.getState()).toMatchObject({ owned: false, fallback: false });
+      // After sign-out the guest gets one new read.
+      act(() => publishAuth());
+      await wait(0);
+      expect(requests).toHaveLength(1);
+      await requests[0]!.respond(publicHome());
+      expect(courseIds()).toEqual(['course_live']);
+    });
+
+    it('drops the early read when the visitor turns out to be signed in', async () => {
+      prefetchPublicDocument(HOME);
+      firebase.auth.currentUser = { uid: 'account_a' } as User;
+      await mount();
+      await issueToken();
+      await wait(10 * PUBLIC_HOME_TIMEOUT_MS);
+      expect(requests).toHaveLength(0);
+    });
+
+    it('drops the early read when the visitor is not on the home page', async () => {
+      prefetchPublicDocument(HOME);
+      await mount('/instructor');
+      await issueToken();
+      expect(requests).toHaveLength(0);
+    });
+
+    it('replaces an outdated early read instead of adding a second one', async () => {
+      prefetchPublicDocument(HOME);
+      await wait(10_001);
+      await mount();
+      await issueToken();
+      expect(requests).toHaveLength(1);
+    });
+
+    it('keeps one read at a time after a reconnect and ignores the older answer', async () => {
+      await mount();
+      await issueToken();
+      await act(async () => void window.dispatchEvent(new Event('online')));
+      await wait(0);
+      expect(requests.map(({ signal }) => signal.aborted)).toEqual([true, false]);
+      await requests[1]!.respond(publicHome({ revision: 5 }));
+      await requests[0]!.respond(
+        publicHome({ revision: 4, courses: [publicHomeCourse('course_old')] })
+      );
+      expect(courseIds()).toEqual(['course_live']);
+      expect(callableReads()).toBe(0);
+    });
+  });
+
   describe('first read over REST', () => {
     const document = (home: PublicHome) => ({ exists: true, data: home });
     const quiet = vi.fn();
@@ -457,7 +661,7 @@ describe('public home projection client', () => {
     it('shows the catalogue at once and subscribes only when the page is quiet', async () => {
       firebase.rest.mockResolvedValue(document(publicHome()));
       await mount();
-      expect(firebase.rest).toHaveBeenCalledExactlyOnceWith(HOME);
+      expect(firebase.rest).toHaveBeenCalledExactlyOnceWith(HOME, expect.any(AbortSignal));
       expect(courseIds()).toEqual(['course_live']);
       expect(useCourseEnrollmentStore.getState().catalogStatus).toBe('ready');
       expect(usePublicHomeStore.getState().answered).toBe(true);

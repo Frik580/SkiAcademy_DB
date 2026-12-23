@@ -1,8 +1,7 @@
 import React from 'react';
 import { InstructorRoute } from '../../features/shell';
-import { useLanguage } from '../../app/providers/LanguageContext';
 import { LazyLoad } from '../../ui/LazyLoad';
-import { CardSkeleton, Skeleton } from '../../ui/Skeleton';
+import { RouteContentLoading } from '../../ui/RouteContentLoading';
 import { useProfileStore } from '../../features/profile/profileStore';
 import { useBookingsStore } from '../../features/bookings/bookingsStore';
 import {
@@ -17,19 +16,8 @@ import { logger } from '../../shared';
 
 const InstructorWorkspace = React.lazy(loadInstructorWorkspace);
 
-const InstructorLoadingFallback: React.FC<{ label: string }> = ({ label }) => (
-  <div className="max-w-7xl mx-auto p-6 space-y-6">
-    <div className="flex items-center justify-between">
-      <Skeleton className="h-6 w-48" />
-      <span className="ui-section-eyebrow type-caption">{label}</span>
-    </div>
-    <CardSkeleton count={3} />
-  </div>
-);
-
 /** Connects the instructor workspace to instructor-scoped data. */
 export const InstructorRouteContainer: React.FC = () => {
-  const { t } = useLanguage();
   const userProfile = useProfileStore((state) => state.userProfile);
   const usersList = useProfileStore((state) => state.usersList);
   const instructors = useBookingsStore((state) => state.instructors);
@@ -47,7 +35,7 @@ export const InstructorRouteContainer: React.FC = () => {
     <InstructorRoute userProfile={userProfile}>
       <div className="w-full max-w-7xl mx-auto min-w-0">
         {userProfile && (
-          <LazyLoad fallback={<InstructorLoadingFallback label={t('loading')} />}>
+          <LazyLoad fallback={<RouteContentLoading />}>
             <InstructorWorkspace
               key={JSON.stringify([userProfile.uid, userProfile.instructorId])}
               userProfile={userProfile}

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useAuthStore } from '../../src/features/auth/authStore';
 import { courseFromProductCatalogItem } from '../../src/features/courses/courseCatalogProduct';
 import { useCoursesStore } from '../../src/features/courses/coursesStore';
+import { useCatalogueCourses } from '../../src/features/courses/sync/useCatalogueCourses';
 import { useCoursesSync } from '../../src/features/courses/sync/useCoursesSync';
 import { useCourseEnrollmentStore } from '../../src/features/course-enrollments/courseEnrollmentStore';
 import { useCourseCatalogReadSync } from '../../src/features/course-enrollments/useCourseEnrollmentReadSync';
@@ -78,6 +79,12 @@ function response(items: unknown[], scopeKey = 'live', next: string | null = nul
   return { items, page: { scopeKey, next, revisions: [null, null] } };
 }
 
+/** The same wiring as StoreSyncHost and StoreSync. */
+function useCourses(joinCatalog?: boolean) {
+  useCatalogueCourses();
+  useCoursesSync(joinCatalog);
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   return createElement(MemoryRouter, { initialEntries: ['/'] }, children);
 }
@@ -112,7 +119,7 @@ describe('product course catalogue client', () => {
   it('keeps the guest homepage on LIVE courses with one read owner', async () => {
     renderHook(
       () => {
-        useCoursesSync(true);
+        useCourses(true);
         useCourseCatalogReadSync(true);
       },
       { wrapper }
@@ -133,7 +140,7 @@ describe('product course catalogue client', () => {
         finish = resolve;
       })
     );
-    renderHook(() => useCoursesSync(), { wrapper });
+    renderHook(() => useCourses(), { wrapper });
     expect(useCoursesStore.getState().courses).toEqual([]);
     expect(useCoursesStore.getState().publicCoursesStatus).toBe('loading');
     await act(async () =>
@@ -158,7 +165,7 @@ describe('product course catalogue client', () => {
           finish = resolve;
         })
       );
-    renderHook(() => useCoursesSync(), { wrapper });
+    renderHook(() => useCourses(), { wrapper });
     await waitFor(() => expect(queryCourseCatalogReadModels).toHaveBeenCalledTimes(3));
     expect(queryCourseCatalogReadModels).toHaveBeenLastCalledWith({
       scope: 'public',
@@ -178,7 +185,7 @@ describe('product course catalogue client', () => {
       return () => undefined;
     });
     useAuthStore.getState().setFirebaseUser({ uid: 'account_test_actor' } as never);
-    renderHook(() => useCoursesSync(), { wrapper });
+    renderHook(() => useCourses(), { wrapper });
     await waitFor(() => expect(useCoursesStore.getState().courses).toHaveLength(1));
     await act(async () => assign('session_a'));
     let finish!: (value: unknown) => void;
@@ -204,7 +211,7 @@ describe('product course catalogue client', () => {
   it('shows only the server TEST course after sign-in and restores LIVE on logout', async () => {
     renderHook(
       () => {
-        useCoursesSync(true);
+        useCourses(true);
         useCourseCatalogReadSync(true);
       },
       { wrapper }
@@ -248,7 +255,7 @@ describe('product course catalogue client', () => {
     queryCourseCatalogReadModels.mockRejectedValueOnce(new Error('catalog unavailable'));
     const { result } = renderHook(
       () => {
-        useCoursesSync(true);
+        useCourses(true);
         return useCourseCatalogReadSync(true);
       },
       { wrapper }
@@ -285,7 +292,7 @@ describe('product course catalogue client', () => {
           finish = resolve;
         })
     );
-    renderHook(() => useCoursesSync(), { wrapper });
+    renderHook(() => useCourses(), { wrapper });
     expect(queryCourseCatalogReadModels).toHaveBeenCalledTimes(1);
 
     const nextItem = { ...productItem, courseId: 'course_next_account', title: 'Next Account' };

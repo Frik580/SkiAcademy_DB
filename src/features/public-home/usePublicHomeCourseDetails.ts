@@ -1,11 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
-import {
-  PublicHomeCourseDetailsSchema,
-  publicHomeCourseDetailsPath,
-} from '@ski-academy/shared-domain';
-import { db, doc, getDoc } from '../../infrastructure/firebase';
-import { queryCourseCatalogReadModels } from '../../lib/canonical/canonicalReadModelClient';
-import { toCourseDetails, type PublicCourseDetails } from './publicHomeMapping';
+import type { PublicCourseDetails } from './publicHomeMapping';
 import { useCourseEnrollmentStore } from '../course-enrollments/courseEnrollmentStore';
 import { usePublicHomeStore } from './publicHomeStore';
 
@@ -19,8 +13,6 @@ export type PublicCourseDetailsState =
     };
 
 const IDLE: PublicCourseDetailsState = { status: 'idle' };
-const DETAILS_TIMEOUT_MS = 4_000;
-const MAX_CATALOG_PAGES = 20;
 
 /**
  * Projected cards have no texts. After a switch to the callables they stay on
@@ -29,37 +21,6 @@ const MAX_CATALOG_PAGES = 20;
 function cardsComeFromProjection(): boolean {
   const { owned, fallback } = usePublicHomeStore.getState();
   return owned || (fallback && !useCourseEnrollmentStore.getState().catalogPage);
-}
-
-async function readProjectedDetails(courseId: string): Promise<PublicCourseDetails> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const snapshot = await Promise.race([
-      getDoc(doc(db, publicHomeCourseDetailsPath(courseId))),
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(new Error('timeout')), DETAILS_TIMEOUT_MS);
-      }),
-    ]);
-    return toCourseDetails(PublicHomeCourseDetailsSchema.parse(snapshot.data()));
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Only the paged public catalogue carries the full course texts. */
-async function readCallableDetails(courseId: string): Promise<PublicCourseDetails> {
-  let cursor: string | undefined;
-  for (let page = 0; page < MAX_CATALOG_PAGES; page += 1) {
-    const result = await queryCourseCatalogReadModels({
-      scope: 'public',
-      page: cursor ? { cursor } : {},
-    });
-    const item = result.items.find((course) => course.courseId === courseId);
-    if (item?.presentation) return toCourseDetails(item.presentation);
-    if (!result.page?.next) break;
-    cursor = result.page.next;
-  }
-  throw new Error('Course details are not available');
 }
 
 /**
@@ -95,8 +56,8 @@ export function usePublicHomeCourseDetails(
         ? current
         : { status: 'loading', courseId }
     );
-    void readProjectedDetails(courseId)
-      .catch(() => readCallableDetails(courseId))
+    void import('./publicHomeCourseDetails')
+      .then(({ readPublicCourseDetails }) => readPublicCourseDetails(courseId))
       .then(
         (details) => {
           if (active) setState({ status: 'ready', courseId, details });

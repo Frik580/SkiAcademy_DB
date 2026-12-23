@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   resolveCourseDocument,
   isLegacyCourseDocument,
-} from '../../src/features/courses/courseDisplay';
+} from '../../src/features/courses/courseDocument';
 import { sortVisibleCourses } from '../../src/features/courses/components/GroupCourseCard';
 
 describe('courseDisplay', () => {

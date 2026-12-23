@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useAuthStore } from '../../features/auth/session';
-import { useProfileStore } from '../../features/profile/runtime';
+import { loadTodayChecklistRules, useProfileStore } from '../../features/profile/runtime';
 import { AuthRoute } from '../../features/shell';
+import { loadUiTranslations, readInitialUiLanguage } from '../../lib/i18n/uiTranslations';
 import { RouteContentLoading } from '../../ui/RouteContentLoading';
 import type { AppRoutesProps } from './routeTypes';
 
@@ -10,8 +11,13 @@ let cabinetModule: CabinetModule | undefined;
 let cabinetRequest: Promise<CabinetModule> | undefined;
 
 const loadCabinet = () => {
-  cabinetRequest ??= import('./CabinetRouteContainer').then(
-    (module) => {
+  // Code and texts together: one loading surface, no second request after the first.
+  cabinetRequest ??= Promise.all([
+    import('./CabinetRouteContainer'),
+    loadUiTranslations(readInitialUiLanguage(), 'all'),
+    loadTodayChecklistRules(),
+  ]).then(
+    ([module]) => {
       cabinetModule = module;
       return module;
     },

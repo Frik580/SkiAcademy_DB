@@ -17,10 +17,12 @@ const { config } = vi.hoisted(() => ({
     liftsStatusRu: 'ОТКРЫТО',
   },
 }));
-vi.mock('../../src/features/settings', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../src/features/settings')>()),
+vi.mock('../../src/features/settings/resortConfigCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/features/settings/resortConfigCache')>()),
   readCachedResortConfig: () => config,
   writeCachedResortConfig: vi.fn(),
+}));
+vi.mock('../../src/features/settings/resortService', () => ({
   subscribeResortConfig: () => () => {},
 }));
 // Test the target of the existing number animation, without waiting for viewport animation frames.

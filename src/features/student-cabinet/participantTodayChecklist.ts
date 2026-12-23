@@ -1,5 +1,5 @@
 import type { CustomTodayTask, ParticipantTodayChecklistState, UserProfile } from '../../types';
-import { resolveSelfParticipantIdFromAccount } from '../participant-progress/applyParticipantProgressToProfile';
+import { resolveSelfParticipantIdFromAccount } from '../participant-progress/selfParticipantProgress';
 
 export const emptyParticipantTodayChecklist = (): ParticipantTodayChecklistState => ({
   todaySkillItemIds: [],

@@ -131,8 +131,10 @@ vi.mock('../../src/features/course-enrollments', () => ({
   selectActiveGuestCourseEnrollment: () => mocks.selectActiveGuestCourseEnrollment(),
 }));
 
-vi.mock('../../src/features/course-enrollments/useCourseEnrollmentReadSync', () => ({
+vi.mock('../../src/features/course-enrollments/retryCourseCatalog', () => ({
   retryCourseCatalog: vi.fn(),
+}));
+vi.mock('../../src/features/course-enrollments/useCourseEnrollmentReadSync', () => ({
   loadGuestSingleCourseEnrollment: (...args: unknown[]) =>
     mocks.loadGuestSingleCourseEnrollment(...args),
 }));

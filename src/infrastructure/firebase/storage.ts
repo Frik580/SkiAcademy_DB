@@ -1,5 +1,5 @@
 import type { FirebaseStorage } from 'firebase/storage';
-import { app } from './firebase';
+import { app } from './firebaseApp';
 import { firebaseEmulatorConfig } from './firebaseEmulatorConfig';
 import { logger } from '../../shared';
 import { publicImageUrl, serverImageUpload, uploadServerImage } from './protectedImageClient';

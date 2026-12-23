@@ -7,7 +7,10 @@ import {
   evaluateEarnedAchievements as evaluateCanonicalEarnedAchievements,
   isAchievementRuleMet as isCanonicalAchievementRuleMet,
 } from './canonicalAchievementEvaluation';
+import { DEFAULT_ACHIEVEMENTS_CONFIG } from './defaultAchievements';
 import { DEFAULT_SKILL_CONFIG, SkillConfig, SkillItem } from './skillData';
+
+export { DEFAULT_ACHIEVEMENTS_CONFIG };
 
 export type AchievementRuleType =
   | 'lessons_completed'
@@ -69,134 +72,6 @@ export interface EvaluatedAchievement {
   earnedAt?: string;
   order: number;
 }
-
-export const DEFAULT_ACHIEVEMENTS_CONFIG: AchievementsConfig = {
-  items: [
-    {
-      id: 'first_lesson',
-      labelRu: 'Первое занятие',
-      labelEn: 'First lesson',
-      icon: '🎿',
-      order: 1,
-      rule: { type: 'lessons_completed', count: 1 },
-    },
-    {
-      id: 'ten_lessons',
-      labelRu: '10 занятий',
-      labelEn: '10 sessions',
-      icon: '🏅',
-      order: 2,
-      rule: { type: 'lessons_completed', count: 10 },
-    },
-    {
-      id: 'twenty_hours',
-      labelRu: '20 часов на склоне',
-      labelEn: '20 hours on snow',
-      icon: '⏱️',
-      order: 3,
-      rule: { type: 'hours_completed', count: 20 },
-    },
-    {
-      id: 'streak_3_weeks',
-      labelRu: '3 недели подряд',
-      labelEn: '3-week streak',
-      icon: '🔥',
-      order: 4,
-      rule: { type: 'streak_weeks', count: 3 },
-    },
-    {
-      id: 'five_exercises',
-      labelRu: '5 упражнений освоено',
-      labelEn: '5 exercises mastered',
-      icon: '✅',
-      order: 5,
-      rule: { type: 'exercises_mastered', count: 5 },
-    },
-    {
-      id: 'level_up',
-      labelRu: 'Новый уровень',
-      labelEn: 'Level up',
-      icon: '⬆️',
-      order: 6,
-      rule: { type: 'level_up' },
-    },
-    {
-      id: 'feedback_given',
-      labelRu: 'Отзыв оставлен',
-      labelEn: 'Feedback given',
-      icon: '💬',
-      order: 7,
-      rule: { type: 'feedback_given' },
-    },
-    {
-      id: 'homework_done',
-      labelRu: 'Домашка выполнена',
-      labelEn: 'Homework completed',
-      icon: '📝',
-      order: 8,
-      rule: { type: 'homework_done' },
-    },
-    {
-      id: 'course_graduate',
-      labelRu: 'Выпускник курса',
-      labelEn: 'Course graduate',
-      icon: '🎓',
-      order: 9,
-      rule: { type: 'course_graduate' },
-    },
-    {
-      id: 'milestone_big_radius_linked',
-      labelRu: 'Связанный спуск большого радиуса с уколом палкой',
-      labelEn: 'Linked large-radius descent with pole plant',
-      icon: '⛷️',
-      order: 101,
-      rule: { type: 'skill_items_max', skillItemIds: ['l1_13'] },
-    },
-    {
-      id: 'milestone_snowflake',
-      labelRu: 'Элемент «снежинка»',
-      labelEn: 'Snowflake element',
-      icon: '❄️',
-      order: 102,
-      rule: { type: 'skill_items_max', skillItemIds: ['l1_15'] },
-    },
-    {
-      id: 'milestone_small_radius_carve',
-      labelRu: 'Карвинговый поворот малого радиуса',
-      labelEn: 'Small-radius carving turn',
-      icon: '🔄',
-      order: 103,
-      rule: { type: 'skill_items_max', skillItemIds: ['l2_3'] },
-    },
-    {
-      id: 'milestone_zip_line',
-      labelRu: 'Зип лайн',
-      labelEn: 'Zip line completed',
-      icon: '🎯',
-      order: 104,
-      rule: { type: 'skill_items_max', skillItemIds: ['l2_13'] },
-    },
-    {
-      id: 'milestone_turn_master',
-      labelRu: 'Мастер поворотов',
-      labelEn: 'Turn master',
-      icon: '🏅',
-      order: 105,
-      rule: {
-        type: 'skill_items_max',
-        skillItemIds: ['l3_16', 'l3_17', 'l3_18', 'l3_19', 'l3_20', 'l3_21'],
-      },
-    },
-    {
-      id: 'milestone_edge_master',
-      labelRu: 'Мастер закантовки',
-      labelEn: 'Edge master',
-      icon: '📐',
-      order: 106,
-      rule: { type: 'skill_items_max', skillItemIds: ['l3_3'] },
-    },
-  ],
-};
 
 const LEGACY_ACHIEVEMENT_LABELS: Record<string, { ru: string; en: string }> = {
   section_master: { ru: 'Мастер секции', en: 'Section master' },

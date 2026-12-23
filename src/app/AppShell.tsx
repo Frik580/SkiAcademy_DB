@@ -20,7 +20,8 @@ import { useBookingsStore } from '../features/bookings';
 import { selectLessonBookingItems, useLessonBookingStore } from '../features/lesson-bookings';
 import { useUiStore } from '../features/shell';
 import {
-  overlaySelfParticipantProgress,
+  applyParticipantProgressToProfile,
+  emptyParticipantProgressView,
   useParticipantProgressStore,
 } from '../features/participant-progress';
 
@@ -33,10 +34,15 @@ export const AppShell: React.FC = () => {
 
   const userProfile = useProfileStore((s) => s.userProfile);
   const progressById = useParticipantProgressStore((s) => s.byId);
-  const navbarProfile = useMemo(
-    () => (userProfile ? overlaySelfParticipantProgress(userProfile, progressById) : null),
-    [userProfile, progressById]
-  );
+  const self = useParticipantProgressStore((s) => s.self);
+  const navbarProfile = useMemo(() => {
+    if (!userProfile) return null;
+    const selfId = self?.accountId === userProfile.uid ? self.participantId : undefined;
+    return applyParticipantProgressToProfile(
+      userProfile,
+      selfId ? (progressById[selfId] ?? emptyParticipantProgressView(selfId)) : undefined
+    );
+  }, [userProfile, progressById, self]);
   const dismissedReviewIds = useProfileStore((s) => s.dismissedReviewIds);
   const handleSignOut = useAuthStore((s) => s.handleSignOut);
 

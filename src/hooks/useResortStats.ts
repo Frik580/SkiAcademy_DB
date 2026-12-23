@@ -1,9 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
 import {
-  subscribeResortConfig,
+  RESORT_CONFIG_PATH,
   readCachedResortConfig,
   writeCachedResortConfig,
-} from '../features/settings';
+} from '../features/settings/resortConfigCache';
+import { takePublicDocument } from '../infrastructure/firebase/publicDocumentRest';
+import { whenPageIsQuiet } from '../lib/whenPageIsQuiet';
 import { ResortConfig } from '../types';
 import { logger } from '../shared';
 import {
@@ -85,21 +87,49 @@ export const useResortStats = () => {
     }
   }, [isFahrenheit]);
 
-  // Real-time listener for resort configuration
+  // The first visit reads the configuration once over REST; the realtime listener follows later.
   useEffect(() => {
-    return subscribeResortConfig(
-      (config) => {
-        const next = config ?? DEFAULT_CONFIG;
-        setResortConfig(next);
-        writeCachedResortConfig(next);
-        setIsResortConfigReady(true);
-      },
-      (error) => {
-        logger.error('Resort config sync error:', error);
-        // Keep cached slides if we have them; otherwise fall back so the page is usable.
-        setIsResortConfigReady(true);
-      }
-    );
+    let active = true;
+    let answeredByListener = false;
+    let stopListener: (() => void) | undefined;
+    const apply = (config: ResortConfig | null) => {
+      const next = config ?? DEFAULT_CONFIG;
+      setResortConfig(next);
+      writeCachedResortConfig(next);
+      setIsResortConfigReady(true);
+    };
+    const fail = (error: unknown) => {
+      if (!active) return;
+      logger.error('Resort config sync error:', error);
+      // Keep cached slides if we have them; otherwise fall back so the page is usable.
+      setIsResortConfigReady(true);
+    };
+    const listen = () => {
+      void import('../features/settings/resortService').then(({ subscribeResortConfig }) => {
+        if (!active) return;
+        stopListener = subscribeResortConfig((config) => {
+          answeredByListener = true;
+          apply(config);
+        }, fail);
+      }, fail);
+    };
+    let cancelQuietListen: (() => void) | undefined;
+    const listenWhenQuiet = () => {
+      if (active) cancelQuietListen = whenPageIsQuiet(listen);
+    };
+    if (readCachedResortConfig()) listenWhenQuiet();
+    else {
+      void takePublicDocument(RESORT_CONFIG_PATH).then((document) => {
+        if (!active || answeredByListener) return;
+        apply(document.exists ? (document.data as unknown as ResortConfig) : null);
+        listenWhenQuiet();
+      }, listen);
+    }
+    return () => {
+      active = false;
+      cancelQuietListen?.();
+      stopListener?.();
+    };
   }, []);
 
   const presentation = useMemo(

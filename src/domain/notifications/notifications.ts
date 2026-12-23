@@ -1,6 +1,6 @@
 import { db, doc, setDoc } from '../../infrastructure/firebase';
 import { logger } from '../../shared';
-import type { BilingualNotificationContent } from './notificationText';
+import type { BilingualNotificationContent } from './bilingualNotification';
 import { TEST_NOTIFICATION_CLIENT_REACHABILITY } from '@ski-academy/shared-domain/canonical/testSideEffectPolicy';
 
 export type NotificationType = 'info' | 'warning' | 'success';

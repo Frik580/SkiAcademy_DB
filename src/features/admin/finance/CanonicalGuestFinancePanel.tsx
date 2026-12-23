@@ -15,6 +15,7 @@ import {
 } from '../adminNavigation';
 import { useAdminFinanceTranslations } from '../components/finance/useAdminFinanceTranslations';
 import { localDateTimeFromTimestamp, resolveAdminTimeZone } from '../operations/adminTimeZone';
+import { useHoldSectionHeight } from '../../../ui/StableSection';
 import { useAdminGuestFundsReadModel } from './useAdminGuestFundsReadModel';
 
 function formatKzt(amount: number, locale: string): string {
@@ -77,6 +78,7 @@ export function CanonicalGuestFinancePanel() {
   const [filter, setFilter] = useState<AdminGuestFundsDiscoveryFilter>('all');
   const [pageSearch, setPageSearch] = useState('');
   const read = useAdminGuestFundsReadModel(filter);
+  useHoldSectionHeight(read.loading);
 
   const visibleRows = useMemo(
     () => (read.item?.items ?? []).filter((row) => matchesPageLocalSearch(row, pageSearch)),

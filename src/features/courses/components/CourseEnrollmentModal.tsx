@@ -3,7 +3,7 @@ import { deriveGroupCourseEnrollmentCtaState } from '../groupCourseEnrollmentCta
 import { lookupCourseCatalogOperational } from '../../course-enrollments/courseEnrollmentViewModel';
 import { CourseCatalogFeedback } from './CourseCatalogFeedback';
 import { useCourseEnrollmentStore as useCatalogStore } from '../../course-enrollments/courseEnrollmentStore';
-import { retryCourseCatalog } from '../../course-enrollments/useCourseEnrollmentReadSync';
+import { retryCourseCatalog } from '../../course-enrollments/retryCourseCatalog';
 import { GUEST_COURSE_COMMENT_MAX_LENGTH } from '@ski-academy/shared-domain/canonical/courseEnrollmentAttendanceAdminIssue';
 import React, { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { AnimatePresence, motion } from 'motion/react';

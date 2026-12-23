@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   signOutService: vi.fn(),
 }));
 
-vi.mock('../../src/features/auth/authService', () => ({
+vi.mock('../../src/features/auth/authSessionService', () => ({
   signOutService: mocks.signOutService,
 }));
 

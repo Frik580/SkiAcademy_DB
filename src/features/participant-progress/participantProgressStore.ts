@@ -4,6 +4,8 @@ import type { ParticipantProgressView } from './applyParticipantProgressToProfil
 interface ParticipantProgressState {
   readonly byId: Readonly<Record<string, ParticipantProgressView>>;
   readonly loaded: boolean;
+  /** Self Participant of the signed-in account; derived by the sync, not a second identity source. */
+  readonly self?: { readonly accountId: string; readonly participantId: string };
   readonly syncGeneration: number;
   setItems: (items: readonly ParticipantProgressView[]) => void;
   upsertItem: (item: ParticipantProgressView) => void;
@@ -32,6 +34,7 @@ export const useParticipantProgressStore = create<ParticipantProgressState>((set
   clear: () =>
     set((state) => ({
       byId: {},
+      self: undefined,
       loaded: false,
       syncGeneration: state.syncGeneration + 1,
     })),

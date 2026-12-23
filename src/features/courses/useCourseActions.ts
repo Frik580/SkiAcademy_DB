@@ -1,9 +1,8 @@
 import { useCallback, useRef } from 'react';
-import confetti from 'canvas-confetti';
 import { Course } from '../../types';
 import { notify, t } from '../../store/storeContext';
 import { useAuthStore } from '../auth/authStore';
-import { getCurrentAuthenticatedUser } from '../auth/authService';
+import { getCurrentAuthenticatedUser } from '../auth/authSessionService';
 import { useProfileStore } from '../profile/profileStore';
 import { withOptimisticBalance } from '../wallet/walletService';
 import { useCoursesStore } from './coursesStore';
@@ -171,7 +170,12 @@ export function useCourseActions() {
         if (refreshFailed) {
           notify('warning', t('postCreateRefreshFailedTitle'), t('postCreateRefreshFailedBody'));
         }
-        confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } });
+        // Decoration only: a failed download must not turn a completed enrollment into an error.
+        void import('canvas-confetti').then(
+          ({ default: confetti }) =>
+            confetti({ particleCount: 150, spread: 80, origin: { y: 0.6 } }),
+          () => undefined
+        );
         return true;
       } finally {
         inFlightEnrollmentsRef.current.delete(enrollmentKey);

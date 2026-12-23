@@ -4,6 +4,7 @@ import type { AdminFinancialOverviewPeriod } from '@ski-academy/shared-domain';
 import { FinancialOverview } from '../components/finance/FinancialOverview';
 import { useAdminFinancialOverviewReadModel } from '../components/finance/useAdminFinanceReadModels';
 import { formatDateLocalYMD } from '../components/schedule/scheduleUtils';
+import { useHoldSectionHeight } from '../../../ui/StableSection';
 import { resolveAdminTimeZone } from './adminTimeZone';
 import {
   ADMIN_FINANCE_MOVEMENT_FOCUS_QUERY_KEY,
@@ -21,6 +22,8 @@ export function AdminFinancialOverviewHost() {
   const localDate = formatDateLocalYMD(new Date());
   const timeZone = resolveAdminTimeZone();
   const finance = useAdminFinancialOverviewReadModel({ period, localDate, timeZone });
+
+  useHoldSectionHeight(finance.loading);
 
   const openPeriodMovement = () => {
     setSearchParams(

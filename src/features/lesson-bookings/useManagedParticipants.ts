@@ -1,7 +1,5 @@
 import { useCallback, useEffect } from 'react';
-import { queryManagedParticipantPickerReadModels } from '../../lib/canonical/canonicalReadModelClient';
 import type { ManagedParticipantOption } from './lessonBookingContracts';
-import { ensureCanonicalSelfParticipant } from '../../lib/canonical/canonicalAccountProvisioningClient';
 import { useAuthStore } from '../auth/authStore';
 import { useProfileStore } from '../profile/profileStore';
 import { useManagedParticipantsStore } from './managedParticipantsStore';
@@ -48,6 +46,13 @@ export function useManagedParticipants(accountId: string | undefined) {
     useManagedParticipantsStore.getState().beginLoad(scope);
     const request = (async () => {
       try {
+        if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
+        // Signed-in accounts only: guests never download the command and read-model clients.
+        const [{ ensureCanonicalSelfParticipant }, { queryManagedParticipantPickerReadModels }] =
+          await Promise.all([
+            import('../../lib/canonical/canonicalAccountProvisioningClient'),
+            import('../../lib/canonical/canonicalReadModelClient'),
+          ]);
         if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
         await ensureCanonicalSelfParticipant(requestAccountId);
         if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;

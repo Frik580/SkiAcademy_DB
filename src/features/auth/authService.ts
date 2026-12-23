@@ -9,7 +9,6 @@ import {
   sendEmailVerification,
   signInWithEmailAndPassword,
   signInWithPopup,
-  signOut as fbSignOut,
   TotpMultiFactorGenerator,
   type MultiFactorError,
   type MultiFactorResolver,
@@ -32,13 +31,7 @@ import {
 import type { UserProfile } from '../../types';
 import type { Language } from '../../lib/i18n/translations';
 
-export async function signOutService(): Promise<void> {
-  await fbSignOut(auth);
-}
-
-export function getCurrentAuthenticatedUser(): User | null {
-  return auth.currentUser;
-}
+export { getCurrentAuthenticatedUser, signOutService } from './authSessionService';
 
 export async function signInWithEmailService(email: string, password: string): Promise<User> {
   return (await signInWithEmailAndPassword(auth, email, password)).user;

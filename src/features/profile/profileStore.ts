@@ -2,27 +2,39 @@ import { create } from 'zustand';
 import { UserProfile, ActivityLog } from '../../types';
 import { logger } from '../../shared';
 import { canManageAdminRoles } from '../../lib/accessControl';
-import {
-  buildAddCustomTodayTaskUpdate,
-  buildPinSkillsTodayUpdate,
-  buildRemoveTodayTaskUpdate,
-  buildToggleSkillTodayUpdate,
-  buildToggleTodayCompleteUpdate,
-  getNewlyPinnedSkillTitles,
-  type TodayTaskRef,
-} from '../student-cabinet/todayChecklist';
+import type { TodayTaskRef } from '../student-cabinet/todayChecklist';
 import type { SkillItem } from '../../domain/achievements';
 import { notify, t } from '../../store/storeContext';
 import { QUERY_LIMITS } from '../../shared';
 import { useCabinetProgressParticipantSelectionStore } from '../student-cabinet/cabinetProgressParticipantSelectionStore';
-import {
-  updateUserProfileService,
-  updateUserRoleService,
-  addUserService,
-  updateUserDataWithoutMoneyService,
-  dismissReviewService,
-  updateParticipantTodayChecklistService,
-} from './profileService';
+
+/** Commands and Firestore writes load with the first change, not with the public page. */
+const loadProfileService = () => import('./profileService');
+
+type TodayChecklistRules = typeof import('../student-cabinet/todayChecklist');
+let todayRules: TodayChecklistRules | undefined;
+
+/**
+ * The cabinet route waits for these rules before it renders: a checkbox must answer in the same
+ * frame, and the public page must not carry them.
+ */
+export async function loadTodayChecklistRules(): Promise<TodayChecklistRules> {
+  todayRules ??= await import('../student-cabinet/todayChecklist');
+  return todayRules;
+}
+
+/** The profile is read after a possible download; a change never reaches another account. */
+async function withTodayRules(
+  get: () => ProfileState,
+  change: (rules: TodayChecklistRules, profile: UserProfile, participantId: string) => Promise<void>
+): Promise<void> {
+  const accountId = get().userProfile?.uid;
+  const participantId = selectedTodayParticipantId();
+  if (!accountId || !participantId) return;
+  const rules = todayRules ?? (await loadTodayChecklistRules());
+  const { userProfile } = get();
+  if (userProfile?.uid === accountId) await change(rules, userProfile, participantId);
+}
 
 export interface ProfileState {
   userProfile: UserProfile | null;
@@ -121,6 +133,7 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     const { userProfile } = get();
     if (!userProfile) return;
     try {
+      const { updateUserProfileService } = await loadProfileService();
       await updateUserProfileService(userProfile.uid, updatedData, userProfile.instructorId);
     } catch (err) {
       logger.error('Profile update failed:', err);
@@ -134,15 +147,18 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
       notify('error', t('accessDenied'), t('accessDeniedDesc'));
       return;
     }
+    const { updateUserRoleService } = await loadProfileService();
     await updateUserRoleService(targetUid, newRole);
     notify('success', t('roleUpdated'), `${t('roleUpdatedDescPrefix')} ${newRole}.`);
   },
 
   handleAddUser: async (newUser) => {
+    const { addUserService } = await loadProfileService();
     await addUserService(newUser);
   },
 
   handleUpdateUser: async (updatedUser) => {
+    const { updateUserDataWithoutMoneyService } = await loadProfileService();
     await updateUserDataWithoutMoneyService(updatedUser);
   },
 
@@ -155,61 +171,68 @@ export const useProfileStore = create<ProfileState>((set, get) => ({
     set({ dismissedReviewIds: updated });
     localStorage.setItem(`alpine_glide_dismissed_reviews_${userId}`, JSON.stringify(updated));
 
+    const { dismissReviewService } = await loadProfileService();
     await dismissReviewService(userId, bookingId);
   },
 
-  handleToggleSkillToday: async (skillItemId, pinned) => {
-    const { userProfile } = get();
-    const participantId = selectedTodayParticipantId();
-    if (!userProfile || !participantId) return;
-    const updated = buildToggleSkillTodayUpdate(userProfile, participantId, skillItemId, pinned);
-    await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
-  },
+  handleToggleSkillToday: (skillItemId, pinned) =>
+    withTodayRules(get, (rules, userProfile, participantId) =>
+      commitParticipantTodayChecklist(
+        set,
+        get,
+        userProfile,
+        participantId,
+        rules.buildToggleSkillTodayUpdate(userProfile, participantId, skillItemId, pinned)
+      )
+    ),
 
-  handlePinSkillsToday: async (skillItemIds, skillItems) => {
-    const { userProfile } = get();
-    const participantId = selectedTodayParticipantId();
-    if (!userProfile || !participantId || skillItemIds.length === 0) return;
-    const addedTitles = getNewlyPinnedSkillTitles(
-      userProfile,
-      participantId,
-      skillItemIds,
-      skillItems
-    );
-    const updated = buildPinSkillsTodayUpdate(userProfile, participantId, skillItemIds);
-    await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
-    if (addedTitles.length === 0) return;
-    notify(
-      'success',
-      t('scRadarTasksAddedTitle'),
-      addedTitles.map((title) => `• ${title}`).join('\n')
-    );
-  },
+  handlePinSkillsToday: (skillItemIds, skillItems) =>
+    withTodayRules(get, async (rules, userProfile, participantId) => {
+      if (skillItemIds.length === 0) return;
+      const addedTitles = rules.getNewlyPinnedSkillTitles(
+        userProfile,
+        participantId,
+        skillItemIds,
+        skillItems
+      );
+      const updated = rules.buildPinSkillsTodayUpdate(userProfile, participantId, skillItemIds);
+      await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
+      if (addedTitles.length === 0) return;
+      notify(
+        'success',
+        t('scRadarTasksAddedTitle'),
+        addedTitles.map((title) => `• ${title}`).join('\n')
+      );
+    }),
 
-  handleToggleTodayTaskComplete: async (taskId, done) => {
-    const { userProfile } = get();
-    const participantId = selectedTodayParticipantId();
-    if (!userProfile || !participantId) return;
-    const updated = buildToggleTodayCompleteUpdate(userProfile, participantId, taskId, done);
-    await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
-  },
+  handleToggleTodayTaskComplete: (taskId, done) =>
+    withTodayRules(get, (rules, userProfile, participantId) =>
+      commitParticipantTodayChecklist(
+        set,
+        get,
+        userProfile,
+        participantId,
+        rules.buildToggleTodayCompleteUpdate(userProfile, participantId, taskId, done)
+      )
+    ),
 
-  handleAddCustomTodayTask: async (text) => {
-    const { userProfile } = get();
-    const participantId = selectedTodayParticipantId();
-    if (!userProfile || !participantId) return;
-    const updated = buildAddCustomTodayTaskUpdate(userProfile, participantId, text);
-    if (!updated) return;
-    await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
-  },
+  handleAddCustomTodayTask: (text) =>
+    withTodayRules(get, async (rules, userProfile, participantId) => {
+      const updated = rules.buildAddCustomTodayTaskUpdate(userProfile, participantId, text);
+      if (!updated) return;
+      await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
+    }),
 
-  handleRemoveTodayTask: async (task) => {
-    const { userProfile } = get();
-    const participantId = selectedTodayParticipantId();
-    if (!userProfile || !participantId) return;
-    const updated = buildRemoveTodayTaskUpdate(userProfile, participantId, task);
-    await commitParticipantTodayChecklist(set, get, userProfile, participantId, updated);
-  },
+  handleRemoveTodayTask: (task) =>
+    withTodayRules(get, (rules, userProfile, participantId) =>
+      commitParticipantTodayChecklist(
+        set,
+        get,
+        userProfile,
+        participantId,
+        rules.buildRemoveTodayTaskUpdate(userProfile, participantId, task)
+      )
+    ),
 }));
 
 async function commitParticipantTodayChecklist(
@@ -231,6 +254,7 @@ async function commitParticipantTodayChecklist(
     },
   });
   try {
+    const { updateParticipantTodayChecklistService } = await loadProfileService();
     await updateParticipantTodayChecklistService(previousProfile.uid, participantId, checklist);
   } catch (err) {
     const current = get().userProfile;

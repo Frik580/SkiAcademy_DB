@@ -5,6 +5,7 @@ import { queryAdminFinanceReadModels } from '../../../lib/canonical/canonicalRea
 import type { AdminMonetaryEventPresentation } from '@ski-academy/shared-domain';
 import { useAdminFinanceTranslations } from '../components/finance/useAdminFinanceTranslations';
 import { ApplePagination } from '../../../ui/ApplePagination';
+import { useHoldSectionHeight } from '../../../ui/StableSection';
 import {
   ADMIN_FINANCE_MOVEMENT_PERIOD_QUERY_KEY,
   parseAdminFinanceMovementPeriod,
@@ -55,6 +56,7 @@ export function CanonicalSchoolMovementPanel() {
   const [hasMore, setHasMore] = useState(false);
   const [cursor, setCursor] = useState<string | undefined>();
   const [loading, setLoading] = useState(true);
+  useHoldSectionHeight(loading);
   const [search, setSearch] = useState('');
   const [direction, setDirection] = useState<'all' | 'in' | 'out' | 'neutral'>('all');
   const [sourceKind, setSourceKind] = useState('all');

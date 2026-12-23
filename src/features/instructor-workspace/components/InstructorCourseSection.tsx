@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useHoldSectionHeight } from '../../../ui/StableSection';
 import {
   AlertCircle,
   BookOpen,
@@ -99,6 +100,11 @@ export const InstructorCourseSection: React.FC<InstructorCourseSectionProps> = (
   const attendanceMutation = useInstructorCourseAttendanceMutation(
     recordCourseDayAttendance,
     refetchCourseAttendance
+  );
+
+  // The list first, then the days of the selected course.
+  useHoldSectionHeight(
+    !error && (!loaded || (assignedCourses.length > 0 && !selectedCourseViewModel))
   );
 
   const courseDays = useMemo(

@@ -9,6 +9,7 @@ import { useBookingsStore } from '../../src/features/bookings/bookingsStore';
 import { useBookingsSync } from '../../src/features/bookings/sync/useBookingsSync';
 import { useCourseCatalogReadSync } from '../../src/features/course-enrollments/useCourseEnrollmentReadSync';
 import { useCoursesStore } from '../../src/features/courses/coursesStore';
+import { useCatalogueCourses } from '../../src/features/courses/sync/useCatalogueCourses';
 import { useCoursesSync } from '../../src/features/courses/sync/useCoursesSync';
 import { useLessonBookingStore } from '../../src/features/lesson-bookings/lessonBookingStore';
 import { useUiStore } from '../../src/features/shell/uiStore';
@@ -38,7 +39,7 @@ vi.mock('../../src/lib/functions/functionsClient', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../src/lib/functions/functionsClient')>()),
   callFunction: firebase.read,
 }));
-vi.mock('../../src/features/auth/authService', () => ({
+vi.mock('../../src/features/auth/authSessionService', () => ({
   signOutService: firebase.signOut,
   getCurrentAuthenticatedUser: () => firebase.auth.currentUser,
 }));
@@ -113,6 +114,7 @@ function mount(pathname = '/') {
     () => {
       useSessionSync();
       useBookingsSync();
+      useCatalogueCourses();
       useCoursesSync(true);
       useCourseCatalogReadSync(true);
       return useNavigate();

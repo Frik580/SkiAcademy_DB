@@ -1,4 +1,4 @@
-import { app, auth } from './firebase';
+import { app, auth } from './firebaseApp';
 import { firebaseEmulatorConfig } from './firebaseEmulatorConfig';
 import { readMediaUploadLimit } from '../../lib/mediaUploadError';
 

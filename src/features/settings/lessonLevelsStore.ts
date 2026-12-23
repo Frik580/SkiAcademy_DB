@@ -4,6 +4,7 @@ import {
   LessonLevelsCatalogSchema,
   type LessonLevelDefinition,
 } from '@ski-academy/shared-domain';
+import { notifyUiTextsChanged } from '../../lib/i18n/uiTranslations';
 import { logger } from '../../shared/logger';
 
 export const useLessonLevelsStore = create<{
@@ -33,3 +34,8 @@ export const useLessonLevelsStore = create<{
   },
   fail: () => set({ error: true }),
 }));
+
+// Level names are part of the texts: localized surfaces repaint after a catalogue edit.
+useLessonLevelsStore.subscribe((state, previous) => {
+  if (state.levels !== previous.levels) notifyUiTextsChanged();
+});

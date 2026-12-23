@@ -1,5 +1,4 @@
 import { ProtectedImage } from '../../media/ProtectedImage';
-import { ParticipantLevelPanel } from '../../participant-progress/ParticipantLevelPanel';
 import { calculateParticipantStage } from '@ski-academy/shared-domain/canonical/participantLevelProgression';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -41,6 +40,13 @@ import { useCurrentMedia } from '../../../lib/staticMediaFreshness';
 import { StaticPicture } from '../../../ui/StaticPicture';
 import { getCourseLevelCardBadgeClass, userLevelToCourseLevel } from '../../../domain/course';
 import './journeyCabinet.css';
+
+// A guest's home page never shows the official level.
+const ParticipantLevelPanel = React.lazy(() =>
+  import('../../participant-progress/ParticipantLevelPanel').then((module) => ({
+    default: module.ParticipantLevelPanel,
+  }))
+);
 
 // Presentation geometry only. XP thresholds and stage advancement remain domain-owned.
 const CABINET_MARKER_Y: [number, number, number, number] = [50, 50, 50, 50];
@@ -593,14 +599,16 @@ export const YourJourneySection: React.FC<YourJourneySectionProps> = ({
         {!userProfile && <AchievementGrid isDark={isDark} visibleLevelCount={visibleLevelCount} />}
       </div>
       {!isCabinet && showUserPosition && userProfile && (
-        <ParticipantLevelPanel
-          progress={{
-            level: userProfile.level ?? 1,
-            skillScores: userProfile.skillScores ?? {},
-            levelState: userProfile.levelState,
-          }}
-          config={skillConfig}
-        />
+        <React.Suspense fallback={null}>
+          <ParticipantLevelPanel
+            progress={{
+              level: userProfile.level ?? 1,
+              skillScores: userProfile.skillScores ?? {},
+              levelState: userProfile.levelState,
+            }}
+            config={skillConfig}
+          />
+        </React.Suspense>
       )}
     </section>
   );

@@ -1,5 +1,4 @@
 import { CourseCatalogContentSchema } from '@ski-academy/shared-domain/canonical/courseCatalogContent';
-import { CourseDocumentSchema } from '@ski-academy/shared-domain/entities';
 import type { Course } from '../../types';
 
 export const DEFAULT_COURSE_IMAGE =
@@ -76,26 +75,4 @@ export function buildCourseFromCanonicalAggregateAndContent(
     faqRu: catalog?.faqRu,
     galleryPhotos: catalog?.galleryPhotos,
   };
-}
-
-export function resolveCourseDocument(
-  id: string,
-  aggregate: Record<string, unknown>,
-  catalogContent?: Record<string, unknown> | null,
-  requireCatalogContent = false
-): Course | null {
-  const legacy = CourseDocumentSchema.safeParse(aggregate);
-  if (legacy.success) {
-    return { ...legacy.data, id };
-  }
-  return buildCourseFromCanonicalAggregateAndContent(
-    id,
-    aggregate,
-    catalogContent,
-    requireCatalogContent
-  );
-}
-
-export function isLegacyCourseDocument(fields: Record<string, unknown>): boolean {
-  return CourseDocumentSchema.safeParse(fields).success;
 }

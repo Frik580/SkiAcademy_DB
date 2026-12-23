@@ -753,5 +753,13 @@
   "tests/unit/productionReleaseRetry.test.ts": "app-unit",
   "tests/unit/staticMedia.test.tsx": "app-unit",
   "tests/unit/staticMediaFreshness.test.tsx": "app-unit",
-  "e2e/home-media-admin.spec.ts": "playwright"
+  "e2e/home-media-admin.spec.ts": "playwright",
+  "e2e/cabinet-layout-stability.spec.ts": "playwright",
+  "tests/unit/StableSection.test.tsx": "app-unit",
+  "tests/unit/initialLoad.test.ts": "app-unit",
+  "tests/unit/publicDocumentRest.test.ts": "app-unit",
+  "tests/unit/uiTranslations.test.ts": "app-unit",
+  "tests/unit/StoreSyncHost.test.tsx": "app-unit",
+  "tests/unit/deferredStart.test.tsx": "app-unit",
+  "tests/unit/zodWithoutJsonSchema.test.ts": "app-unit"
 }

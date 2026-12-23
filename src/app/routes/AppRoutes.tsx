@@ -1,9 +1,9 @@
 import React from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { HomeRouteContainer } from './HomeRouteContainer';
-import { EmailVerificationReturnPage } from '../../features/auth';
 import { CabinetRoute } from './CabinetRoute';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { TextsGate } from '../../ui/LazyLoad';
 import { RouteContentLoading } from '../../ui/RouteContentLoading';
 import type { AppRoutesProps } from './routeTypes';
 
@@ -20,6 +20,12 @@ const InstructorRouteContainer = React.lazy(() =>
   }))
 );
 
+const EmailVerificationReturnPage = React.lazy(() =>
+  import('../../features/auth').then(({ EmailVerificationReturnPage: Component }) => ({
+    default: Component,
+  }))
+);
+
 const T31bCoursePilotPage = import.meta.env.DEV
   ? React.lazy(() =>
       import('../../dev/t31b-pilot/T31bCoursePilotPage').then(
@@ -30,6 +36,13 @@ const T31bCoursePilotPage = import.meta.env.DEV
     )
   : null;
 
+/** Its code and texts are not in the first download. `CabinetRoute` loads its own. */
+const DeferredScreen: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <ErrorBoundary>
+    <TextsGate fallback={<RouteContentLoading />}>{children}</TextsGate>
+  </ErrorBoundary>
+);
+
 /** Route table. Each screen owns its own feature-level container. */
 export const AppRoutes: React.FC<AppRoutesProps> = (props) => (
   <React.Suspense fallback={<RouteContentLoading />}>
@@ -37,9 +50,9 @@ export const AppRoutes: React.FC<AppRoutesProps> = (props) => (
       <Route
         path="/admin"
         element={
-          <ErrorBoundary>
+          <DeferredScreen>
             <AdminRouteContainer />
-          </ErrorBoundary>
+          </DeferredScreen>
         }
       />
       <Route
@@ -61,15 +74,22 @@ export const AppRoutes: React.FC<AppRoutesProps> = (props) => (
       <Route
         path="/instructor"
         element={
-          <ErrorBoundary>
+          <DeferredScreen>
             <InstructorRouteContainer />
-          </ErrorBoundary>
+          </DeferredScreen>
         }
       />
       {import.meta.env.DEV && T31bCoursePilotPage ? (
         <Route path="/__dev/t31b-course-pilot" element={<T31bCoursePilotPage />} />
       ) : null}
-      <Route path="/email-verified" element={<EmailVerificationReturnPage />} />
+      <Route
+        path="/email-verified"
+        element={
+          <DeferredScreen>
+            <EmailVerificationReturnPage />
+          </DeferredScreen>
+        }
+      />
       <Route path="/" element={<HomeRouteContainer {...props} />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

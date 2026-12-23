@@ -8,11 +8,13 @@ import type { ManagedParticipantOption } from '../../src/features/lesson-booking
 import { ParticipantPicker } from '../../src/features/participants/components/ParticipantPicker';
 import {
   applyParticipantProgressToProfile,
-  overlaySelfParticipantProgress,
-  resolveSelfParticipantIdFromAccount,
   selectCabinetProgressView,
   type ParticipantProgressView,
 } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
+import {
+  overlaySelfParticipantProgress,
+  resolveSelfParticipantIdFromAccount,
+} from '../../src/features/participant-progress/selfParticipantProgress';
 import {
   nextCabinetProgressParticipantId,
   reconcileCabinetProgressParticipantId,

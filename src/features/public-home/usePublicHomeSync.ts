@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { PUBLIC_HOME_PATH, PublicHomeSchema, type PublicHome } from '@ski-academy/shared-domain';
-import { app, auth, db, doc, onSnapshot } from '../../infrastructure/firebase';
+import { app, auth, takePublicDocument } from '../../infrastructure/firebase';
+import { whenPageIsQuiet } from '../../lib/whenPageIsQuiet';
 import { logger } from '../../shared';
 import { useAuthStore } from '../auth/authStore';
 import { useBookingsStore } from '../bookings/bookingsStore';
@@ -137,7 +138,10 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
       }, PUBLIC_HOME_TIMEOUT_MS);
     };
     const onOnline = () => {
-      if (isCurrent() && !confirmed) waitForAnswer();
+      if (!isCurrent()) return;
+      if (confirmed) return startRealtime();
+      waitForAnswer();
+      readOnce();
     };
 
     // A callable response of the previous owner must not overwrite the projection.
@@ -152,37 +156,72 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
       applyCourses(current, false);
       applyInstructors(current);
     }
+
+    /** `undefined` means the server confirmed that the document does not exist. */
+    const receive = (data: Record<string, unknown> | undefined) => {
+      if (!isCurrent()) return;
+      if (data === undefined) return switchToCallables('missing', true);
+      const parsed = PublicHomeSchema.safeParse(data);
+      if (!parsed.success) return switchToCallables('invalid', true);
+      clearTimeout(answerTimer);
+      if (confirmed && current?.revision === parsed.data.revision) return;
+      // The server always wins: after a rebuild its revision may even be lower.
+      confirmed = true;
+      current = parsed.data;
+      applyCourses(current, true);
+      applyInstructors(current);
+      writePublicHomeCache(projectId, current);
+      scheduleNextStart();
+      usePublicHomeStore.setState({ answered: true });
+    };
+
+    let realtime: 'off' | 'loading' | 'on' | 'answered' = 'off';
+    let stopRealtime: (() => void) | undefined;
+    let cancelQuietStart: (() => void) | undefined;
+    const startRealtime = () => {
+      if (!isCurrent() || realtime !== 'off') return;
+      realtime = 'loading';
+      void import('./publicHomeRealtime').then(
+        ({ watchPublicHome }) => {
+          if (!isCurrent()) return;
+          realtime = 'on';
+          stopRealtime = watchPublicHome(
+            (data) => {
+              realtime = 'answered';
+              receive(data);
+            },
+            (code) => switchToCallables(code, false)
+          );
+        },
+        (error: unknown) => {
+          realtime = 'off';
+          logger.warn('Realtime updates of the public home are not loaded yet', error);
+        }
+      );
+    };
+    // One small request paints the catalogue; the SDK then keeps the same document up to date.
+    const readOnce = () => {
+      void takePublicDocument(PUBLIC_HOME_PATH).then(
+        (document) => {
+          if (!isCurrent() || realtime === 'answered') return;
+          receive(document.exists ? document.data : undefined);
+          if (confirmed) cancelQuietStart = whenPageIsQuiet(startRealtime);
+        },
+        // Not an answer about the document: the listener or the timeout decides.
+        () => startRealtime()
+      );
+    };
     window.addEventListener('online', onOnline);
     waitForAnswer();
-
-    const unsubscribe = onSnapshot(
-      doc(db, PUBLIC_HOME_PATH),
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        // An offline client reports a missing document from its empty cache.
-        if (!isCurrent() || snapshot.metadata.fromCache) return;
-        if (!snapshot.exists()) return switchToCallables('missing', true);
-        const parsed = PublicHomeSchema.safeParse(snapshot.data());
-        if (!parsed.success) return switchToCallables('invalid', true);
-        clearTimeout(answerTimer);
-        if (confirmed && current?.revision === parsed.data.revision) return;
-        // The server always wins: after a rebuild its revision may even be lower.
-        confirmed = true;
-        current = parsed.data;
-        applyCourses(current, true);
-        applyInstructors(current);
-        writePublicHomeCache(projectId, current);
-        scheduleNextStart();
-      },
-      (error) => switchToCallables((error as { code?: string }).code ?? 'error', false)
-    );
+    readOnce();
 
     return () => {
       active = false;
       clearTimeout(answerTimer);
       clearTimeout(startTimer);
       window.removeEventListener('online', onOnline);
-      unsubscribe();
+      cancelQuietStart?.();
+      stopRealtime?.();
     };
   }, [authGeneration, coursesRetry, instructorsRetry, owned]);
 

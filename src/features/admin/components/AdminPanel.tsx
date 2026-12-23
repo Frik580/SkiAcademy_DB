@@ -16,6 +16,7 @@ import { SkillConfig } from '../../../domain/achievements';
 import { AchievementsConfig } from '../../../domain/achievements';
 import { AdminCollapsibleSection } from './settings';
 import { TableSkeleton } from '../../../ui/Skeleton';
+import { StableSection, useHoldSectionHeight } from '../../../ui/StableSection';
 import {
   adminCourseEnrollmentSearchParams,
   ADMIN_CLIENT_ACCOUNT_QUERY_KEY,
@@ -134,14 +135,17 @@ const AdminIssueCenter = lazy(() =>
   }))
 );
 
-const SectionLoadingFallback: React.FC<{ label: string }> = ({ label }) => (
-  <div className="space-y-3 p-4">
-    <div className="flex items-center justify-between pb-2">
-      <span className="type-caption uppercase text-[var(--ink-dim)]">{label}</span>
+const SectionLoadingFallback: React.FC<{ label: string }> = ({ label }) => {
+  useHoldSectionHeight(true);
+  return (
+    <div className="space-y-3 p-4">
+      <div className="flex items-center justify-between pb-2">
+        <span className="type-caption uppercase text-[var(--ink-dim)]">{label}</span>
+      </div>
+      <TableSkeleton rows={5} cols={5} />
     </div>
-    <TableSkeleton rows={5} cols={5} />
-  </div>
-);
+  );
+};
 
 interface AdminPanelProps {
   instructors: Instructor[];
@@ -328,60 +332,68 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
 
       {activeTab === 'finance' && (
         <div className="space-y-6">
-          <Suspense fallback={<SectionLoadingFallback label={t('financialOverview')} />}>
-            <AdminFinancialOverviewHost />
-          </Suspense>
+          <StableSection id="admin-finance-overview">
+            <Suspense fallback={<SectionLoadingFallback label={t('financialOverview')} />}>
+              <AdminFinancialOverviewHost />
+            </Suspense>
+          </StableSection>
 
-          <Suspense fallback={<SectionLoadingFallback label={t('canonicalGuestFinanceTitle')} />}>
-            <AdminCollapsibleSection
-              id="canonical_guest_finance"
-              title={t('canonicalGuestFinanceTitle')}
-              subtitle={t('canonicalGuestFinanceHint')}
-              icon={Wallet}
-              defaultOpen
-            >
-              <AdminGuestFinanceHost />
-            </AdminCollapsibleSection>
-          </Suspense>
+          <StableSection id="admin-finance-guests">
+            <Suspense fallback={<SectionLoadingFallback label={t('canonicalGuestFinanceTitle')} />}>
+              <AdminCollapsibleSection
+                id="canonical_guest_finance"
+                title={t('canonicalGuestFinanceTitle')}
+                subtitle={t('canonicalGuestFinanceHint')}
+                icon={Wallet}
+                defaultOpen
+              >
+                <AdminGuestFinanceHost />
+              </AdminCollapsibleSection>
+            </Suspense>
+          </StableSection>
 
-          <Suspense fallback={<SectionLoadingFallback label={t('adminFinanceCanonicalTitle')} />}>
-            <AdminCollapsibleSection
-              id="canonical_finance"
-              title={t('adminFinanceCanonicalTitle')}
-              subtitle={t('adminFinanceCanonicalSub')}
-              icon={Wallet}
-              defaultOpen={false}
-              forceOpen={Boolean(
-                searchParams.get(ADMIN_FINANCE_PAYMENT_QUERY_KEY) ||
-                searchParams.get(ADMIN_FINANCE_ACCOUNT_QUERY_KEY)
-              )}
-              forceOpenToken={
-                searchParams.get(ADMIN_FINANCE_PAYMENT_QUERY_KEY) ??
-                searchParams.get(ADMIN_FINANCE_ACCOUNT_QUERY_KEY) ??
-                undefined
-              }
-            >
-              <KaspiPaymentsAdmin accountId={currentUserProfile.uid} />
-              <CanonicalFinancePanel
-                adminAccountId={currentUserProfile.uid}
-                accounts={usersList}
-                onRequestConfirm={onRequestConfirm}
-              />
-            </AdminCollapsibleSection>
-          </Suspense>
+          <StableSection id="admin-finance-payments">
+            <Suspense fallback={<SectionLoadingFallback label={t('adminFinanceCanonicalTitle')} />}>
+              <AdminCollapsibleSection
+                id="canonical_finance"
+                title={t('adminFinanceCanonicalTitle')}
+                subtitle={t('adminFinanceCanonicalSub')}
+                icon={Wallet}
+                defaultOpen={false}
+                forceOpen={Boolean(
+                  searchParams.get(ADMIN_FINANCE_PAYMENT_QUERY_KEY) ||
+                  searchParams.get(ADMIN_FINANCE_ACCOUNT_QUERY_KEY)
+                )}
+                forceOpenToken={
+                  searchParams.get(ADMIN_FINANCE_PAYMENT_QUERY_KEY) ??
+                  searchParams.get(ADMIN_FINANCE_ACCOUNT_QUERY_KEY) ??
+                  undefined
+                }
+              >
+                <KaspiPaymentsAdmin accountId={currentUserProfile.uid} />
+                <CanonicalFinancePanel
+                  adminAccountId={currentUserProfile.uid}
+                  accounts={usersList}
+                  onRequestConfirm={onRequestConfirm}
+                />
+              </AdminCollapsibleSection>
+            </Suspense>
+          </StableSection>
 
-          <Suspense fallback={<SectionLoadingFallback label={t('cashFlowTitle')} />}>
-            <AdminCollapsibleSection
-              id="canonical_school_movement"
-              title={t('cashFlowTitle')}
-              subtitle={t('cashFlowSub')}
-              icon={Wallet}
-              defaultOpen
-              forceOpen={Boolean(searchParams.get(ADMIN_FINANCE_MOVEMENT_FOCUS_QUERY_KEY))}
-            >
-              <CanonicalSchoolMovementPanel />
-            </AdminCollapsibleSection>
-          </Suspense>
+          <StableSection id="admin-finance-movement">
+            <Suspense fallback={<SectionLoadingFallback label={t('cashFlowTitle')} />}>
+              <AdminCollapsibleSection
+                id="canonical_school_movement"
+                title={t('cashFlowTitle')}
+                subtitle={t('cashFlowSub')}
+                icon={Wallet}
+                defaultOpen
+                forceOpen={Boolean(searchParams.get(ADMIN_FINANCE_MOVEMENT_FOCUS_QUERY_KEY))}
+              >
+                <CanonicalSchoolMovementPanel />
+              </AdminCollapsibleSection>
+            </Suspense>
+          </StableSection>
         </div>
       )}
 

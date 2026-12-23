@@ -1,3 +1,4 @@
+import '../registerTexts';
 import { LevelUpModal } from '../../../src/features/student-cabinet/components/LevelUpModal';
 import { ReviewModal } from '../../../src/features/student-cabinet/components/ReviewModal';
 import { ConfirmActionModal } from '../../../src/features/student-cabinet/components/ConfirmActionModal';

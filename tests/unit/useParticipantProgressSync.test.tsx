@@ -102,6 +102,17 @@ describe('useParticipantProgressSync account readiness', () => {
     expect(mocks.refreshManaged).toHaveBeenCalledTimes(1);
   });
 
+  it('reports a failed load, so that nobody waits for it any longer', async () => {
+    mocks.profileUid = 'pending-account';
+    mocks.readyUid = 'pending-account';
+    mocks.refreshManaged.mockRejectedValue(new Error('unavailable'));
+    renderHook(() => useParticipantProgressSync());
+    await waitFor(() => expect(useParticipantProgressStore.getState().failed).toBe(true));
+    expect(useParticipantProgressStore.getState().loaded).toBe(false);
+    useParticipantProgressStore.getState().setItems([]);
+    expect(useParticipantProgressStore.getState()).toMatchObject({ loaded: true, failed: false });
+  });
+
   it('retains sign-out cleanup', () => {
     mocks.authUid = null;
     useParticipantProgressStore.getState().setItems([]);

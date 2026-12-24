@@ -25,6 +25,25 @@ export function resolveInitialCabinetProgressParticipantId(
 }
 
 /**
+ * Whether the cabinet still waits for its Participant. Dependents without a self Participant start
+ * unselected: that is the user's choice to make, not an answer on the way.
+ */
+export function isCabinetContentPending(input: {
+  readonly participants: readonly CabinetProgressParticipant[];
+  readonly participantsLoading: boolean;
+  readonly participantsFailed: boolean;
+  readonly progressPending: boolean;
+  readonly selectedParticipantId: string | undefined;
+}): boolean {
+  if (input.participantsFailed) return false;
+  if (input.participantsLoading || input.progressPending) return true;
+  return (
+    !input.selectedParticipantId &&
+    resolveInitialCabinetProgressParticipantId(input.participants) !== undefined
+  );
+}
+
+/**
  * After initialization: keep a still-valid user selection.
  * Invalid id falls back to self when present, otherwise empty.
  * Empty selection is not forced back to self on refetch.

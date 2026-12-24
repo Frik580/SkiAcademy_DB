@@ -65,6 +65,42 @@ describe('stable section', () => {
     expect(element(container).dataset).not.toHaveProperty('heightUnknown');
   });
 
+  it('puts the next sections below the fold when the answer is late, then gives the room back', async () => {
+    const { container, rerender } = render(<Section pending />);
+    vi.spyOn(element(container), 'getBoundingClientRect').mockReturnValue({ top: 200 } as DOMRect);
+    vi.advanceTimersByTime(4_000);
+    expect(element(container).style.minHeight).toBe(`${window.innerHeight - 200}px`);
+    rerender(<Section pending={false} />);
+    await flush();
+    expect(element(container).style.minHeight).toBe('');
+  });
+
+  it('finds the remembered height when it is put on the page after it asked for it', async () => {
+    await visitOnce();
+    width = 0;
+    const { container } = render(<Section pending />);
+    expect(element(container).style.minHeight).toBe('');
+    width = 1000;
+    resized();
+    expect(element(container).style.minHeight).toBe('400px');
+    expect(element(container).dataset).not.toHaveProperty('heightUnknown');
+  });
+
+  it('does not replace the remembered height with an unusual one', async () => {
+    await visitOnce();
+    height = 900;
+    const other = render(
+      <StableSection id="demo" remember={false}>
+        <HoldHeight pending={false} />
+      </StableSection>
+    );
+    resized();
+    vi.advanceTimersByTime(300);
+    other.unmount();
+    const { container } = render(<Section pending />);
+    expect(element(container).style.minHeight).toBe('400px');
+  });
+
   it('reserves the remembered height from the first frame of the next visit', async () => {
     await visitOnce();
     const { container, rerender } = render(<Section pending />);

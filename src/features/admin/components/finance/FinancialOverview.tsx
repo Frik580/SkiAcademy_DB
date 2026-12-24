@@ -85,8 +85,12 @@ export const FinancialOverview: React.FC<FinancialOverviewProps> = ({
             >
               {revenueLabel}
             </span>
-            {revenueReady ? (
-              <span className="type-caption text-[var(--ink-dim)] block">
+            {revenueReady || revenueLoading ? (
+              // While loading, the line only keeps its place.
+              <span
+                className={`type-caption text-[var(--ink-dim)] block ${revenueReady ? '' : 'invisible'}`}
+                aria-hidden={!revenueReady}
+              >
                 {t('adminFinanceOverviewSettled')}:{' '}
                 {formatCanonicalKztForDisplay(settledRevenueKzt ?? 0)}
                 {' · '}

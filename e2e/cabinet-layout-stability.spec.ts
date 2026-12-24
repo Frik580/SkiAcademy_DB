@@ -1,6 +1,6 @@
 import { createRequire } from 'node:module';
 import { test, expect, type Page } from '@playwright/test';
-import { loadRuntimeConfig, signInAccount } from './fixtures';
+import { loadRuntimeConfig, signInAccount, signInStudent } from './fixtures';
 import { ensureFirestore, seedE2ECourse } from './firestore-admin';
 
 const { BookingSchema, timestampFromDate } = createRequire(
@@ -9,7 +9,9 @@ const { BookingSchema, timestampFromDate } = createRequire(
 
 const LAYOUT_SHIFT_LIMIT = 0.1;
 const SCREEN = { width: 1440, height: 900 };
+const TABLET = { width: 768, height: 1024 };
 const at = (iso: string) => timestampFromDate(new Date(iso));
+const layoutBookingIds = Array.from({ length: 6 }, (_, index) => `layout_booking_${index}`);
 const pad = (index: number) => String(index).padStart(2, '0');
 
 /** Read-only finance answers: enough rows to fill the sections the way a working school does. */
@@ -69,12 +71,13 @@ function financeAnswer(input: { scope: string; period?: string; localDate?: stri
 }
 
 /** Callables answer one after another, as cold services do: nothing arrives in the same frame. */
-async function slowCallables(page: Page): Promise<void> {
+async function slowCallables(page: Page, late?: { match: RegExp; ms: number }): Promise<void> {
   let position = 0;
   await page.route(/:5001\/.+\/query\w+$/, async (route) => {
     const request = route.request();
     if (request.method() !== 'POST') return route.continue();
-    const wait = new Promise((done) => setTimeout(done, 300 + (position++ % 8) * 250));
+    const delay = late?.match.test(request.url()) ? late.ms : 300 + (position++ % 8) * 250;
+    const wait = new Promise((done) => setTimeout(done, delay));
     if (request.url().endsWith('/queryAdminFinanceReadModels')) {
       const { data } = request.postDataJSON();
       await wait;
@@ -85,7 +88,19 @@ async function slowCallables(page: Page): Promise<void> {
     }
     const response = await route.fetch().catch(() => undefined);
     await wait;
-    if (response) await route.fulfill({ response }).catch(() => undefined);
+    if (!response) return;
+    if (!request.url().endsWith('/queryParticipantProgressReadModels')) {
+      return route.fulfill({ response }).catch(() => undefined);
+    }
+    // Earned skills add a card to the journey block; one level shows at most five of them.
+    // A reload leaves the previous page's request without a response.
+    const json = await response.json().catch(() => undefined);
+    if (!json) return;
+    for (const item of json.result?.items ?? []) {
+      item.revision = Math.max(1, item.revision);
+      item.skillScores = Object.fromEntries([1, 2, 3, 4, 5].map((index) => [`l1_${index}`, 12]));
+    }
+    await route.fulfill({ response, json }).catch(() => undefined);
   });
 }
 
@@ -157,6 +172,12 @@ async function expectStable(page: Page, path: string, ready: () => Promise<void>
 
 test.use({ viewport: SCREEN });
 
+// These bookings have no payment, so the admin lists of later specs would reject them.
+test.afterAll(async () => {
+  const firestore = ensureFirestore();
+  await Promise.all(layoutBookingIds.map((id) => firestore.doc(`bookings/${id}`).delete()));
+});
+
 test('admin finance keeps its layout while the sections load', async ({ page }) => {
   test.setTimeout(150_000);
   const config = loadRuntimeConfig();
@@ -170,13 +191,58 @@ test('admin finance keeps its layout while the sections load', async ({ page }) 
   });
 });
 
+for (const [name, viewport] of [
+  ['desktop', SCREEN],
+  ['tablet', TABLET],
+] as const) {
+  test(`admin finance keeps its layout when the server is late, ${name}`, async ({ page }) => {
+    test.setTimeout(150_000);
+    const config = loadRuntimeConfig();
+    await recordShifts(page);
+    await signInAccount(page, { email: config.adminEmail, password: config.adminPassword });
+    await page.setViewportSize(viewport);
+    // Later than the four seconds the next sections stay hidden.
+    await slowCallables(page, { match: /queryAdminFinanceReadModels$/, ms: 7_000 });
+    await expectStable(page, '/admin?tab=finance', async () => {
+      await expect(page.getByText('Guest 5')).toBeVisible({ timeout: 45_000 });
+      await expect(page.locator('#canonical_school_movement tbody tr')).toHaveCount(20);
+    });
+  });
+
+  test(`client cabinet keeps its layout while the participant loads, ${name}`, async ({ page }) => {
+    test.setTimeout(240_000);
+    const config = loadRuntimeConfig();
+    const profile = ensureFirestore().doc(`users/${config.studentUid}`);
+    const before = await profile.get();
+    const customTodayTasks = Array.from({ length: 5 }, (_, index) => ({
+      id: `layout_task_${index}`,
+      text: `Layout task ${index}`,
+    }));
+    try {
+      await profile.set({ customTodayTasks }, { merge: true });
+      await recordShifts(page);
+      await signInStudent(page, config);
+      await page.setViewportSize(viewport);
+      await slowCallables(page, {
+        match: /query(ManagedParticipantPicker|ParticipantProgress)ReadModels$/,
+        ms: 5_000,
+      });
+      await expectStable(page, '/cabinet', async () => {
+        await expect(page.getByText('Layout task 4')).toBeVisible({ timeout: 60_000 });
+        await expect(page.locator('#your-journey .journey-skill-card').first()).toBeVisible();
+      });
+    } finally {
+      await profile.set(before.data()!);
+    }
+  });
+}
+
 test('instructor workspace keeps its layout while the sections load', async ({ page }) => {
   test.setTimeout(150_000);
   const config = loadRuntimeConfig();
   const firestore = ensureFirestore();
   const created = at('2026-01-01T00:00:00Z');
-  for (let index = 0; index < 6; index += 1) {
-    const id = `layout_booking_${index}`;
+  for (const [index, id] of layoutBookingIds.entries()) {
     const startsAt = new Date(Date.now() + (index + 40) * 86_400_000);
     await firestore.doc(`bookings/${id}`).set(
       BookingSchema.parse({

@@ -135,14 +135,17 @@ const AdminIssueCenter = lazy(() =>
   }))
 );
 
-const SectionLoadingFallback: React.FC<{ label: string }> = ({ label }) => {
+const SectionLoadingFallback: React.FC<{ label: string; rows?: number }> = ({
+  label,
+  rows = 5,
+}) => {
   useHoldSectionHeight(true);
   return (
     <div className="space-y-3 p-4">
       <div className="flex items-center justify-between pb-2">
         <span className="type-caption uppercase text-[var(--ink-dim)]">{label}</span>
       </div>
-      <TableSkeleton rows={5} cols={5} />
+      <TableSkeleton rows={rows} cols={5} />
     </div>
   );
 };
@@ -333,7 +336,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'finance' && (
         <div className="space-y-6">
           <StableSection id="admin-finance-overview">
-            <Suspense fallback={<SectionLoadingFallback label={t('financialOverview')} />}>
+            <Suspense fallback={<SectionLoadingFallback label={t('financialOverview')} rows={1} />}>
               <AdminFinancialOverviewHost />
             </Suspense>
           </StableSection>

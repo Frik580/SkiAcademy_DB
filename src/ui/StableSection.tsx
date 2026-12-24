@@ -10,6 +10,13 @@ import React, {
 /** A section that answers too slowly must not keep the next ones out of reach. */
 const MAX_HIDDEN_MS = 4_000;
 
+/** From the top of the element to the bottom of the unscrolled screen. */
+const heightToFold = (element: HTMLElement): number =>
+  Math.max(
+    0,
+    Math.round(window.innerHeight - element.getBoundingClientRect().top - window.scrollY)
+  );
+
 const HoldContext = createContext<(() => () => void) | null>(null);
 const storageKey = (id: string) => `carve:section-height:${id}`;
 
@@ -50,34 +57,56 @@ export const HoldHeight: React.FC<{ pending: boolean }> = ({ pending }) => {
  * A page section that does not push the next ones around while it loads: it keeps the height it had
  * the last time. On the very first visit that height is unknown, so the sections after it (see
  * `.stable-section` in index.css) appear together with its content instead of being moved by it.
+ * After `maxHiddenMs` they appear anyway, below the fold: a late answer does not move what is read.
  * With `firstHeight` nothing is hidden: the first visit reserves that height instead.
+ * `remember={false}` leaves the saved height alone while the section shows something unusual.
  */
 export const StableSection: React.FC<{
   id: string;
   firstHeight?: number;
+  maxHiddenMs?: number;
+  remember?: boolean;
+  className?: string;
   children: React.ReactNode;
-}> = ({ id, firstHeight, children }) => {
+}> = ({
+  id,
+  firstHeight,
+  maxHiddenMs = MAX_HIDDEN_MS,
+  remember = true,
+  className = '',
+  children,
+}) => {
   const ref = useRef<HTMLDivElement>(null);
   const holds = useRef(0);
   const hiddenLimit = useRef<ReturnType<typeof setTimeout>>();
   const settled = useRef<{ width: number; height: number }>();
+  const reservedWidth = useRef<number>();
+  const late = useRef(false);
 
   const reserve = useCallback(() => {
     const element = ref.current;
     if (!element || holds.current === 0) return;
     const width = element.offsetWidth;
+    reservedWidth.current = width;
     const height =
       settled.current?.width === width
         ? settled.current.height
         : (readHeight(id, width) ?? firstHeight);
     if (height !== undefined) {
+      clearTimeout(hiddenLimit.current);
+      delete element.dataset.heightUnknown;
       element.style.minHeight = `${height}px`;
       return;
     }
+    if (late.current) return;
     element.dataset.heightUnknown = '';
     clearTimeout(hiddenLimit.current);
-    hiddenLimit.current = setTimeout(() => delete element.dataset.heightUnknown, MAX_HIDDEN_MS);
-  }, [id, firstHeight]);
+    hiddenLimit.current = setTimeout(() => {
+      late.current = true;
+      element.style.minHeight = `${heightToFold(element)}px`;
+      delete element.dataset.heightUnknown;
+    }, maxHiddenMs);
+  }, [id, firstHeight, maxHiddenMs]);
 
   const hold = useCallback(() => {
     holds.current += 1;
@@ -103,10 +132,15 @@ export const StableSection: React.FC<{
     if (!element || typeof ResizeObserver === 'undefined') return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
-      if (holds.current > 0) return;
+      if (holds.current > 0) {
+        // A section can be put on the page, or the page resized, after it asked for its height.
+        if (element.offsetWidth !== reservedWidth.current) reserve();
+        return;
+      }
       const size = { width: element.offsetWidth, height: element.offsetHeight };
       settled.current = size;
       clearTimeout(timer);
+      if (!remember) return;
       timer = setTimeout(() => writeHeight(id, size.width, size.height), 300);
     });
     observer.observe(element);
@@ -114,11 +148,11 @@ export const StableSection: React.FC<{
       clearTimeout(timer);
       observer.disconnect();
     };
-  }, [id]);
+  }, [id, remember, reserve]);
 
   return (
     <HoldContext.Provider value={hold}>
-      <div ref={ref} className="stable-section">
+      <div ref={ref} className={`stable-section ${className}`.trim()}>
         {children}
       </div>
     </HoldContext.Provider>

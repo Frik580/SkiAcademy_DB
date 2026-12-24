@@ -750,6 +750,18 @@
     visibility: hidden;
   }
 
+  /* Lies over the hidden section around it, so it neither takes nor leaves any room. */
+  .stable-section-loading {
+    display: none;
+    position: absolute;
+    inset-inline: 0;
+    visibility: visible;
+  }
+
+  .stable-section[data-height-unknown] ~ .stable-section > .stable-section-loading {
+    display: block;
+  }
+
   .ui-footer {
     background-color: rgba(0, 0, 0, 0.95);
     border-top: 1px solid var(--border);

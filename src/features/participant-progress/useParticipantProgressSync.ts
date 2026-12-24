@@ -43,8 +43,11 @@ export function useParticipantProgressSync() {
     // email verification is pending). Never request managed progress for an
     // absent profile or one belonging to a previous signed-in principal.
     if (profileAccountId !== accountId || canonicalReadyAccountId !== accountId) return;
+    const { syncGeneration } = useParticipantProgressStore.getState();
     void refreshManagedParticipantProgress().catch((error) => {
       logger.warn('Failed to load managed participant progress', error);
+      const store = useParticipantProgressStore.getState();
+      if (store.syncGeneration === syncGeneration) store.setFailed();
     });
   }, [accountId, profileAccountId, canonicalReadyAccountId, isCabinetOrHome]);
 

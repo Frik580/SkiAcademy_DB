@@ -58,6 +58,10 @@ import {
 } from '../../../participant-progress';
 import { applyParticipantTodayChecklistToProfile } from '../../participantTodayChecklist';
 import { useCabinetProgressParticipantSelection } from '../../useCabinetProgressParticipantSelection';
+import {
+  isCabinetContentPending,
+  resolveInitialCabinetProgressParticipantId,
+} from '../../cabinetProgressParticipantSelection';
 import { useCoachParticipantProgress } from '../../useCoachParticipantProgress';
 import {
   filterCabinetCourseDaysForParticipant,
@@ -277,6 +281,7 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
     [props]
   );
   const progressById = useParticipantProgressStore((state) => state.byId);
+  const progressPending = useParticipantProgressStore((state) => !state.loaded && !state.failed);
   const coachProgress = useCoachParticipantProgress(
     selectedProgressParticipantId,
     (activeTab === 'coach' || activeTab === 'instructors') && coachNavigation.view === 'comments'
@@ -594,6 +599,17 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
         {activeTab === 'home' && (
           <StudentCabinetHome
             {...ctx}
+            contentPending={isCabinetContentPending({
+              participants,
+              participantsLoading,
+              participantsFailed: Boolean(participantsError),
+              progressPending,
+              selectedParticipantId: selectedProgressParticipantId,
+            })}
+            isInitialParticipant={
+              selectedProgressParticipantId ===
+              resolveInitialCabinetProgressParticipantId(participants)
+            }
             nextSessionItems={props.accountSessionItems ?? props.sessionItems ?? []}
           />
         )}

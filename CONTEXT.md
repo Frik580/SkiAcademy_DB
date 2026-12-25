@@ -702,7 +702,7 @@ Canonical Booking owns lifecycle, not progress/presentation/feedback/reviews dat
 
 ## Canonical Test Sessions (retired by ADR-0012)
 
-**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED`, and the Admin UI has no Testing section (source ready, deployment tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). `dataScope: "live"` stays in documents and keys. The rest of this section is history.
+**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED`, and the Admin UI has no Testing section (on Staging since 2026-12-26, not in Production; tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). `dataScope: "live"` stays in documents and keys. The rest of this section is history.
 
 T42 keeps one Firebase project (`ski-school-8f3ca`) and isolates test work with a server-authoritative `dataScope` of `live` or `test`. TEST transactional records also require `testSessionId`. There is no global `TEST_MODE`. Live users continue to create LIVE data while a Test Session is active. Test identity uses persistent dedicated Auth accounts and canonical test Accounts/Participants, not disposable Auth users and not real customers.
 

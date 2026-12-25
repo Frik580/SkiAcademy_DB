@@ -8,7 +8,7 @@ supersedes: ADR-0010
 
 Accepted by the owner on 2026-12-25. Supersedes
 [ADR-0010](0010-canonical-test-sessions-and-live-test-data-isolation.md). Implementation is staged
-and not finished: the server refusal and the Admin UI removal are on Staging since 2026-12-26 but not in Production; the
+and not finished: the server refusal and the Admin UI removal are in Production since 2026-12-26; the
 remaining TEST code, Rules, indexes and data still exist. Evidence, plan and status are in
 [CA-ARCH-01](../architecture/ca-arch-01-test-sessions-retirement.md).
 

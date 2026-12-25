@@ -66,12 +66,11 @@ describe('canonicalReadModelClient', () => {
     callFunctionMock.mockReset();
     __resetCanonicalReadInFlightRegistryForTests();
   });
-  it('loads history pages lazily, preserves scope/cursor, and repeats transport after completion', async () => {
+  it('loads history pages lazily, preserves cursor, and repeats transport after completion', async () => {
     const request = {
       scope: 'instructor' as const,
       participantId: 'history_person' as never,
       cursor: 'page_cursor',
-      requestedTestSessionId: 'test_history' as never,
     };
     const response = {
       scope: 'instructor',
@@ -362,30 +361,6 @@ describe('canonicalReadModelClient', () => {
       })
     );
     expect(callFunctionMock.mock.calls[0]?.[1]).not.toHaveProperty('requestedTestSessionId');
-  });
-
-  it('keeps an explicit TestSession on the lesson booking read key', async () => {
-    callFunctionMock.mockResolvedValueOnce({
-      scope: 'account_hot',
-      items: [],
-      hasMore: false,
-    });
-
-    await queryLessonBookingReadModels({
-      scope: 'account_hot',
-      requestedTestSessionId: 'test_read_scope_01' as never,
-    });
-
-    expect(callFunctionMock).toHaveBeenCalledWith(
-      QUERY_LESSON_BOOKING_READ_MODELS_CALLABLE,
-      {
-        scope: 'account_hot',
-        requestedTestSessionId: 'test_read_scope_01',
-      },
-      expect.objectContaining({
-        idempotencyKey: expect.stringMatching(/:rs:test_read_scope_01$/),
-      })
-    );
   });
 
   it('omits cursor from first account_history transport payload', async () => {

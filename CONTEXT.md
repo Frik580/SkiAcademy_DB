@@ -591,7 +591,7 @@ The canonical rewrite's architecture ADRs are accepted:
 10. [ADR-0010: Canonical Test Sessions and Live/Test Data Isolation](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md) — superseded by ADR-0012
 11. [ADR-0012: Separate Production and Staging Environments](docs/adr/0012-separate-production-and-staging-environments.md)
 
-ADR-0007 supersedes the earlier guest rule that an Administrator confirms pending guest requests independently of payment. Compatibility/Cutover and legacy Participant migration are not separate ADRs under the completed canonical rewrite. ADR-0010 is **accepted architecture** for Test Sessions; it is **not implemented**. Do not treat `dataScope`, TestSession, or test actors as present in production.
+ADR-0007 supersedes the earlier guest rule that an Administrator confirms pending guest requests independently of payment. Compatibility/Cutover and legacy Participant migration are not separate ADRs under the completed canonical rewrite. ADR-0010 is **superseded by ADR-0012**: Test Sessions are being retired, see [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md). Production still holds one TEST session and two Test Actors until step A3.
 
 Explicitly deferred by ADR-0007 and not current supported policy:
 
@@ -698,17 +698,17 @@ T32.9A.9A — PASS / CLOSED (F1 / F2 / F3 / F4 / final integration smoke)
 
 **T32.9R optimization track (parallel; strategic decision unchanged).** **R1 is DEFERRED / BLOCKED** and **R2 is DEFERRED**; neither is promoted to NEXT and no new R-ticket is created. Remaining implemented optimization items are deploy/runtime verified first, then production Firestore / Functions usage is re-measured, and only then is the next optimization chosen from measured cost. Details: [T32_CANONICAL_ADMIN_AUDIT.md](docs/T32_CANONICAL_ADMIN_AUDIT.md).
 
-Canonical Booking owns lifecycle, not progress/presentation/feedback/reviews data by default. Chat/Homework currently stored at `bookings/{threadId}/messages` must not be deleted with legacy Booking parents without an approved 9P policy. This does not reopen accepted domain or security decisions. A full empty-database reset remains nonproduction architectural rehearsal only. Future live-project testing uses Test Sessions ([ADR-0010](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md)), which are approved and not yet implemented.
+Canonical Booking owns lifecycle, not progress/presentation/feedback/reviews data by default. Chat/Homework currently stored at `bookings/{threadId}/messages` must not be deleted with legacy Booking parents without an approved 9P policy. This does not reopen accepted domain or security decisions. A full empty-database reset remains nonproduction architectural rehearsal only. Testing runs in `ski-school-staging` or emulators ([ADR-0012](docs/adr/0012-separate-production-and-staging-environments.md)).
 
 ## Canonical Test Sessions (retired by ADR-0012)
 
-**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED` (source ready, deployment tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). `dataScope: "live"` stays in documents and keys. The rest of this section is history.
+**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED`, and the Admin UI has no Testing section (source ready, deployment tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). `dataScope: "live"` stays in documents and keys. The rest of this section is history.
 
 T42 keeps one Firebase project (`ski-school-8f3ca`) and isolates test work with a server-authoritative `dataScope` of `live` or `test`. TEST transactional records also require `testSessionId`. There is no global `TEST_MODE`. Live users continue to create LIVE data while a Test Session is active. Test identity uses persistent dedicated Auth accounts and canonical test Accounts/Participants, not disposable Auth users and not real customers.
 
 T42 v1 covers authenticated Owner/Admin, Test Student, Test Parent, and Test Instructor. TEST guest flows are **T43**. Same canonical collections; no parallel `test_*` domain mirrors. LIVE Course capacity and LIVE Instructor occupancy must not change because of test work. Scope belongs in uniqueness/idempotency keys. LIVE Wallets, live Starter Credit, live progress, live reviews, and live homework must not be affected by TEST operations.
 
-T42B-1 source plumbing is implemented, but Test Sessions cannot be created or used in production yet. No production Test Actor registry, `dataScope` migration, Rules, indexes, or scoped aggregate writes exist. Owner correction: Account `F5mwFT8KvAOkYHxlElpagT1yftr1` (`ksusha@test.ru`) is the approved future persistent Test Parent; email is never classification authority and no migration has run. Full invariants: [ADR-0010](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md). Status: [T42_CANONICAL_TEST_SESSIONS.md](docs/T42_CANONICAL_TEST_SESSIONS.md).
+As recorded at T42B-1: source plumbing is implemented, but Test Sessions cannot be created or used in production yet. No production Test Actor registry, `dataScope` migration, Rules, indexes, or scoped aggregate writes exist. Owner correction: Account `F5mwFT8KvAOkYHxlElpagT1yftr1` (`ksusha@test.ru`) is the approved future persistent Test Parent; email is never classification authority and no migration has run. Full invariants: [ADR-0010](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md). Status: [T42_CANONICAL_TEST_SESSIONS.md](docs/T42_CANONICAL_TEST_SESSIONS.md).
 
 ## Clean-rewrite and cutover risks
 

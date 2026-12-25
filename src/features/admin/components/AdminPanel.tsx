@@ -104,11 +104,6 @@ const OutboxDeadLetterSection = lazy(() =>
     default: m.OutboxDeadLetterSection,
   }))
 );
-const AdminTestingPanel = lazy(() =>
-  import('../testing').then((m) => ({
-    default: m.AdminTestingPanel,
-  }))
-);
 const AdminProductSettings = lazy(() =>
   import('./settings').then((m) => ({
     default: m.AdminProductSettings,
@@ -533,10 +528,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               achievementsConfig={achievementsConfig}
               onUpdateAchievementsConfig={onUpdateAchievementsConfig}
             />
-          </Suspense>
-
-          <Suspense fallback={<SectionLoadingFallback label={t('adminTestingTitle')} />}>
-            <AdminTestingPanel />
           </Suspense>
 
           <Suspense fallback={<SectionLoadingFallback label={t('errorLogsTitle')} />}>

@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import { ADMIN_TEST_SESSION_QUERY_KEY } from '../admin/adminNavigation';
 import {
   AggregateRevisionSchema,
   IdempotencyKeySchema,
@@ -24,8 +22,6 @@ type HistoryItem = {
   reason?: string;
 };
 export function KaspiPaymentsAdmin({ accountId }: { accountId: string }) {
-  const [searchParams] = useSearchParams();
-  const testRequested = Boolean(searchParams.get(ADMIN_TEST_SESSION_QUERY_KEY));
   const { t, formatKzt, language } = useKaspiTranslations();
   const [status, setStatus] = useState('payment_claimed');
   const [page, setPage] = useState<KaspiPage<KaspiPaymentRequest>>({ items: [], hasMore: false });
@@ -44,10 +40,6 @@ export function KaspiPaymentsAdmin({ accountId }: { accountId: string }) {
   const selected = page.items.find((item) => item.requestId === selectedId);
   const refresh = useCallback(
     async (cursor?: string) => {
-      if (testRequested) {
-        setPage({ items: [], hasMore: false });
-        return;
-      }
       const result = await queryKaspi<KaspiPage<KaspiPaymentRequest>>({
         scope: 'admin',
         ...(status ? { status } : {}),
@@ -57,7 +49,7 @@ export function KaspiPaymentsAdmin({ accountId }: { accountId: string }) {
         cursor ? { ...result, items: [...previous.items, ...result.items] } : result
       );
     },
-    [status, testRequested]
+    [status]
   );
   useEffect(() => {
     setError(false);
@@ -74,7 +66,7 @@ export function KaspiPaymentsAdmin({ accountId }: { accountId: string }) {
     );
   }
   async function confirm() {
-    if (testRequested || !pending || !selected || lock.current) return;
+    if (!pending || !selected || lock.current) return;
     lock.current = true;
     setBusy(true);
     setError(false);
@@ -143,7 +135,6 @@ export function KaspiPaymentsAdmin({ accountId }: { accountId: string }) {
       setError(true);
     }
   }
-  if (testRequested) return <p>{t('kaspiTestUnavailable')}</p>;
   return (
     <section
       className="space-y-4 border border-[var(--border)] p-4 text-[var(--ink)]"

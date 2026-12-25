@@ -1,4 +1,5 @@
 import React from 'react';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { AdminRoute } from '../../features/shell';
 import { useLanguage } from '../../app/providers/LanguageContext';
 import { useInstructorFilters } from '../../hooks/useInstructorFilters';
@@ -12,6 +13,7 @@ const AdminPanel = React.lazy(loadAdminPanel);
 
 /** Connects the admin screen to its feature actions and domain state. */
 export const AdminRouteContainer: React.FC = () => {
+  const [searchParams] = useSearchParams();
   const { language } = useLanguage();
   const userProfile = useProfileStore((state) => state.userProfile);
   const usersList = useProfileStore((state) => state.usersList);
@@ -28,6 +30,10 @@ export const AdminRouteContainer: React.FC = () => {
   const handleUpdateAchievementsConfig = useSettingsStore(
     (state) => state.handleUpdateAchievementsConfig
   );
+
+  // Links of the retired Test Sessions (ADR-0012). Nothing else in them is kept: a TEST
+  // account or payment must not open in LIVE finance, so this runs before any admin read.
+  if (searchParams.has('testSession')) return <Navigate to="/admin?tab=system" replace />;
 
   return (
     <AdminRoute userProfile={userProfile}>

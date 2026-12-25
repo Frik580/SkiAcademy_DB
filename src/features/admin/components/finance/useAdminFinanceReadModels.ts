@@ -11,7 +11,6 @@ import type {
 import type {
   AdminFinancialOverviewPeriod,
   AdminFinancialOverviewReadModel,
-  TestSessionId,
 } from '@ski-academy/shared-domain';
 
 export type AdminFinanceReadErrorCode = 'permission-denied' | 'read-failed';
@@ -51,11 +50,9 @@ export function mergeAdminPaymentEventPage(
 export function useAdminWalletReadModel(
   accountId: AdminFinanceAccountId | undefined,
   options?: {
-    readonly requestedTestSessionId?: TestSessionId;
     readonly viewerAccountId?: string;
   }
 ) {
-  const requestedTestSessionId = options?.requestedTestSessionId;
   const viewerAccountId = options?.viewerAccountId;
   const generationRef = useRef(0);
   const [state, setState] = useState<ReadState<AdminWalletView>>({
@@ -80,7 +77,6 @@ export function useAdminWalletReadModel(
           scope: 'admin_wallet',
           accountId,
           ...(cursor ? { cursor } : {}),
-          ...(requestedTestSessionId ? { requestedTestSessionId } : {}),
         });
         if (generationRef.current !== generation || result.scope !== 'admin_wallet') return;
         setState((current) => ({
@@ -98,7 +94,7 @@ export function useAdminWalletReadModel(
         }));
       }
     },
-    [accountId, requestedTestSessionId, viewerAccountId]
+    [accountId, viewerAccountId]
   );
 
   useEffect(() => {
@@ -125,11 +121,9 @@ export function useAdminWalletReadModel(
 export function useAdminPaymentReadModel(
   paymentId: AdminFinancePaymentId | undefined,
   options?: {
-    readonly requestedTestSessionId?: TestSessionId;
     readonly viewerAccountId?: string;
   }
 ) {
-  const requestedTestSessionId = options?.requestedTestSessionId;
   const viewerAccountId = options?.viewerAccountId;
   const generationRef = useRef(0);
   const [state, setState] = useState<ReadState<AdminPaymentView>>({
@@ -154,7 +148,6 @@ export function useAdminPaymentReadModel(
           scope: 'admin_payment_detail',
           paymentId,
           ...(cursor ? { cursor } : {}),
-          ...(requestedTestSessionId ? { requestedTestSessionId } : {}),
         });
         if (generationRef.current !== generation || result.scope !== 'admin_payment_detail') return;
         setState((current) => ({
@@ -175,7 +168,7 @@ export function useAdminPaymentReadModel(
         }));
       }
     },
-    [paymentId, requestedTestSessionId, viewerAccountId]
+    [paymentId, viewerAccountId]
   );
 
   useEffect(() => {

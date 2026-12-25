@@ -5,13 +5,11 @@ import {
   ADMIN_COURSE_ENROLLMENT_QUERY_KEY,
   ADMIN_COURSE_ENROLLMENT_VIEW_QUERY_KEY,
   ADMIN_TAB_IDS,
-  ADMIN_TEST_SESSION_QUERY_KEY,
   DEFAULT_ADMIN_TAB,
   adminClientAccountSearchParams,
   adminCourseEnrollmentSearchParams,
   adminTabSearchParams,
   isAdminTabId,
-  parseAdminRequestedTestSessionId,
   parseAdminTabId,
 } from '../../src/features/admin/adminNavigation';
 
@@ -29,58 +27,13 @@ describe('adminNavigation', () => {
     expect(parseAdminTabId('unknown')).toBe('operations');
   });
 
-  it('preserves selected Admin TestSession passively across every top-level tab', () => {
-    const current = new URLSearchParams(
-      `tab=system&${ADMIN_TEST_SESSION_QUERY_KEY}=test_finance_ctx_a&account=account_open_01`
+  it('keeps unrelated parameters when the tab changes', () => {
+    const next = adminTabSearchParams(
+      new URLSearchParams('tab=system&account=account_open_01'),
+      'finance'
     );
-    const visited = ADMIN_TAB_IDS.reduce(
-      (params, tab) => adminTabSearchParams(params, tab),
-      current
-    );
-
-    expect(visited.get('tab')).toBe('system');
-    expect(visited.get(ADMIN_TEST_SESSION_QUERY_KEY)).toBe('test_finance_ctx_a');
-    expect(visited.get('account')).toBe('account_open_01');
-  });
-
-  it('preserves session A through People and Operations before returning to Testing', () => {
-    const testing = new URLSearchParams(
-      `tab=system&${ADMIN_TEST_SESSION_QUERY_KEY}=test_session_a&unrelated=keep-me`
-    );
-    const people = adminTabSearchParams(testing, 'people');
-    const lessonsAndPlanner = adminTabSearchParams(people, 'operations');
-    const backToTesting = adminTabSearchParams(lessonsAndPlanner, 'system');
-
-    expect(people.get(ADMIN_TEST_SESSION_QUERY_KEY)).toBe('test_session_a');
-    expect(lessonsAndPlanner.get(ADMIN_TEST_SESSION_QUERY_KEY)).toBe('test_session_a');
-    expect(backToTesting.get(ADMIN_TEST_SESSION_QUERY_KEY)).toBe('test_session_a');
-    expect(backToTesting.get('unrelated')).toBe('keep-me');
-  });
-
-  it('preserves only the latest selected TestSession during route reconstruction', () => {
-    const sessionA = new URLSearchParams('tab=system&testSession=test_session_a');
-    const sessionB = new URLSearchParams(sessionA);
-    sessionB.set(ADMIN_TEST_SESSION_QUERY_KEY, 'test_session_b');
-
-    const finance = adminTabSearchParams(sessionB, 'finance');
-    const people = adminTabSearchParams(finance, 'people');
-
-    expect(people.getAll(ADMIN_TEST_SESSION_QUERY_KEY)).toEqual(['test_session_b']);
-  });
-
-  it('does not recreate Test context after explicit exit removed it', () => {
-    const afterExit = new URLSearchParams('tab=system&unrelated=keep-me');
-    const people = adminTabSearchParams(afterExit, 'people');
-    const backToTesting = adminTabSearchParams(people, 'system');
-
-    expect(backToTesting.has(ADMIN_TEST_SESSION_QUERY_KEY)).toBe(false);
-    expect(backToTesting.get('unrelated')).toBe('keep-me');
-  });
-
-  it('ignores a missing or malformed Admin Test context', () => {
-    expect(parseAdminRequestedTestSessionId(null)).toBeUndefined();
-    expect(parseAdminRequestedTestSessionId('live')).toBeUndefined();
-    expect(parseAdminRequestedTestSessionId('test_finance_ctx_a')).toBe('test_finance_ctx_a');
+    expect(next.get('tab')).toBe('finance');
+    expect(next.get('account')).toBe('account_open_01');
   });
 
   it('deep-links People → Clients with canonical clientAccount', () => {

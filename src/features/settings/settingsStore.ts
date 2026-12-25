@@ -5,13 +5,6 @@ import { DEFAULT_NOTIFICATION_RETENTION_DAYS } from '../../domain/notifications'
 import { DEFAULT_SKILL_CONFIG, SkillConfig } from '../../domain/achievements';
 import { notify, t } from '../../store/storeContext';
 import {
-  saveAchievementsConfig,
-  saveFiltersEnabled,
-  saveNotificationRetentionDays,
-  saveSkillConfig,
-  saveStudentDashboardLayout,
-} from './settingsService';
-import {
   DEFAULT_STUDENT_DASHBOARD_LAYOUT,
   normalizeStudentDashboardLayout,
   type StudentDashboardLayout,
@@ -30,6 +23,9 @@ export type SecondarySettingRead = {
   status: 'loading' | 'ready' | 'refreshing' | 'empty' | 'error';
   confirmed: boolean;
 };
+
+/** Only administrators write settings. */
+const loadSettingsService = () => import('./settingsService');
 
 const initialRead: SecondarySettingRead = { status: 'loading', confirmed: false };
 
@@ -99,6 +95,7 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
       config !== undefined
     ),
   handleUpdateStudentDashboardLayout: async (config) => {
+    const { saveStudentDashboardLayout } = await loadSettingsService();
     const studentDashboardLayout = await saveStudentDashboardLayout(config);
     set({ studentDashboardLayout });
   },
@@ -115,20 +112,24 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
     get().receiveSecondarySetting('achievementsConfig', config, true),
 
   handleToggleFilters: async (enabled) => {
+    const { saveFiltersEnabled } = await loadSettingsService();
     await saveFiltersEnabled(enabled);
     set({ filtersEnabled: enabled });
   },
   handleSetNotificationRetentionDays: async (days) => {
+    const { saveNotificationRetentionDays } = await loadSettingsService();
     const notificationRetentionDays = await saveNotificationRetentionDays(days);
     set({ notificationRetentionDays });
     notify('info', t('notificationRetentionUpdated'), t('notificationRetentionUpdatedDesc'));
   },
   handleUpdateSkillConfig: async (skillConfig) => {
+    const { saveSkillConfig } = await loadSettingsService();
     await saveSkillConfig(skillConfig);
     set({ skillConfig });
     notify('info', t('skillTableUpdated'), t('skillTableUpdatedDesc'));
   },
   handleUpdateAchievementsConfig: async (config) => {
+    const { saveAchievementsConfig } = await loadSettingsService();
     const achievementsConfig = await saveAchievementsConfig(config);
     set({ achievementsConfig });
     notify('info', t('achievementsSaved'), t('achievementsSavedDesc'));

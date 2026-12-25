@@ -12,6 +12,7 @@
     "build:staging": "tsc && vite build --mode staging",
     "build:prod": "tsc && vite build --mode production",
     "build:analyze": "npm run build && node scripts/report-bundle-size.mjs",
+    "check:initial-load": "node scripts/checkInitialLoad.mjs",
     "lint": "tsc --noEmit && eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

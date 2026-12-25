@@ -745,6 +745,11 @@
     }
   }
 
+  /* The height of a loading section is not known yet: show the next ones when it is. */
+  .stable-section[data-height-unknown] ~ .stable-section {
+    visibility: hidden;
+  }
+
   .ui-footer {
     background-color: rgba(0, 0, 0, 0.95);
     border-top: 1px solid var(--border);

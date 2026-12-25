@@ -3,6 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { UserProfile } from '../../src/types';
+import { translations } from '../../src/lib/i18n/translations';
 import type { AppRoutesProps } from '../../src/app/routes/routeTypes';
 let AppRoutes: typeof import('../../src/app/routes/AppRoutes').AppRoutes;
 let AppShell: typeof import('../../src/app/AppShell').AppShell;
@@ -39,6 +40,7 @@ vi.mock('../../src/features/auth/authStore', () => ({
   useAuthStore: (select: (value: typeof state.auth) => unknown) => select(state.auth),
 }));
 vi.mock('../../src/features/profile/profileStore', () => ({
+  loadTodayChecklistRules: () => Promise.resolve({}),
   useProfileStore: (select: (value: Record<string, unknown>) => unknown) =>
     select({
       ...state.profile,
@@ -164,7 +166,8 @@ vi.mock('../../src/features/bookings', () => ({
 }));
 vi.mock('../../src/features/participant-progress', () => ({
   useParticipantProgressStore: () => ({}),
-  overlaySelfParticipantProgress: (profile: UserProfile) => profile,
+  applyParticipantProgressToProfile: (profile: UserProfile) => profile,
+  emptyParticipantProgressView: () => undefined,
 }));
 vi.mock('../../src/app/components/Navbar', () => ({
   Navbar: () => {
@@ -226,6 +229,9 @@ beforeEach(async () => {
   state.codeReady = new Promise<void>((resolve) => {
     state.releaseCode = resolve;
   });
+  // A fresh module graph starts without the dictionaries of tests/setup.ts.
+  const { registerUiTranslations } = await import('../../src/lib/i18n/uiTranslations');
+  registerUiTranslations('en', 'all', translations.en);
   AppRoutes = (await import('../../src/app/routes/AppRoutes')).AppRoutes;
   AppShell = (await import('../../src/app/AppShell')).AppShell;
   state.auth.authLoading = true;

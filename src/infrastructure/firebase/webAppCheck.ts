@@ -1,5 +1,10 @@
 import type { FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
+import {
+  getToken,
+  initializeAppCheck,
+  ReCaptchaEnterpriseProvider,
+  type AppCheck,
+} from 'firebase/app-check';
 import {
   isFirebaseLoopbackHost,
   PRODUCTION_FIREBASE_PROJECT_ID,
@@ -7,6 +12,7 @@ import {
 } from './firebaseEnvironmentGuard';
 
 const initializedApps = new WeakSet<FirebaseApp>();
+let activeAppCheck: AppCheck | undefined;
 const TOKEN_TIMEOUT_MS = 5_000;
 type EnterpriseToken = { token: string; expireTimeMillis: number; issuedAtTimeMillis: number };
 
@@ -81,11 +87,24 @@ export function initializeWebAppCheck(app: FirebaseApp): void {
 
   initializedApps.add(app);
   try {
-    initializeAppCheck(app, {
+    activeAppCheck = initializeAppCheck(app, {
       provider: new BoundedEnterpriseProvider(key),
       isTokenAutoRefreshEnabled: true,
     });
   } catch {
     console.warn('App Check initialization failed.');
+  }
+}
+
+/**
+ * The token for requests made without a Firebase SDK. Like the SDK, a request is still sent when no
+ * token could be obtained: the server decides, enforcement is never bypassed here.
+ */
+export async function getWebAppCheckToken(): Promise<string | undefined> {
+  if (!activeAppCheck) return undefined;
+  try {
+    return (await getToken(activeAppCheck)).token;
+  } catch {
+    return undefined;
   }
 }

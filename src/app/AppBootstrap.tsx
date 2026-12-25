@@ -2,11 +2,10 @@ import React, { useEffect } from 'react';
 import { useLanguage } from '../app/providers/LanguageContext';
 import { useNotifications } from '../features/notifications';
 import { setStoreContext } from '../store/storeContext';
-import { useStoreSync } from '../store/useStoreSync';
+import { StoreSyncHost } from '../store/StoreSyncHost';
 import { registerFirestoreErrorListener } from '../infrastructure/firebase';
 import { logger } from '../shared';
 import { useUiStore } from '../features/shell';
-import { useAchievementsSync } from '../features/profile/runtime';
 
 export interface AppBootstrapProps {
   children: React.ReactNode;
@@ -30,10 +29,6 @@ export const AppBootstrap: React.FC<AppBootstrapProps> = ({ children }) => {
     });
   }, [addNotification, t, language]);
 
-  // Synchronize all Zustand stores with Firebase Firestore realtime listeners
-  useStoreSync();
-  useAchievementsSync();
-
   const setDbStatusWarning = useUiStore((s) => s.setDbStatusWarning);
 
   // Global Firestore Safe Fallback Listener
@@ -46,5 +41,10 @@ export const AppBootstrap: React.FC<AppBootstrapProps> = ({ children }) => {
     });
   }, [t, setDbStatusWarning]);
 
-  return <>{children}</>;
+  return (
+    <>
+      <StoreSyncHost />
+      {children}
+    </>
+  );
 };

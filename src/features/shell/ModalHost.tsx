@@ -1,11 +1,10 @@
-import { retryCourseCatalog } from '../course-enrollments/useCourseEnrollmentReadSync';
+import { retryCourseCatalog } from '../course-enrollments/retryCourseCatalog';
 import React from 'react';
 import { useLanguage, translateCourse } from '../../app/providers/LanguageContext';
 import { useUiStore } from './uiStore';
 import { useProfileStore } from '../profile/profileStore';
 import { useBookingsStore } from '../bookings/bookingsStore';
 import { useCoursesStore } from '../courses/coursesStore';
-import { useCourseActions } from '../courses/useCourseActions';
 import {
   lookupCourseCatalogOperational,
   selectCourseEnrollmentItems,
@@ -16,9 +15,7 @@ import {
   useCourseEnrollmentStore,
 } from '../course-enrollments';
 import { useCabinetProgressParticipantSelectionStore } from '../student-cabinet/cabinetProgressParticipantSelectionStore';
-import { NotificationsPanel } from '../notifications/NotificationsPanel';
 import { LazyLoad } from '../../ui/LazyLoad';
-import { loadMoreCanonicalInstructorReviews } from '../reviews';
 import { usePublicHomeCourseDetails } from '../public-home';
 import { logger } from '../../shared';
 
@@ -30,9 +27,14 @@ const BookingModal = React.lazy(() =>
     default: BookingModal,
   }))
 );
-const CourseEnrollmentModal = React.lazy(() =>
-  import('../courses/components/CourseEnrollmentModal').then(({ CourseEnrollmentModal }) => ({
-    default: CourseEnrollmentModal,
+const CourseEnrollmentHost = React.lazy(() =>
+  import('../courses/components/CourseEnrollmentHost').then(({ CourseEnrollmentHost }) => ({
+    default: CourseEnrollmentHost,
+  }))
+);
+const NotificationsPanel = React.lazy(() =>
+  import('../notifications/NotificationsPanel').then(({ NotificationsPanel }) => ({
+    default: NotificationsPanel,
   }))
 );
 const CourseDetailsModal = React.lazy(() =>
@@ -62,7 +64,6 @@ export const ModalHost: React.FC = () => {
 
   const catalogStatus = useCourseEnrollmentStore((state) => state.catalogStatus);
   const courses = useCoursesStore((s) => s.courses);
-  const { handleBookCourse } = useCourseActions();
 
   const isAuthModalOpen = useUiStore((s) => s.isAuthModalOpen);
   const setIsAuthModalOpen = useUiStore((s) => s.setIsAuthModalOpen);
@@ -70,6 +71,11 @@ export const ModalHost: React.FC = () => {
   React.useEffect(() => {
     if (isAuthModalOpen) setHasOpenedAuthModal(true);
   }, [isAuthModalOpen]);
+  const isNotifHistoryOpen = useUiStore((s) => s.isNotifHistoryOpen);
+  const [hasOpenedNotifications, setHasOpenedNotifications] = React.useState(false);
+  React.useEffect(() => {
+    if (isNotifHistoryOpen) setHasOpenedNotifications(true);
+  }, [isNotifHistoryOpen]);
   const selectedInstructor = useUiStore((s) => s.selectedInstructor);
   const setSelectedInstructor = useUiStore((s) => s.setSelectedInstructor);
   const selectedCourseForAuth = useUiStore((s) => s.selectedCourseForAuth);
@@ -142,13 +148,12 @@ export const ModalHost: React.FC = () => {
 
       {selectedCourseForAuth && (
         <LazyLoad fallback={null}>
-          <CourseEnrollmentModal
+          <CourseEnrollmentHost
             isOpen
             onClose={() => setSelectedCourseForAuth(null)}
             course={translateCourse(currentCourseForAuth ?? selectedCourseForAuth, language)}
             courseUnavailable={!currentCourseForAuth}
             userProfile={userProfile}
-            onEnroll={handleBookCourse}
             onSuccess={() => setSelectedCourseForDetails(null)}
           />
         </LazyLoad>
@@ -192,21 +197,29 @@ export const ModalHost: React.FC = () => {
             hasMore={reviewPagination?.hasMore}
             loadingMore={reviewPagination?.loadingMore}
             onLoadMore={() => {
-              void loadMoreCanonicalInstructorReviews(reviewsInstructor.id).catch((error) =>
-                logger.error('Canonical instructor review page load failed:', error)
-              );
+              void import('../reviews')
+                .then(({ loadMoreCanonicalInstructorReviews }) =>
+                  loadMoreCanonicalInstructorReviews(reviewsInstructor.id)
+                )
+                .catch((error) =>
+                  logger.error('Canonical instructor review page load failed:', error)
+                );
             }}
           />
         </LazyLoad>
       )}
 
-      {/* Keep the loaded modal mounted so its existing exit animation can finish. */}
+      {/* Keep the loaded modals mounted so their existing exit animation can finish. */}
       {(isAuthModalOpen || hasOpenedAuthModal) && (
         <LazyLoad fallback={null}>
           <AuthModal isOpen={isAuthModalOpen} onClose={() => setIsAuthModalOpen(false)} />
         </LazyLoad>
       )}
-      <NotificationsPanel />
+      {(isNotifHistoryOpen || hasOpenedNotifications) && (
+        <LazyLoad fallback={null}>
+          <NotificationsPanel />
+        </LazyLoad>
+      )}
     </>
   );
 };

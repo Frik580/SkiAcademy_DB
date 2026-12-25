@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLanguage } from '../../../app/providers/LanguageContext';
-import { translations } from '../../../lib/i18n/translations';
+import { translateUi } from '../../../lib/i18n/uiTranslations';
 import { AdminModal } from './AdminModal';
 
 interface DialogRequest {
@@ -13,7 +13,6 @@ interface DialogRequest {
 /** Feature-level native-dialog adapter. No commands run before explicit acceptance. */
 export function useAdminDialog() {
   const { language } = useLanguage();
-  const localized = translations[language];
   const [request, setRequest] = useState<DialogRequest | null>(null);
   const active = useRef<DialogRequest | null>(null);
   const queue = useRef<DialogRequest[]>([]);
@@ -70,12 +69,12 @@ export function useAdminDialog() {
         key={request.id}
         title={
           request.kind === 'confirm'
-            ? localized.confirmAction
+            ? translateUi(language, 'confirmAction')
             : language === 'ru'
               ? 'Сообщение'
               : 'Notice'
         }
-        closeLabel={localized.cancel}
+        closeLabel={translateUi(language, 'cancel')}
         onClose={() => finish(false)}
         width="sm"
         footer={
@@ -86,7 +85,7 @@ export function useAdminDialog() {
                 className="btn-secondary flex-1 px-4 py-3 type-button"
                 onClick={() => finish(false)}
               >
-                {localized.cancel}
+                {translateUi(language, 'cancel')}
               </button>
             )}
             <button
@@ -94,7 +93,7 @@ export function useAdminDialog() {
               className="btn-primary flex-1 px-4 py-3"
               onClick={() => finish(true)}
             >
-              {request.kind === 'confirm' ? localized.confirm : 'OK'}
+              {request.kind === 'confirm' ? translateUi(language, 'confirm') : 'OK'}
             </button>
           </>
         }

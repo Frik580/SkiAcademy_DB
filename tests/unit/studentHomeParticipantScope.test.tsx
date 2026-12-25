@@ -323,6 +323,25 @@ describe('Student Home dashboard historical homework sources', () => {
 });
 
 describe('Student Home dashboard grid', () => {
+  it('covers the tiles until the Participant is known and never hides them again', () => {
+    const home = (contentPending: boolean) => (
+      <MemoryRouter>
+        <StudentCabinetHome {...input('alice')} contentPending={contentPending} />
+      </MemoryRouter>
+    );
+    useLessonBookingStore.setState({ loaded: true });
+    useAccountCourseSessionStore.setState({ loaded: true });
+    const view = render(home(true));
+    const dashboard = view.container.querySelector('.sc-dashboard')!;
+    expect(screen.getByRole('status', { name: 'loading' })).toBeInTheDocument();
+    expect(dashboard).toHaveClass('invisible');
+    view.rerender(home(false));
+    expect(screen.queryByRole('status', { name: 'loading' })).toBeNull();
+    expect(dashboard).not.toHaveClass('invisible');
+    view.rerender(home(true));
+    expect(dashboard).not.toHaveClass('invisible');
+  });
+
   const tileOrder = () =>
     [
       ...screen
@@ -464,8 +483,9 @@ describe('Student Home dashboard grid', () => {
       'homework',
     ]);
     expect(
-      grid.querySelector('[data-dashboard-tile="instructorRecommendations"]')?.parentElement
-        ?.parentElement
+      grid
+        .querySelector('[data-dashboard-tile="instructorRecommendations"]')
+        ?.closest('[data-dashboard-item]')?.parentElement
     ).toBe(grid.querySelector('[data-dashboard-column="right"]'));
     expect(grid.querySelectorAll('[data-dashboard-tile]')).toHaveLength(12);
     for (const tile of Array.from(grid.querySelectorAll('[data-dashboard-tile]'))) {
@@ -758,10 +778,11 @@ describe('Student Home dashboard grid', () => {
     expect(tileOrder()).not.toContain('todayAchievements');
     expect(tileOrder()).not.toContain('needsAttention');
     for (const item of grid.querySelectorAll('[data-dashboard-item]')) {
-      expect(item.firstElementChild).toHaveAttribute(
-        'data-dashboard-tile',
-        item.getAttribute('data-dashboard-item')
-      );
+      expect(
+        [...item.querySelectorAll('[data-dashboard-tile]')].map((tile) =>
+          tile.getAttribute('data-dashboard-tile')
+        )
+      ).toEqual([item.getAttribute('data-dashboard-item')]);
     }
   });
 
@@ -1231,7 +1252,9 @@ describe('Student Home participant scope', () => {
       </MemoryRouter>
     );
     expect(screen.getByRole('list', { name: 'bookingParticipantsLabel' })).toBe(people);
-    expect(within(people).queryByRole('listitem', { name: 'Other Student' })).not.toBeInTheDocument();
+    expect(
+      within(people).queryByRole('listitem', { name: 'Other Student' })
+    ).not.toBeInTheDocument();
     expect(people.querySelectorAll('img')).toHaveLength(2);
   });
 
@@ -1302,9 +1325,7 @@ describe('B6 Home school calendar readiness and scope', () => {
     expect(tile.getByText('Calendar alice')).toBe(session);
     expect(calendarDay).toBeInTheDocument();
 
-    act(() =>
-      useLessonBookingStore.setState({ hotLoading: false, error: 'Network unavailable' })
-    );
+    act(() => useLessonBookingStore.setState({ hotLoading: false, error: 'Network unavailable' }));
     expect(tile.getByRole('alert')).toHaveTextContent('scUpcomingSessionsLoadError');
     expect(tile.getByText('Calendar alice')).toBe(session);
     expect(calendarDay).toBeInTheDocument();
@@ -1327,11 +1348,15 @@ describe('B6 Home school calendar readiness and scope', () => {
     schoolZone.ready = true;
     view.rerender(calendarHome());
     expect(view.container.querySelector('[aria-current="date"]')).toHaveTextContent('13');
-    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent('scToday');
+    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent(
+      'scToday'
+    );
     schoolZone.timeZone = 'America/New_York';
     view.rerender(calendarHome());
     expect(view.container.querySelector('[aria-current="date"]')).toHaveTextContent('12');
-    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent('scToday');
+    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent(
+      'scToday'
+    );
     schoolZone.ready = false;
     view.rerender(calendarHome());
     expect(view.container.querySelector('.sc-next-session')).toBeNull();
@@ -1364,6 +1389,8 @@ describe('B6 Home school calendar readiness and scope', () => {
     );
     act(() => vi.advanceTimersByTime(1000));
     expect(view.container.querySelector('[aria-current="date"]')).toHaveTextContent('13');
-    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent('scToday');
+    expect(view.container.querySelector('.sc-next-session .sc-session-card-day')).toHaveTextContent(
+      'scToday'
+    );
   });
 });

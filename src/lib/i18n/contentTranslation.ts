@@ -1,6 +1,6 @@
 import { normalizeInstructorSpokenLanguages } from '@ski-academy/shared-domain/canonical/instructorSpokenLanguage';
 import { Instructor, Course } from '../../types';
-import { translations, type Language, type TranslationKey } from './translations';
+import { translateUi, type Language, type TranslationKey } from './uiTranslations';
 import { parseCourseDates, formatCourseDates } from './courseDates';
 import { selectInstructorBio } from './instructorBio';
 
@@ -475,7 +475,7 @@ export function translateCourse(course: Course, language: Language): Course {
   };
   const levelLabel =
     course.level && levelLabelKeys[course.level]
-      ? translations[language][levelLabelKeys[course.level]!]
+      ? translateUi(language, levelLabelKeys[course.level]!)
       : '';
 
   return {

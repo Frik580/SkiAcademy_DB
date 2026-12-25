@@ -40,7 +40,7 @@ describe('T32.9B compatibility source cleanup', () => {
 
   it('does not keep unused refund Rules helpers or leftover i18n keys', () => {
     const rules = readRepoFile('firestore.rules');
-    const translations = readRepoFile('src/lib/i18n/translations.ts');
+    const translations = readRepoFile('src/lib/i18n/locales/en.ts');
     const overview = readRepoFile(
       'src/features/student-cabinet/components/student/studentBookingOverview.ts'
     );

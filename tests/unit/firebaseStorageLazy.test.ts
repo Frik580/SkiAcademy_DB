@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   warn: vi.fn(),
 }));
 
-vi.mock('../../src/infrastructure/firebase/firebase', () => ({ app: mocks.app }));
+vi.mock('../../src/infrastructure/firebase/firebaseApp', () => ({ app: mocks.app }));
 vi.mock('../../src/shared', () => ({ logger: { warn: mocks.warn } }));
 vi.mock('firebase/storage', () => ({
   getStorage: mocks.getStorage,

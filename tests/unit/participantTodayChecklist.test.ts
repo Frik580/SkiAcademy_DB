@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ParticipantLessonFeedbackReadModel } from '@ski-academy/shared-domain';
 import { DEFAULT_SKILL_CONFIG } from '../../src/domain/achievements';
-import { resolveSelfParticipantIdFromAccount } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
+import { resolveSelfParticipantIdFromAccount } from '../../src/features/participant-progress/selfParticipantProgress';
 import { updateParticipantTodayChecklistService } from '../../src/features/profile/profileService';
-import { useProfileStore } from '../../src/features/profile/profileStore';
+import { loadTodayChecklistRules, useProfileStore } from '../../src/features/profile/profileStore';
 import { useCabinetProgressParticipantSelectionStore } from '../../src/features/student-cabinet/cabinetProgressParticipantSelectionStore';
 import {
   applyParticipantTodayChecklistToProfile,
@@ -354,6 +354,20 @@ describe('participant today checklist writes follow header selection', () => {
       'skill-a',
       'skill-x',
     ]);
+  });
+
+  it('answers in the same frame once the cabinet has loaded the rules', async () => {
+    useCabinetProgressParticipantSelectionStore
+      .getState()
+      .selectParticipant(participantA, [{ participantId: participantA }]);
+    await loadTodayChecklistRules();
+
+    const saved = useProfileStore.getState().handleToggleSkillToday('l1_1', true);
+    expect(
+      useProfileStore.getState().userProfile?.participantTodayChecklists?.[participantA]
+        ?.todaySkillItemIds
+    ).toContain('l1_1');
+    await saved;
   });
 
   it('does not write the account checklist when no participant is selected', async () => {

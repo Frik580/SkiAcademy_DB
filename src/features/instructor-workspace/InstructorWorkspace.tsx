@@ -16,7 +16,13 @@ import { InstructorReviews } from './components/InstructorReviews';
 import { updateOwnPublicInstructorPhone } from '../profile/profileService';
 import { useNotifications } from '../notifications';
 import { useLanguage } from '../../app/providers/LanguageContext';
-import { CreateProposalModal, useInstructorBookingCollaboration } from '../booking-collaboration';
+import {
+  CreateProposalModal,
+  useBookingCollaborationStore,
+  useInstructorBookingCollaboration,
+} from '../booking-collaboration';
+import { useBookingsStore } from '../bookings/bookingsStore';
+import { HoldHeight, StableSection } from '../../ui/StableSection';
 import type { InstructorLessonBookingItem } from '../booking-collaboration';
 import { SecondarySettingFeedback } from '../settings/SecondarySettingFeedback';
 import { useSettingsStore } from '../settings/settingsStore';
@@ -41,6 +47,10 @@ export const InstructorWorkspace: React.FC<InstructorWorkspaceProps> = (props) =
   const skillConfigConfirmed = useSettingsStore(
     (state) => state.secondaryReads.skillConfig.confirmed
   );
+  const catalogueLoading = useBookingsStore(
+    (state) => state.instructorCatalogueStatus === 'loading'
+  );
+  const bookingsLoading = useBookingCollaborationStore((state) => !state.loaded && !state.error);
   const collaboration = useInstructorBookingCollaboration({
     accountId: props.userProfile.uid,
     instructorId: props.userProfile.instructorId,
@@ -68,22 +78,35 @@ export const InstructorWorkspace: React.FC<InstructorWorkspaceProps> = (props) =
   return (
     <div className="space-y-8 animate-fade-in">
       <InstructorDashboardHeader workspace={workspace} />
-      {workspace.linkedInstructor && (
-        <InstructorPublicContact
-          key={workspace.linkedInstructor.id}
-          value={workspace.linkedInstructor.publicPhoneNumber ?? ''}
-          onSave={(phone) => updateOwnPublicInstructorPhone(userProfile.uid, phone)}
+      <StableSection id="instructor-contact" firstHeight={167}>
+        <HoldHeight pending={!workspace.linkedInstructor && catalogueLoading} />
+        {workspace.linkedInstructor && (
+          <InstructorPublicContact
+            key={workspace.linkedInstructor.id}
+            value={workspace.linkedInstructor.publicPhoneNumber ?? ''}
+            onSave={(phone) => updateOwnPublicInstructorPhone(userProfile.uid, phone)}
+            t={t}
+          />
+        )}
+      </StableSection>
+      <StableSection id="instructor-courses" firstHeight={0}>
+        <InstructorCourseSection
+          accountId={userProfile.uid}
+          instructorId={userProfile.instructorId!}
           t={t}
         />
-      )}
-      <InstructorCourseSection
-        accountId={userProfile.uid}
-        instructorId={userProfile.instructorId!}
-        t={t}
-      />
-      <InstructorBookingList workspace={workspace} collaboration={collaboration} />
-      <InstructorStudents workspace={workspace} />
-      <InstructorReviews workspace={workspace} />
+      </StableSection>
+      <StableSection id="instructor-bookings" firstHeight={0}>
+        <HoldHeight pending={bookingsLoading} />
+        <InstructorBookingList workspace={workspace} collaboration={collaboration} />
+      </StableSection>
+      <StableSection id="instructor-students" firstHeight={0}>
+        <HoldHeight pending={bookingsLoading} />
+        <InstructorStudents workspace={workspace} />
+      </StableSection>
+      <StableSection id="instructor-reviews" firstHeight={0}>
+        <InstructorReviews workspace={workspace} />
+      </StableSection>
 
       {selectedChatBooking && (
         <BookingChatModal

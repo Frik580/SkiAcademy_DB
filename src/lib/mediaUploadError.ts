@@ -1,4 +1,4 @@
-import { translations, type Language } from './i18n/translations';
+import { translateUi, type Language } from './i18n/uiTranslations';
 
 type QuotaReason = 'uploads' | 'bytes' | 'busy' | 'requests';
 
@@ -28,14 +28,18 @@ export async function readMediaUploadLimit(response: Response): Promise<MediaUpl
 
 export function formatMediaUploadLimit(error: unknown, language: Language): string | undefined {
   if (!(error instanceof MediaUploadLimitError)) return;
-  const text = translations[language];
-  const message = {
-    busy: text.mediaUploadBusy,
-    uploads: text.mediaUploadCountLimit,
-    bytes: text.mediaUploadBytesLimit,
-    requests: text.mediaUploadRequestLimit,
-  }[error.reason];
+  const message = translateUi(
+    language,
+    (
+      {
+        busy: 'mediaUploadBusy',
+        uploads: 'mediaUploadCountLimit',
+        bytes: 'mediaUploadBytesLimit',
+        requests: 'mediaUploadRequestLimit',
+      } as const
+    )[error.reason]
+  );
   if (!error.retryAt || error.retryAt <= Date.now()) return message;
   const time = new Intl.DateTimeFormat(language, { timeStyle: 'medium' }).format(error.retryAt);
-  return `${message} ${text.mediaUploadRetryAt.replace('{time}', time)}`;
+  return `${message} ${translateUi(language, 'mediaUploadRetryAt').replace('{time}', time)}`;
 }

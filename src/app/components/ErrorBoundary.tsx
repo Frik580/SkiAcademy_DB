@@ -52,7 +52,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
 
   componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
     if (isChunkLoadError(error)) {
-      reloadForStaleChunk();
+      void reloadForStaleChunk(error);
       return;
     }
 

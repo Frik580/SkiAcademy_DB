@@ -1,7 +1,7 @@
 import { INSTRUCTOR_SPOKEN_LANGUAGE_CODES } from '@ski-academy/shared-domain';
 import { useLanguage } from '../../../app/providers/LanguageContext';
 import { INSTRUCTOR_SPOKEN_LANGUAGE_KEYS } from '../../../lib/i18n/instructorLanguages';
-import { translations } from '../../../lib/i18n/translations';
+import { translateUi } from '../../../lib/i18n/uiTranslations';
 
 export function useAdminInstructorTranslations() {
   const { language } = useLanguage();
@@ -86,7 +86,7 @@ export function useAdminInstructorTranslations() {
       spokenLanguageLabels: Object.fromEntries(
         INSTRUCTOR_SPOKEN_LANGUAGE_CODES.map((code) => [
           code,
-          translations[language][INSTRUCTOR_SPOKEN_LANGUAGE_KEYS[code]],
+          translateUi(language, INSTRUCTOR_SPOKEN_LANGUAGE_KEYS[code]),
         ])
       ) as Record<(typeof INSTRUCTOR_SPOKEN_LANGUAGE_CODES)[number], string>,
       experienceYears: ru ? 'Опыт (лет)' : 'Experience (years)',

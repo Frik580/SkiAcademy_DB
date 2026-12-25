@@ -1,4 +1,4 @@
-import { translations, type Language, type TranslationKey } from './translations';
+import { translateUi, type Language, type TranslationKey } from './uiTranslations';
 
 // Participant skill/course difficulty is a separate contract from managed lesson levels.
 const SKILL_LABEL_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -28,5 +28,5 @@ export function getParticipantSkillLabel(
     const label = labels[normalized];
     if (label) return label[language === 'ru' ? 0 : 1];
   }
-  return translations[language][key];
+  return translateUi(language, key);
 }

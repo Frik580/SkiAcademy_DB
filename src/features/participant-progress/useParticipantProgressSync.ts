@@ -12,6 +12,7 @@ import {
   refreshManagedParticipantProgress,
 } from './participantProgressService';
 import { useParticipantProgressStore } from './participantProgressStore';
+import { resolveSelfParticipantIdFromAccount } from './selfParticipantProgress';
 import { instructorProgressParticipantIds } from './instructorProgressParticipantIds';
 import { useLessonStartClock } from '../booking-collaboration/useLessonStartClock';
 
@@ -34,12 +35,19 @@ export function useParticipantProgressSync() {
       useParticipantProgressStore.getState().clear();
       return;
     }
+    const participantId = resolveSelfParticipantIdFromAccount(accountId);
+    useParticipantProgressStore.setState({
+      self: participantId ? { accountId, participantId } : undefined,
+    });
     // Firebase Auth can resolve before the Account document exists (e.g. while
     // email verification is pending). Never request managed progress for an
     // absent profile or one belonging to a previous signed-in principal.
     if (profileAccountId !== accountId || canonicalReadyAccountId !== accountId) return;
+    const { syncGeneration } = useParticipantProgressStore.getState();
     void refreshManagedParticipantProgress().catch((error) => {
       logger.warn('Failed to load managed participant progress', error);
+      const store = useParticipantProgressStore.getState();
+      if (store.syncGeneration === syncGeneration) store.setFailed();
     });
   }, [accountId, profileAccountId, canonicalReadyAccountId, isCabinetOrHome]);
 

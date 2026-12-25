@@ -3,9 +3,9 @@ import type { UserProfile } from '../../src/types';
 import {
   applyParticipantProgressToProfile,
   emptyParticipantProgressView,
-  overlaySelfParticipantProgress,
   selectCabinetProgressView,
 } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
+import { overlaySelfParticipantProgress } from '../../src/features/participant-progress/selfParticipantProgress';
 import {
   requiresExplicitParticipantSelection,
   resolveDefaultParticipantSelection,

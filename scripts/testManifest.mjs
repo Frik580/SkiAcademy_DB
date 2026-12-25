@@ -45,7 +45,7 @@ export const executionGroups = [
   { id: 'reset', ciGate: 'functions-emulator', checks: [], emulators: DATA_EMULATORS },
   { id: 'integration', ciGate: 'emulator-integration', checks: [], emulators: DATA_EMULATORS },
   { id: 'firestore', ciGate: 'firestore', checks: [], emulators: ['firestore'] },
-  { id: 'build', ciGate: 'build', checks: ['build'] },
+  { id: 'build', ciGate: 'build', checks: ['build', 'check:initial-load'] },
   {
     id: 'e2e',
     ciGate: 'e2e',

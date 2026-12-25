@@ -1,6 +1,12 @@
 import { useEffect, useLayoutEffect } from 'react';
 import { PUBLIC_HOME_PATH, PublicHomeSchema, type PublicHome } from '@ski-academy/shared-domain';
-import { app, auth, db, doc, onSnapshot } from '../../infrastructure/firebase';
+import {
+  app,
+  auth,
+  discardPublicDocument,
+  takePublicDocument,
+} from '../../infrastructure/firebase';
+import { whenPageIsQuiet } from '../../lib/whenPageIsQuiet';
 import { logger } from '../../shared';
 import { useAuthStore } from '../auth/authStore';
 import { useBookingsStore } from '../bookings/bookingsStore';
@@ -75,12 +81,18 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
     return () => usePublicHomeStore.setState({ owned: false });
   }, [owned]);
 
+  // The early request was a guess. Nobody will take it for an account or another page.
+  useEffect(() => {
+    if (!authLoading && !owned) discardPublicDocument(PUBLIC_HOME_PATH);
+  }, [authLoading, owned]);
+
   useEffect(() => {
     if (!owned) return;
     const projectId = app.options.projectId ?? 'unknown';
     let active = true;
     let current: PublicHome | undefined;
     let confirmed = false;
+    let read: AbortController | undefined;
     let answerTimer: ReturnType<typeof setTimeout> | undefined;
     let startTimer: ReturnType<typeof setTimeout> | undefined;
     const isCurrent = () => {
@@ -117,6 +129,8 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
     const switchToCallables = (reason: string, dropData: boolean) => {
       if (!isCurrent()) return;
       active = false;
+      // From here on the callables own the catalogue: the projection must not be requested.
+      read?.abort();
       clearTimeout(answerTimer);
       logger.warn(`Public home projection is unavailable (${reason}); using the callables`);
       if (dropData) {
@@ -137,7 +151,10 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
       }, PUBLIC_HOME_TIMEOUT_MS);
     };
     const onOnline = () => {
-      if (isCurrent() && !confirmed) waitForAnswer();
+      if (!isCurrent()) return;
+      if (confirmed) return startRealtime();
+      waitForAnswer();
+      readOnce();
     };
 
     // A callable response of the previous owner must not overwrite the projection.
@@ -152,37 +169,78 @@ export function usePublicHomeSync(isHomePath: boolean): boolean {
       applyCourses(current, false);
       applyInstructors(current);
     }
+
+    /** `undefined` means the server confirmed that the document does not exist. */
+    const receive = (data: Record<string, unknown> | undefined) => {
+      if (!isCurrent()) return;
+      if (data === undefined) return switchToCallables('missing', true);
+      const parsed = PublicHomeSchema.safeParse(data);
+      if (!parsed.success) return switchToCallables('invalid', true);
+      clearTimeout(answerTimer);
+      if (confirmed && current?.revision === parsed.data.revision) return;
+      // The server always wins: after a rebuild its revision may even be lower.
+      confirmed = true;
+      current = parsed.data;
+      applyCourses(current, true);
+      applyInstructors(current);
+      writePublicHomeCache(projectId, current);
+      scheduleNextStart();
+      usePublicHomeStore.setState({ answered: true });
+    };
+
+    let realtime: 'off' | 'loading' | 'on' | 'answered' = 'off';
+    let stopRealtime: (() => void) | undefined;
+    let cancelQuietStart: (() => void) | undefined;
+    const startRealtime = () => {
+      if (!isCurrent() || realtime !== 'off') return;
+      realtime = 'loading';
+      void import('./publicHomeRealtime').then(
+        ({ watchPublicHome }) => {
+          if (!isCurrent()) return;
+          realtime = 'on';
+          stopRealtime = watchPublicHome(
+            (data) => {
+              realtime = 'answered';
+              receive(data);
+            },
+            (code) => switchToCallables(code, false)
+          );
+        },
+        (error: unknown) => {
+          realtime = 'off';
+          logger.warn('Realtime updates of the public home are not loaded yet', error);
+        }
+      );
+    };
+    // One small request paints the catalogue; the SDK then keeps the same document up to date.
+    const readOnce = () => {
+      // One request at a time: the answer of a replaced one may be older.
+      read?.abort();
+      const { signal } = (read = new AbortController());
+      void takePublicDocument(PUBLIC_HOME_PATH, signal).then(
+        (document) => {
+          if (signal.aborted || !isCurrent() || realtime === 'answered') return;
+          receive(document.exists ? document.data : undefined);
+          if (confirmed) cancelQuietStart = whenPageIsQuiet(startRealtime);
+        },
+        // Not an answer about the document: the listener or the timeout decides.
+        () => {
+          if (!signal.aborted) startRealtime();
+        }
+      );
+    };
     window.addEventListener('online', onOnline);
     waitForAnswer();
-
-    const unsubscribe = onSnapshot(
-      doc(db, PUBLIC_HOME_PATH),
-      { includeMetadataChanges: true },
-      (snapshot) => {
-        // An offline client reports a missing document from its empty cache.
-        if (!isCurrent() || snapshot.metadata.fromCache) return;
-        if (!snapshot.exists()) return switchToCallables('missing', true);
-        const parsed = PublicHomeSchema.safeParse(snapshot.data());
-        if (!parsed.success) return switchToCallables('invalid', true);
-        clearTimeout(answerTimer);
-        if (confirmed && current?.revision === parsed.data.revision) return;
-        // The server always wins: after a rebuild its revision may even be lower.
-        confirmed = true;
-        current = parsed.data;
-        applyCourses(current, true);
-        applyInstructors(current);
-        writePublicHomeCache(projectId, current);
-        scheduleNextStart();
-      },
-      (error) => switchToCallables((error as { code?: string }).code ?? 'error', false)
-    );
+    readOnce();
 
     return () => {
       active = false;
+      read?.abort();
       clearTimeout(answerTimer);
       clearTimeout(startTimer);
       window.removeEventListener('online', onOnline);
-      unsubscribe();
+      cancelQuietStart?.();
+      stopRealtime?.();
     };
   }, [authGeneration, coursesRetry, instructorsRetry, owned]);
 

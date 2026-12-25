@@ -25,7 +25,6 @@ import {
 } from '../../lib/canonical/canonicalReadModelClient';
 import { useAuthStore } from '../auth/authStore';
 import { useCoursesStore } from '../courses/coursesStore';
-import { usePublicHomeStore } from '../public-home/publicHomeStore';
 import { useUiStore } from '../shell/uiStore';
 import { useCourseEnrollmentStore } from './courseEnrollmentStore';
 import { mergeCatalogRecords, mergeCourseEnrollmentRecords } from './courseEnrollmentViewModel';
@@ -152,13 +151,6 @@ export function reloadCourseCatalog(): Promise<void> {
   })();
   catalogRequest = { generation, authGeneration, uid, promise };
   return promise;
-}
-
-export function retryCourseCatalog(): Promise<void> {
-  useCoursesStore.getState().retryPublicCourses();
-  // The nonce restarts the projection subscription, which reports its own state.
-  if (usePublicHomeStore.getState().owned) return Promise.resolve();
-  return reloadCourseCatalog();
 }
 
 function finishScopedHistoryLoad(participantId: string, generation: number): boolean {

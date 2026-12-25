@@ -1,5 +1,5 @@
 import type { ManagedParticipantOption } from '../lesson-bookings/lessonBookingContracts';
-import { resolveParticipantAvatarUrl } from '../participants/participantManagementContracts';
+import { resolveParticipantAvatarUrl } from '../participants/participantAvatarUrl';
 
 export interface CabinetParticipantAvatarItem {
   readonly participantId: string;

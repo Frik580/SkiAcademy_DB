@@ -1,5 +1,4 @@
 import { useLocation } from 'react-router-dom';
-import { useSessionSync } from '../features/auth/sync/useSessionSync';
 import { useCanonicalAccountProvisioningSync } from '../features/auth/sync/useCanonicalAccountProvisioningSync';
 import { useSettingsSync } from '../features/settings/sync/useSettingsSync';
 import { useBookingsSync } from '../features/bookings/sync/useBookingsSync';
@@ -12,7 +11,6 @@ import {
 } from '../features/course-enrollments/useCourseEnrollmentReadSync';
 import { useBookingCollaborationReadSync } from '../features/booking-collaboration/useBookingCollaborationReadSync';
 import { useCoursesSync } from '../features/courses/sync/useCoursesSync';
-import { usePublicHomeSync } from '../features/public-home';
 import { useNotificationsSync } from '../features/notifications/sync/useNotificationsSync';
 import { useWalletSync } from '../features/wallet/sync/useWalletSync';
 import { useProfileActivitySync } from '../features/profile/sync/useProfileActivitySync';
@@ -30,7 +28,11 @@ import { useAccountCourseSessionSync } from '../features/course-enrollments/useA
 import { useProfileStore } from '../features/profile/profileStore';
 import { useCabinetProgressParticipantSelectionStore } from '../features/student-cabinet/cabinetProgressParticipantSelectionStore';
 
-export const useStoreSync = () => {
+/**
+ * Subscriptions and command-backed reads that need the Firestore SDK. They live in their own chunk,
+ * mounted by `StoreSyncHost`; the session and the public home projection do not wait for them.
+ */
+export const useStoreSync = (publicHomeOwnsCatalogue: boolean) => {
   const location = useLocation();
   const firebaseUser = useAuthStore((state) => state.firebaseUser);
   const authLoading = useAuthStore((state) => state.authLoading);
@@ -70,13 +72,11 @@ export const useStoreSync = () => {
   const isInstructorCollaborationPath =
     location.pathname === '/instructor' && Boolean(readyAccountId && userProfile?.instructorId);
 
-  useSessionSync();
   useCurrentUserProfileSync();
   useCanonicalAccountProvisioningSync();
   useUsersSync();
   useSettingsSync();
-  // Guest LIVE home only. While it owns the catalogue, the callables below stay off.
-  const publicHomeOwnsCatalogue = usePublicHomeSync(location.pathname === '/');
+  // While the projection owns the guest catalogue, the callables below stay off.
   useBookingsSync(publicHomeOwnsCatalogue);
   useLessonBookingReadSync(
     isCustomerCanonicalLessonPath,

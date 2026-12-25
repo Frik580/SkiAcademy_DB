@@ -9,6 +9,7 @@ import { InstructorCard } from '../../features/profile/instructors';
 import { LessonFilters } from '../../features/courses';
 import { ConditionsStrip } from '../../features/resort-conditions';
 import { useLanguage } from '../../app/providers/LanguageContext';
+import { useAfterFirstPaint } from '../../hooks/useAfterFirstPaint';
 import { useTheme } from '../../hooks/useTheme';
 import { getDefaultWorkspacePath } from '../../lib/workspaceRoutes';
 import { useInstructorFilters } from '../../hooks/useInstructorFilters';
@@ -32,6 +33,9 @@ import type { AppRoutesProps } from './routeTypes';
 /** Connects the public home screen to catalogue data and UI actions. */
 export const HomeRouteContainer: React.FC<AppRoutesProps> = ({ resortData, setIsFahrenheit }) => {
   const { t, language } = useLanguage();
+  // Navigation, Hero and conditions fill the first screen. The long part below follows one frame
+  // later, so its rendering and layout do not hold back the first paint.
+  const showBelowFirstScreen = useAfterFirstPaint();
   const { theme } = useTheme();
   const authLoading = useAuthStore((state) => state.authLoading);
   const profileLoading = useProfileStore((state) => state.profileLoading);
@@ -138,101 +142,108 @@ export const HomeRouteContainer: React.FC<AppRoutesProps> = ({ resortData, setIs
           onToggleUnit={() => setIsFahrenheit(!resortData.isFahrenheit)}
         />
 
-        <YourJourneySection skillConfig={skillConfig} userProfile={null} />
+        {showBelowFirstScreen && (
+          <YourJourneySection skillConfig={skillConfig} userProfile={null} />
+        )}
       </div>
 
-      <div className="flex flex-col">
+      {showBelowFirstScreen ? (
         <div className="flex flex-col">
-          <div
-            id="main-content-pane"
-            className="p-4 sm:p-8 md:p-10 lg:p-12 space-y-16 flex flex-col justify-start min-w-0 w-full"
-          >
-            <GroupCoursesSection
-              data={{
-                courses: catalogueScope === 'instructor' ? [] : courses,
-                courseEnrollments,
-                catalogByCourseId,
-                userProfile,
-                language,
-                selectedParticipantId,
-              }}
-              actions={{
-                onViewDetails: setSelectedCourseForDetails,
-                onRequireAuth: setSelectedCourseForAuth,
-              }}
-            />
+          <div className="flex flex-col">
+            <div
+              id="main-content-pane"
+              className="p-4 sm:p-8 md:p-10 lg:p-12 space-y-16 flex flex-col justify-start min-w-0 w-full"
+            >
+              <GroupCoursesSection
+                data={{
+                  courses: catalogueScope === 'instructor' ? [] : courses,
+                  courseEnrollments,
+                  catalogByCourseId,
+                  userProfile,
+                  language,
+                  selectedParticipantId,
+                }}
+                actions={{
+                  onViewDetails: setSelectedCourseForDetails,
+                  onRequireAuth: setSelectedCourseForAuth,
+                }}
+              />
 
-            <div id="coaches-grid" className="space-y-10 w-full max-w-[1200px] mx-auto">
-              <div>
-                <h3 className="font-serif text-[30px] md:text-[36px] font-medium leading-[1.15] tracking-[-0.02em] text-[var(--ink)]">
-                  {t('meetGuides')}
-                </h3>
+              <div id="coaches-grid" className="space-y-10 w-full max-w-[1200px] mx-auto">
+                <div>
+                  <h3 className="font-serif text-[30px] md:text-[36px] font-medium leading-[1.15] tracking-[-0.02em] text-[var(--ink)]">
+                    {t('meetGuides')}
+                  </h3>
 
-                <p className="ui-section-eyebrow mt-2">{t('meetGuidesSub')}</p>
-              </div>
-
-              {filtersEnabled && (
-                <LessonFilters
-                  searchQuery={searchQuery}
-                  setSearchQuery={setSearchQuery}
-                  selectedSpecialty={selectedSpecialty}
-                  setSelectedSpecialty={setSelectedSpecialty}
-                  selectedLanguage={selectedLanguage}
-                  setSelectedLanguage={setSelectedLanguage}
-                  sortBy={sortBy}
-                  setSortBy={setSortBy}
-                />
-              )}
-
-              {instructorStatus === 'loading' ? (
-                <p role="status" className="ui-empty-state py-16">
-                  {t('loading')}
-                </p>
-              ) : instructorStatus === 'error' ? (
-                <div role="alert" className="ui-empty-state py-16">
-                  <p>{t('instructorCatalogueLoadError')}</p>
-                  <button
-                    type="button"
-                    onClick={retryInstructors}
-                    className="btn-secondary px-3 py-2"
-                  >
-                    {t('retry')}
-                  </button>
+                  <p className="ui-section-eyebrow mt-2">{t('meetGuidesSub')}</p>
                 </div>
-              ) : filteredInstructors.length === 0 ? (
-                <div className="ui-empty-state py-16">
-                  <Compass className="w-10 h-10 text-[var(--ink-dim)] mx-auto mb-3" />
 
-                  <p className="type-caption text-[var(--ink-dim)] uppercase">
-                    {t('noCoachesMatch')}
+                {filtersEnabled && (
+                  <LessonFilters
+                    searchQuery={searchQuery}
+                    setSearchQuery={setSearchQuery}
+                    selectedSpecialty={selectedSpecialty}
+                    setSelectedSpecialty={setSelectedSpecialty}
+                    selectedLanguage={selectedLanguage}
+                    setSelectedLanguage={setSelectedLanguage}
+                    sortBy={sortBy}
+                    setSortBy={setSortBy}
+                  />
+                )}
+
+                {instructorStatus === 'loading' ? (
+                  <p role="status" className="ui-empty-state py-16">
+                    {t('loading')}
                   </p>
+                ) : instructorStatus === 'error' ? (
+                  <div role="alert" className="ui-empty-state py-16">
+                    <p>{t('instructorCatalogueLoadError')}</p>
+                    <button
+                      type="button"
+                      onClick={retryInstructors}
+                      className="btn-secondary px-3 py-2"
+                    >
+                      {t('retry')}
+                    </button>
+                  </div>
+                ) : filteredInstructors.length === 0 ? (
+                  <div className="ui-empty-state py-16">
+                    <Compass className="w-10 h-10 text-[var(--ink-dim)] mx-auto mb-3" />
 
-                  <button
-                    onClick={resetFilters}
-                    className="type-button uppercase text-accent text-accent-hover mt-2 hover:underline transition cursor-pointer"
-                  >
-                    {t('resetFilters')}
-                  </button>
-                </div>
-              ) : (
-                <div className="flex flex-col">
-                  <AnimatePresence initial={false}>
-                    {filteredInstructors.map((instructor) => (
-                      <InstructorCard
-                        key={instructor.id}
-                        instructor={instructor}
-                        onBook={setSelectedInstructor}
-                        onViewReviews={setReviewsInstructor}
-                        hideEmptyReviews
-                      />
-                    ))}
-                  </AnimatePresence>
-                </div>
-              )}
+                    <p className="type-caption text-[var(--ink-dim)] uppercase">
+                      {t('noCoachesMatch')}
+                    </p>
+
+                    <button
+                      onClick={resetFilters}
+                      className="type-button uppercase text-accent text-accent-hover mt-2 hover:underline transition cursor-pointer"
+                    >
+                      {t('resetFilters')}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-col">
+                    <AnimatePresence initial={false}>
+                      {filteredInstructors.map((instructor) => (
+                        <InstructorCard
+                          key={instructor.id}
+                          instructor={instructor}
+                          onBook={setSelectedInstructor}
+                          onViewReviews={setReviewsInstructor}
+                          hideEmptyReviews
+                        />
+                      ))}
+                    </AnimatePresence>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      ) : (
+        // Keeps the scroll bar and what follows the page out of the first screen.
+        <div className="min-h-screen" aria-hidden="true" />
+      )}
     </>
   );
 };

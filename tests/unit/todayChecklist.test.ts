@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { resolveSelfParticipantIdFromAccount } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
+import { resolveSelfParticipantIdFromAccount } from '../../src/features/participant-progress/selfParticipantProgress';
 import {
   buildToggleTodayCompleteUpdate,
   buildPinSkillsTodayUpdate,

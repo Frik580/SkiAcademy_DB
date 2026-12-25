@@ -8,12 +8,15 @@ import type { ManagedParticipantOption } from '../../src/features/lesson-booking
 import { ParticipantPicker } from '../../src/features/participants/components/ParticipantPicker';
 import {
   applyParticipantProgressToProfile,
-  overlaySelfParticipantProgress,
-  resolveSelfParticipantIdFromAccount,
   selectCabinetProgressView,
   type ParticipantProgressView,
 } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
 import {
+  overlaySelfParticipantProgress,
+  resolveSelfParticipantIdFromAccount,
+} from '../../src/features/participant-progress/selfParticipantProgress';
+import {
+  isCabinetContentPending,
   nextCabinetProgressParticipantId,
   reconcileCabinetProgressParticipantId,
   resolveInitialCabinetProgressParticipantId,
@@ -468,5 +471,31 @@ describe('cabinet progress participant switching', () => {
     expect(childAButton).toHaveAttribute('aria-current', 'true');
     expect(childAButton.querySelector('[data-participant-avatar="active"]')).not.toBeNull();
     expect(selfButton.querySelector('[data-participant-avatar="inactive"]')).not.toBeNull();
+  });
+});
+
+describe('waiting for the cabinet Participant', () => {
+  const answered = {
+    participants: family,
+    participantsLoading: false,
+    participantsFailed: false,
+    progressPending: false,
+    selectedParticipantId: 'participant_self',
+  };
+
+  it('waits for the managed set, the progress and the initial selection', () => {
+    expect(isCabinetContentPending({ ...answered, participantsLoading: true })).toBe(true);
+    expect(isCabinetContentPending({ ...answered, progressPending: true })).toBe(true);
+    expect(isCabinetContentPending({ ...answered, selectedParticipantId: undefined })).toBe(true);
+    expect(isCabinetContentPending(answered)).toBe(false);
+  });
+
+  it('does not wait after a failure, for an empty set, or for a choice only the user can make', () => {
+    const unselected = { ...answered, selectedParticipantId: undefined };
+    expect(
+      isCabinetContentPending({ ...unselected, participantsFailed: true, progressPending: true })
+    ).toBe(false);
+    expect(isCabinetContentPending({ ...unselected, participants: [] })).toBe(false);
+    expect(isCabinetContentPending({ ...unselected, participants: dependentsOnly })).toBe(false);
   });
 });

@@ -1,12 +1,14 @@
 export {
   applyParticipantProgressToProfile,
   emptyParticipantProgressView,
-  overlaySelfParticipantProgress,
-  resolveSelfParticipantIdFromAccount,
   selectCabinetProgressView,
   toParticipantProgressView,
   type ParticipantProgressView,
 } from './applyParticipantProgressToProfile';
+export {
+  overlaySelfParticipantProgress,
+  resolveSelfParticipantIdFromAccount,
+} from './selfParticipantProgress';
 export { useParticipantProgressStore, selectParticipantProgress } from './participantProgressStore';
 export {
   deriveUpdateParticipantProgressIdempotencyKey,

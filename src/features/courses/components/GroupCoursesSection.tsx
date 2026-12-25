@@ -1,6 +1,6 @@
 import { CourseCatalogFeedback } from './CourseCatalogFeedback';
 import { useCourseEnrollmentStore } from '../../course-enrollments/courseEnrollmentStore';
-import { retryCourseCatalog } from '../../course-enrollments/useCourseEnrollmentReadSync';
+import { retryCourseCatalog } from '../../course-enrollments/retryCourseCatalog';
 import React from 'react';
 import { m, useReducedMotion } from 'framer-motion';
 import { useLanguage, type Language } from '../../../app/providers/LanguageContext';

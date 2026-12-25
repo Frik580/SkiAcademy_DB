@@ -3,6 +3,8 @@ import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { hostingBuildInfoPlugin } from './scripts/hostingBuildInfoPlugin.mjs';
+import { languagePreloadPlugin } from './scripts/languagePreloadPlugin.mjs';
+import { zodWithoutJsonSchemaPlugin } from './scripts/zodWithoutJsonSchemaPlugin.mjs';
 
 let e2eBuild = false;
 
@@ -14,6 +16,16 @@ export default defineConfig({
   },
   build: {
     manifest: true,
+    rollupOptions: {
+      treeshake: {
+        // Application modules only define values, stores and schemas: an unused export of a barrel
+        // must not pull its module into the first download. A module needed for its effect has to be
+        // imported from `main.tsx`; styles and packages keep their own rules.
+        moduleSideEffects: (id) =>
+          !/[\\/](src|packages[\\/]shared-domain[\\/]src)[\\/].*\.tsx?$/.test(id) ||
+          /[\\/]node_modules[\\/]|[\\/]src[\\/]main\.tsx$|[\\/]firebaseApp\.ts$/.test(id),
+      },
+    },
   },
   resolve: {
     alias: {
@@ -38,6 +50,8 @@ export default defineConfig({
     react(),
     tailwindcss(),
     hostingBuildInfoPlugin(),
+    languagePreloadPlugin(),
+    zodWithoutJsonSchemaPlugin(),
     {
       name: 'e2e-app-probe',
       apply: 'build',

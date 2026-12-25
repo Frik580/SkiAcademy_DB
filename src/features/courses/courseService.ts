@@ -2,7 +2,6 @@ import { db, deleteDoc, doc, getDoc, setDoc, updateDoc } from '../../infrastruct
 import { stripUndefinedFields } from '../../domain/course';
 import { Course, Booking } from '../../types';
 import { createNotificationForUser } from '../../domain/notifications';
-import { buildNotification, translateKey } from '../../domain/notifications';
 import { isCanonicalCourseProtectedFromLegacyAdminWrites } from '@ski-academy/shared-domain/canonical/courseProvisioningManifest';
 
 export class CanonicalCourseAdminWriteBlockedError extends Error {
@@ -54,6 +53,9 @@ export async function notifyCourseModifiedService(
   oldCourse: Course | undefined,
   courseBookings: Booking[]
 ): Promise<void> {
+  // The stored text is bilingual: both dictionaries load only when a course is modified.
+  const { buildNotification, translateKey } =
+    await import('../../domain/notifications/bilingualNotification');
   const buildCourseModifiedMessage = (lang: 'en' | 'ru') => {
     let changeDetails = '';
     if (oldCourse?.title !== course.title) {

@@ -1,10 +1,10 @@
 import { create } from 'zustand';
-import { User } from 'firebase/auth';
+import type { User } from 'firebase/auth';
 import { logger } from '../../shared';
 import { resetAuthScopedCatalogues, resetUserScopedStores } from '../../store/resetDataStores';
 import { useProfileStore } from '../profile/profileStore';
 import { useUiStore } from '../shell/uiStore';
-import { getCurrentAuthenticatedUser, signOutService } from './authService';
+import { getCurrentAuthenticatedUser, signOutService } from './authSessionService';
 
 export interface AuthState {
   firebaseUser: User | null;

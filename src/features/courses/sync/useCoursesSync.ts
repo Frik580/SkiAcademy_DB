@@ -2,14 +2,12 @@ import { useEffect } from 'react';
 import { subscribeScopedDocuments } from '../../../lib/canonical/scopedClientDocuments';
 import { handleFirestoreError, OperationType } from '../../../infrastructure/firebase';
 import { QUERY_LIMITS } from '../../../shared';
-import { useCourseEnrollmentStore } from '../../course-enrollments/courseEnrollmentStore';
 import { useCourseCatalogReadSync } from '../../course-enrollments/useCourseEnrollmentReadSync';
 import { useAuthStore } from '../../auth/authStore';
 import { useProfileStore } from '../../profile/profileStore';
 import { useDataSyncScope } from '../../../store/useDataSyncScope';
-import { courseFromProductCatalogItem } from '../courseCatalogProduct';
 import { useCoursesStore } from '../coursesStore';
-import { resolveCourseDocument } from '../courseDisplay';
+import { resolveCourseDocument } from '../courseDocument';
 
 export const useCoursesSync = (catalogReadAlreadyOwned = false) => {
   const { catalogueScope } = useDataSyncScope();
@@ -21,37 +19,12 @@ export const useCoursesSync = (catalogReadAlreadyOwned = false) => {
   useCourseCatalogReadSync(!catalogReadAlreadyOwned && catalogueScope === 'full');
 
   useEffect(() => {
-    if (authLoading) return;
+    // The shared catalogue of the other surfaces is presented by `useCatalogueCourses`.
+    if (authLoading || catalogueScope !== 'instructor') return;
     const isCurrent = () =>
       !useAuthStore.getState().authLoading &&
       useAuthStore.getState().authGeneration === authGeneration &&
       useAuthStore.getState().firebaseUser?.uid === firebaseUserId;
-    if (useCoursesStore.getState().catalogueScope !== catalogueScope) {
-      useCoursesStore.setState({ catalogueScope, courses: [], publicCoursesStatus: 'loading' });
-    }
-
-    if (catalogueScope === 'full') {
-      const publish = (state: ReturnType<typeof useCourseEnrollmentStore.getState>) => {
-        if (!isCurrent()) return;
-        useCoursesStore.setState({
-          courses: state.catalogRecords.flatMap((item) => {
-            const course = courseFromProductCatalogItem(item);
-            return course ? [course] : [];
-          }),
-          publicCoursesStatus: state.catalogStatus === 'idle' ? 'loading' : state.catalogStatus,
-        });
-      };
-      const unsubscribe = useCourseEnrollmentStore.subscribe((state, previous) => {
-        if (
-          state.catalogRecords !== previous.catalogRecords ||
-          state.catalogStatus !== previous.catalogStatus
-        )
-          publish(state);
-      });
-      publish(useCourseEnrollmentStore.getState());
-      return unsubscribe;
-    }
-
     if (!instructorId) {
       useCoursesStore.getState().setCourses([]);
       return;

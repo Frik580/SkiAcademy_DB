@@ -4,7 +4,7 @@ import {
   hasStudentTodayProgress,
 } from './useStudentTodayAchievements';
 import { StudentDashboardTileHeader, StudentDashboardTileBody } from './StudentDashboardTile';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { YourJourneySection } from '../../../../features/journey';
 import { getMiniCalendarDaysFromSessions } from '../../../../features/course-enrollments/sessionScheduleHelpers';
 import {
@@ -29,6 +29,8 @@ import { PresentedTodayProgressBlock } from './StudentTodayProgressBlock';
 import { StudentNextStepCard } from './StudentNextStepCard';
 import { StudentDashboardTile } from './StudentDashboardTile';
 import { StudentDashboardColumns } from './StudentDashboardColumns';
+import { useCabinetFirstLoading } from '../../useCabinetFirstLoading';
+import { CardSkeleton } from '../../../../ui/Skeleton';
 import './studentCabinetFoundation.css';
 import { useSettingsStore } from '../../../settings/settingsStore';
 import { SecondarySettingFeedback } from '../../../settings/SecondarySettingFeedback';
@@ -177,6 +179,14 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
     userProfile.uid
   );
   const schoolTimeZone = useSchoolTimeZone();
+  // Each of these adds or removes tiles, so they appear together.
+  const loading = useCabinetFirstLoading(
+    props.contentPending !== undefined &&
+      (props.contentPending ||
+        !(lessonsLoaded || lessonsError) ||
+        !(coursesLoaded || coursesError) ||
+        !(schoolTimeZone.ready || schoolTimeZone.error))
+  );
   const confirmedTimeZone = schoolTimeZone.ready ? schoolTimeZone.timeZone : undefined;
   const sessionNow = useCabinetSessionNow(nextSessionItems, confirmedTimeZone);
   const { nextSessions, participantsBySessionKey } = useMemo(
@@ -522,21 +532,36 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
       ) : null,
   };
 
+  const journey = (
+    <YourJourneySection
+      key={selectedParticipantId}
+      appearance="cabinet"
+      skillConfig={skillConfig}
+      userProfile={userProfile}
+      markerParticipant={selectedParticipant}
+      animateSequence={false}
+      fillViewport
+      onOpenDevelopment={onContinueDevelopment}
+    />
+  );
+  // Its height depends on the Participant, so it changes in the same frame as the tiles appear.
+  const shownJourney = useRef(journey);
+  if (!loading) shownJourney.current = journey;
+
   return (
     <div className="sc-cabinet-home space-y-0 pb-24 w-full min-w-0">
-      <div className="w-full shrink-0">
-        <YourJourneySection
-          key={selectedParticipantId}
-          appearance="cabinet"
-          skillConfig={skillConfig}
-          userProfile={userProfile}
-          markerParticipant={selectedParticipant}
-          animateSequence={false}
-          fillViewport
-          onOpenDevelopment={onContinueDevelopment}
-        />
-      </div>
-      <div className="sc-dashboard max-w-7xl mx-auto w-full px-4 sm:px-6 min-w-0">
+      <div className="w-full shrink-0">{shownJourney.current}</div>
+      {loading && (
+        // Lies over the hidden tiles, so it neither takes nor leaves any room.
+        <div className="absolute inset-x-0" role="status" aria-label={t('loading')}>
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
+            <CardSkeleton count={3} />
+          </div>
+        </div>
+      )}
+      <div
+        className={`sc-dashboard max-w-7xl mx-auto w-full px-4 sm:px-6 min-w-0 ${loading ? 'invisible' : ''}`}
+      >
         <header className="py-6 space-y-2.5 min-w-0">
           <p className="type-body font-medium text-[var(--ink)] break-words">
             {getGreeting(lang, getFirstName(userProfile.displayName))}

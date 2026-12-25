@@ -761,5 +761,6 @@
   "tests/unit/uiTranslations.test.ts": "app-unit",
   "tests/unit/StoreSyncHost.test.tsx": "app-unit",
   "tests/unit/deferredStart.test.tsx": "app-unit",
-  "tests/unit/zodWithoutJsonSchema.test.ts": "app-unit"
+  "tests/unit/zodWithoutJsonSchema.test.ts": "app-unit",
+  "tests/unit/useCabinetFirstLoading.test.ts": "app-unit"
 }

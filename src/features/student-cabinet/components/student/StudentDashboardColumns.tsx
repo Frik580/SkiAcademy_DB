@@ -6,7 +6,6 @@ import {
   type StudentDashboardTileKey,
 } from '../../../settings/studentDashboardLayout';
 import { STUDENT_DASHBOARD_GRID_CLASSES } from './StudentDashboardTile';
-import { HoldHeight, StableSection } from '../../../../ui/StableSection';
 
 const LEFT_TILES = getDashboardColumnKeys('left');
 const RIGHT_TILES = getDashboardColumnKeys('right');
@@ -35,14 +34,9 @@ const subscribeViewport = (onChange: () => void) => {
 export function StudentDashboardColumns({
   tiles,
   order,
-  pending = false,
-  remember = true,
 }: {
   tiles: Readonly<Record<StudentDashboardTileKey, ReactNode>>;
   order: readonly StudentDashboardTileKey[];
-  /** The tiles still wait for their data and keep the height they had the last time. */
-  pending?: boolean;
-  remember?: boolean;
 }) {
   const viewport = useSyncExternalStore(subscribeViewport, readViewport, () => 'mobile');
   const gridRef = useRef<HTMLDivElement>(null);
@@ -126,16 +120,7 @@ export function StudentDashboardColumns({
         data-dashboard-column="right"
         className="contents min-w-0 md:col-span-1 md:flex md:flex-col md:gap-4 xl:col-span-2 xl:gap-5"
       />
-      {visibleKeys.map((key) =>
-        createPortal(
-          <StableSection id={`student-${key}`} firstHeight={0} remember={remember}>
-            <HoldHeight pending={pending} />
-            {tiles[key]}
-          </StableSection>,
-          hosts[key],
-          key
-        )
-      )}
+      {visibleKeys.map((key) => createPortal(tiles[key], hosts[key], key))}
     </div>
   );
 }

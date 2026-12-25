@@ -4,7 +4,7 @@ import {
   hasStudentTodayProgress,
 } from './useStudentTodayAchievements';
 import { StudentDashboardTileHeader, StudentDashboardTileBody } from './StudentDashboardTile';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { YourJourneySection } from '../../../../features/journey';
 import { getMiniCalendarDaysFromSessions } from '../../../../features/course-enrollments/sessionScheduleHelpers';
 import {
@@ -29,8 +29,8 @@ import { PresentedTodayProgressBlock } from './StudentTodayProgressBlock';
 import { StudentNextStepCard } from './StudentNextStepCard';
 import { StudentDashboardTile } from './StudentDashboardTile';
 import { StudentDashboardColumns } from './StudentDashboardColumns';
+import { useCabinetFirstLoading } from '../../useCabinetFirstLoading';
 import { CardSkeleton } from '../../../../ui/Skeleton';
-import { HoldHeight, StableSection } from '../../../../ui/StableSection';
 import './studentCabinetFoundation.css';
 import { useSettingsStore } from '../../../settings/settingsStore';
 import { SecondarySettingFeedback } from '../../../settings/SecondarySettingFeedback';
@@ -62,9 +62,6 @@ import { buildParticipantTodayProgress } from './studentTodayProgress';
 import { useCabinetSessionNow } from './useCabinetSessionNow';
 import { useParticipantProgressDay } from './useParticipantProgressDay';
 import { DEFAULT_SKILL_CONFIG, getSkillItemSection } from '../../../../domain/achievements';
-
-/** Until then the first visit shows a loading state instead of an empty Participant. */
-const MAX_FIRST_LOADING_MS = 15_000;
 
 type StudentCabinetHomeProps = StudentCabinetHomeContext;
 
@@ -107,7 +104,6 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
     onToggleTemperatureUnit,
   } = props;
 
-  const contentPending = props.contentPending ?? false;
   const hideProgress = Boolean(userProfile.hideProgressTracking);
   const selectedParticipant = props.participantProfiles?.find(
     (participant) => participant.participantId === selectedParticipantId
@@ -183,6 +179,14 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
     userProfile.uid
   );
   const schoolTimeZone = useSchoolTimeZone();
+  // Each of these adds or removes tiles, so they appear together.
+  const loading = useCabinetFirstLoading(
+    props.contentPending !== undefined &&
+      (props.contentPending ||
+        !(lessonsLoaded || lessonsError) ||
+        !(coursesLoaded || coursesError) ||
+        !(schoolTimeZone.ready || schoolTimeZone.error))
+  );
   const confirmedTimeZone = schoolTimeZone.ready ? schoolTimeZone.timeZone : undefined;
   const sessionNow = useCabinetSessionNow(nextSessionItems, confirmedTimeZone);
   const { nextSessions, participantsBySessionKey } = useMemo(
@@ -528,32 +532,36 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
       ) : null,
   };
 
+  const journey = (
+    <YourJourneySection
+      key={selectedParticipantId}
+      appearance="cabinet"
+      skillConfig={skillConfig}
+      userProfile={userProfile}
+      markerParticipant={selectedParticipant}
+      animateSequence={false}
+      fillViewport
+      onOpenDevelopment={onContinueDevelopment}
+    />
+  );
+  // Its height depends on the Participant, so it changes in the same frame as the tiles appear.
+  const shownJourney = useRef(journey);
+  if (!loading) shownJourney.current = journey;
+
   return (
     <div className="sc-cabinet-home space-y-0 pb-24 w-full min-w-0">
-      <StableSection
-        id="student-journey"
-        maxHiddenMs={MAX_FIRST_LOADING_MS}
-        remember={props.isInitialParticipant}
-        className="w-full shrink-0"
-      >
-        <HoldHeight pending={contentPending} />
-        <YourJourneySection
-          key={selectedParticipantId}
-          appearance="cabinet"
-          skillConfig={skillConfig}
-          userProfile={userProfile}
-          markerParticipant={selectedParticipant}
-          animateSequence={false}
-          fillViewport
-          onOpenDevelopment={onContinueDevelopment}
-        />
-      </StableSection>
-      <div className="sc-dashboard stable-section max-w-7xl mx-auto w-full px-4 sm:px-6 min-w-0">
-        <div className="stable-section-loading" role="status" aria-label={t('loading')}>
+      <div className="w-full shrink-0">{shownJourney.current}</div>
+      {loading && (
+        // Lies over the hidden tiles, so it neither takes nor leaves any room.
+        <div className="absolute inset-x-0" role="status" aria-label={t('loading')}>
           <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6">
             <CardSkeleton count={3} />
           </div>
         </div>
+      )}
+      <div
+        className={`sc-dashboard max-w-7xl mx-auto w-full px-4 sm:px-6 min-w-0 ${loading ? 'invisible' : ''}`}
+      >
         <header className="py-6 space-y-2.5 min-w-0">
           <p className="type-body font-medium text-[var(--ink)] break-words">
             {getGreeting(lang, getFirstName(userProfile.displayName))}
@@ -564,12 +572,7 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
         </header>
         <SecondarySettingFeedback setting="studentDashboardLayout" t={t} showLoading={false} />
         <StudentAchievementsReadFeedback participantId={selectedParticipantId} />
-        <StudentDashboardColumns
-          tiles={tiles}
-          order={layout.order}
-          pending={contentPending}
-          remember={props.isInitialParticipant}
-        />
+        <StudentDashboardColumns tiles={tiles} order={layout.order} />
       </div>
     </div>
   );

@@ -1,7 +1,12 @@
 import React from 'react';
 import { act, cleanup, render } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HoldHeight, StableSection } from '../../src/ui/StableSection';
+import {
+  CODE_HIDDEN_MS,
+  HoldHeight,
+  StableSection,
+  useHoldSectionHeight,
+} from '../../src/ui/StableSection';
 
 let height = 400;
 let width = 1000;
@@ -75,6 +80,42 @@ describe('stable section', () => {
     expect(element(container).style.minHeight).toBe('');
   });
 
+  it('waits longer for the code of a section and gives its data the usual four seconds', async () => {
+    const Code = () => {
+      useHoldSectionHeight(true, CODE_HIDDEN_MS);
+      return null;
+    };
+    const page = (loaded: boolean) => (
+      <StableSection id="demo">
+        {loaded ? <HoldHeight key="data" pending /> : <Code key="code" />}
+      </StableSection>
+    );
+    const { container, rerender } = render(page(false));
+    vi.advanceTimersByTime(10_000);
+    expect(element(container).dataset).toHaveProperty('heightUnknown');
+    rerender(page(true));
+    await flush();
+    vi.advanceTimersByTime(3_900);
+    expect(element(container).dataset).toHaveProperty('heightUnknown');
+    vi.advanceTimersByTime(100);
+    expect(element(container).dataset).not.toHaveProperty('heightUnknown');
+  });
+
+  it('keeps the next sections below the fold when data follow code that came too late', async () => {
+    const page = (key: string) => (
+      <StableSection id="demo">
+        <HoldHeight key={key} pending />
+      </StableSection>
+    );
+    const { container, rerender } = render(page('code'));
+    vi.advanceTimersByTime(4_000);
+    const reserved = element(container).style.minHeight;
+    expect(reserved).not.toBe('');
+    rerender(page('data'));
+    await flush();
+    expect(element(container).style.minHeight).toBe(reserved);
+  });
+
   it('finds the remembered height when it is put on the page after it asked for it', async () => {
     await visitOnce();
     width = 0;
@@ -84,21 +125,6 @@ describe('stable section', () => {
     resized();
     expect(element(container).style.minHeight).toBe('400px');
     expect(element(container).dataset).not.toHaveProperty('heightUnknown');
-  });
-
-  it('does not replace the remembered height with an unusual one', async () => {
-    await visitOnce();
-    height = 900;
-    const other = render(
-      <StableSection id="demo" remember={false}>
-        <HoldHeight pending={false} />
-      </StableSection>
-    );
-    resized();
-    vi.advanceTimersByTime(300);
-    other.unmount();
-    const { container } = render(<Section pending />);
-    expect(element(container).style.minHeight).toBe('400px');
   });
 
   it('reserves the remembered height from the first frame of the next visit', async () => {

@@ -323,6 +323,25 @@ describe('Student Home dashboard historical homework sources', () => {
 });
 
 describe('Student Home dashboard grid', () => {
+  it('covers the tiles until the Participant is known and never hides them again', () => {
+    const home = (contentPending: boolean) => (
+      <MemoryRouter>
+        <StudentCabinetHome {...input('alice')} contentPending={contentPending} />
+      </MemoryRouter>
+    );
+    useLessonBookingStore.setState({ loaded: true });
+    useAccountCourseSessionStore.setState({ loaded: true });
+    const view = render(home(true));
+    const dashboard = view.container.querySelector('.sc-dashboard')!;
+    expect(screen.getByRole('status', { name: 'loading' })).toBeInTheDocument();
+    expect(dashboard).toHaveClass('invisible');
+    view.rerender(home(false));
+    expect(screen.queryByRole('status', { name: 'loading' })).toBeNull();
+    expect(dashboard).not.toHaveClass('invisible');
+    view.rerender(home(true));
+    expect(dashboard).not.toHaveClass('invisible');
+  });
+
   const tileOrder = () =>
     [
       ...screen

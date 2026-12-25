@@ -85,8 +85,8 @@ export const FinancialOverview: React.FC<FinancialOverviewProps> = ({
             >
               {revenueLabel}
             </span>
-            {revenueReady || revenueLoading ? (
-              // While loading, the line only keeps its place.
+            {!revenueTruncated ? (
+              // While loading and after a failure, the line only keeps its place.
               <span
                 className={`type-caption text-[var(--ink-dim)] block ${revenueReady ? '' : 'invisible'}`}
                 aria-hidden={!revenueReady}

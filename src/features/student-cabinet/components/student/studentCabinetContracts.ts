@@ -188,8 +188,6 @@ export type StudentProfilePanelProps = StudentProfilePanelInput & {
 export interface StudentCabinetHomeContext {
   /** The selected Participant or their progress is still on the way. */
   contentPending?: boolean;
-  /** The Participant every visit starts with: only their layout is remembered. */
-  isInitialParticipant?: boolean;
   participantProgress?: ParticipantProgressView;
   participantProfiles?: readonly SessionParticipantInput[];
   /** Account sessions before header filtering for next, countdown, and current blocks. */

@@ -16,7 +16,7 @@ import { SkillConfig } from '../../../domain/achievements';
 import { AchievementsConfig } from '../../../domain/achievements';
 import { AdminCollapsibleSection } from './settings';
 import { TableSkeleton } from '../../../ui/Skeleton';
-import { StableSection, useHoldSectionHeight } from '../../../ui/StableSection';
+import { CODE_HIDDEN_MS, StableSection, useHoldSectionHeight } from '../../../ui/StableSection';
 import {
   adminCourseEnrollmentSearchParams,
   ADMIN_CLIENT_ACCOUNT_QUERY_KEY,
@@ -139,7 +139,7 @@ const SectionLoadingFallback: React.FC<{ label: string; rows?: number }> = ({
   label,
   rows = 5,
 }) => {
-  useHoldSectionHeight(true);
+  useHoldSectionHeight(true, CODE_HIDDEN_MS);
   return (
     <div className="space-y-3 p-4">
       <div className="flex items-center justify-between pb-2">

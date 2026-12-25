@@ -237,6 +237,84 @@ for (const [name, viewport] of [
   });
 }
 
+test('client cabinet keeps its layout when the tiles differ from the last visit', async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const config = loadRuntimeConfig();
+  const profile = ensureFirestore().doc(`users/${config.studentUid}`);
+  const before = await profile.get();
+  const tasks = (count: number) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `layout_task_${index}`,
+      text: `Layout task ${index}`,
+    }));
+  try {
+    await profile.set({ customTodayTasks: tasks(0) }, { merge: true });
+    await recordShifts(page);
+    await signInStudent(page, config);
+    await page.setViewportSize(TABLET);
+    await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('[data-cabinet-state="ready"]')).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(2_500);
+    await profile.set({ customTodayTasks: tasks(5) }, { merge: true });
+    await slowCallables(page, {
+      match: /query(ManagedParticipantPicker|ParticipantProgress)ReadModels$/,
+      ms: 5_000,
+    });
+    await expectStable(page, '/cabinet', async () => {
+      await expect(page.getByText('Layout task 4')).toBeVisible({ timeout: 60_000 });
+      await expect(page.locator('#your-journey .journey-skill-card').first()).toBeVisible();
+    });
+  } finally {
+    await profile.set(before.data()!);
+  }
+});
+
+test('admin finance keeps its layout when the code of its sections is late', async ({ page }) => {
+  test.setTimeout(150_000);
+  const config = loadRuntimeConfig();
+  await recordShifts(page);
+  await signInAccount(page, { email: config.adminEmail, password: config.adminPassword });
+  await slowCallables(page);
+  // Held for 7 s: the pager is part of the guest list, and the overview has a file of its own.
+  await page.route(
+    /\/assets\/(ApplePagination|FinancialOverview|AdminFinancialOverviewHost)-/,
+    async (route) => {
+      await new Promise((done) => setTimeout(done, 7_000));
+      await route.continue().catch(() => undefined);
+    }
+  );
+  await expectStable(page, '/admin?tab=finance', async () => {
+    await expect(page.getByText('Guest 5')).toBeVisible({ timeout: 45_000 });
+    await expect(page.locator('#canonical_school_movement tbody tr')).toHaveCount(20);
+  });
+});
+
+test('client cabinet shows its tiles when the server fails or stays silent', async ({ page }) => {
+  test.setTimeout(240_000);
+  const config = loadRuntimeConfig();
+  await signInStudent(page, config);
+  const picker = /:5001\/.+\/queryManagedParticipantPickerReadModels$/;
+  const tiles = page.locator('[data-dashboard-tile="todayTasks"]');
+
+  await page.route(picker, (route) => route.abort('connectionfailed'));
+  await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+  await expect(tiles).toBeVisible({ timeout: 45_000 });
+  await page.unroute(picker);
+
+  await page.route(picker, () => undefined);
+  await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.sc-cabinet-home > [role=status]')).toBeVisible({ timeout: 30_000 });
+  await expect(tiles).toBeHidden();
+  // The placeholder gives up after 15 s; the hidden tiles already have their place on the screen.
+  await expect(page.locator('.sc-cabinet-home > [role=status]')).toHaveCount(0, {
+    timeout: 25_000,
+  });
+  await expect(tiles).toBeVisible();
+  await expect(tiles).toBeInViewport();
+});
+
 test('instructor workspace keeps its layout while the sections load', async ({ page }) => {
   test.setTimeout(150_000);
   const config = loadRuntimeConfig();

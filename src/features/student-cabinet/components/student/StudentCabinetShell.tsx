@@ -58,10 +58,7 @@ import {
 } from '../../../participant-progress';
 import { applyParticipantTodayChecklistToProfile } from '../../participantTodayChecklist';
 import { useCabinetProgressParticipantSelection } from '../../useCabinetProgressParticipantSelection';
-import {
-  isCabinetContentPending,
-  resolveInitialCabinetProgressParticipantId,
-} from '../../cabinetProgressParticipantSelection';
+import { isCabinetContentPending } from '../../cabinetProgressParticipantSelection';
 import { useCoachParticipantProgress } from '../../useCoachParticipantProgress';
 import {
   filterCabinetCourseDaysForParticipant,
@@ -606,10 +603,6 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
               progressPending,
               selectedParticipantId: selectedProgressParticipantId,
             })}
-            isInitialParticipant={
-              selectedProgressParticipantId ===
-              resolveInitialCabinetProgressParticipantId(participants)
-            }
             nextSessionItems={props.accountSessionItems ?? props.sessionItems ?? []}
           />
         )}

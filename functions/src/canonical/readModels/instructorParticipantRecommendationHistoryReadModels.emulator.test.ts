@@ -11,9 +11,7 @@ import {
   ParticipantBlockSchema,
   ParticipantIdSchema,
   ParticipantManagementSchema,
-  TestActorAssignmentSchema,
   TestActorSchema,
-  TestSessionSchema,
   instructorRelationshipExpiresAt,
   instructorRelationshipIdFromPair,
   participantBlockIdFromDirection,
@@ -371,14 +369,13 @@ describeEmulator('instructor recommendation history with canonical Firestore', (
     }
   });
 
-  it('isolates LIVE and TEST resources and rejects a LIVE cursor in TEST', async () => {
+  it('hides TEST resources from LIVE and refuses the TestActor with a LIVE cursor', async () => {
     const testSessionId = 'test_recommendation_history';
     const actor = db.doc(`test_actors/${uid}`);
-    const assignment = db.doc(`test_actor_assignments/${uid}`);
     await seedHistory(21);
     const live = await call();
     expect(live.nextCursor).toBeDefined();
-    const testId = await feedback(50, { dataScope: 'test', testSessionId });
+    await feedback(50, { dataScope: 'test', testSessionId });
     await feedback(51, { dataScope: 'test', testSessionId: 'test_other_session' });
     await Promise.all([
       actor.set(
@@ -392,39 +389,18 @@ describeEmulator('instructor recommendation history with canonical Firestore', (
           ...metadata,
         })
       ),
-      assignment.set(
-        TestActorAssignmentSchema.parse({
-          accountId: uid,
-          activeTestSessionId: testSessionId,
-          revision: 1,
-          updatedAt: revenueAt,
-          audit: revenueAudit,
-        })
-      ),
-      db.doc(`test_sessions/${testSessionId}`).set(
-        TestSessionSchema.parse({
-          testSessionId,
-          schemaVersion: 1,
-          status: 'active',
-          label: 'Recommendations',
-          createdByAccountId: uid,
-          config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-          inventoryRevision: 1,
-          ...metadata,
-        })
-      ),
       db.doc(`users/${uid}`).update({ dataScope: 'test' }),
       db.doc(`participants/${participantId}`).update({ dataScope: 'test', testSessionId }),
     ]);
     try {
-      await expect(call()).rejects.toMatchObject({ code: 'permission-denied' });
+      const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
       await booking(participantId, { dataScope: 'test', testSessionId });
-      expect((await call()).items.map((item) => item.feedbackId)).toEqual([testId]);
-      await expect(call({ cursor: live.nextCursor })).rejects.toMatchObject({
-        code: 'permission-denied',
-      });
+      await expect(call()).rejects.toMatchObject(retired);
+      await expect(call({ cursor: live.nextCursor })).rejects.toMatchObject(retired);
+      await actor.delete();
+      await expect(call()).rejects.toMatchObject(retired);
     } finally {
-      await Promise.all([actor.delete(), assignment.delete()]);
+      await actor.delete();
     }
   });
 

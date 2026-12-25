@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import type { CallableRequest } from 'firebase-functions/v2/https';
 import {
   AccountIdSchema,
   CourseDaySchema,
@@ -11,7 +10,6 @@ import {
   ParticipantIdSchema,
   TestActorSchema,
   TestSessionMaintenanceError,
-  TestSessionPolicyError,
   TEST_SESSION_DELETE_CONFIRMATION,
   TEST_SESSION_RESET_CONFIRMATION,
   testCourseIdFromLiveSource,
@@ -20,7 +18,6 @@ import {
   type TestSessionLifecycleResult,
 } from '@ski-academy/shared-domain';
 import { createFirestoreCanonicalTransactionExecutor } from '../transactions/firestoreTransactionExecutor';
-import { createExecuteTestSessionLifecycleHandler } from './executeTestSessionLifecycleCallable';
 import {
   createFirestoreCanonicalExecutionScopeStore,
   resolveCanonicalExecutionScope,
@@ -256,28 +253,6 @@ describe.skipIf(!runsOnFirestoreEmulator)('T42B-7 TestSession lifecycle emulator
     expect(second.testSessionId).toBe(first.testSessionId);
     expect(second.outcome).toBe('already_completed');
     expect((await firestore.collection('test_sessions').get()).size).toBe(1);
-  });
-
-  it('checks the current administrator role before reserving a session', async () => {
-    const demotedBeforeReservation = new Proxy(firestore, {
-      get(target, property) {
-        if (property === 'runTransaction') {
-          return async (...args: Parameters<Firestore['runTransaction']>) => {
-            await target.doc(`users/${adminId}`).update({ role: 'user' });
-            return target.runTransaction(...args);
-          };
-        }
-        const value: unknown = Reflect.get(target, property);
-        return typeof value === 'function' ? value.bind(target) : value;
-      },
-    });
-    const handler = createExecuteTestSessionLifecycleHandler(demotedBeforeReservation);
-    await expect(handler({
-      auth: { uid: adminId },
-      data: createInput('idem_t42b7_role_change'),
-    } as CallableRequest<Record<string, unknown>>)).rejects.toMatchObject({ code: 'permission-denied' });
-    expect((await firestore.collection('test_sessions').get()).empty).toBe(true);
-    expect((await firestore.doc('test_session_active_slots/v1').get()).exists).toBe(false);
   });
 
   it.each([
@@ -562,7 +537,7 @@ describe.skipIf(!runsOnFirestoreEmulator)('T42B-7 TestSession lifecycle emulator
         accountLifecycleStatus: 'active',
         isAdministrator: false,
       })
-    ).rejects.toBeInstanceOf(TestSessionPolicyError);
+    ).rejects.toMatchObject({ code: 'TEST_SESSIONS_RETIRED' });
     await expect(
       resolveCanonicalExecutionScope(createFirestoreCanonicalExecutionScopeStore(firestore), {
         accountId: adminId,

@@ -20,6 +20,7 @@ const actorAccountId = AccountIdSchema.parse('account_catalogue_actor_01');
 const adminAccountId = AccountIdSchema.parse('account_catalogue_admin_01');
 const sessionA = TestSessionIdSchema.parse('test_catalogue_callable_a01');
 const sessionB = TestSessionIdSchema.parse('test_catalogue_callable_b01');
+const retired = { code: 'permission-denied', details: { code: 'TEST_SESSIONS_RETIRED' } };
 const createdAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
 const correlationId = CorrelationIdSchema.parse('correlation_catalogue_callable_01');
 const audit = {
@@ -171,20 +172,8 @@ describe('queryBookingInstructorCatalogueReadModels callable', () => {
     expect(result.items.map((item) => item.name)).toEqual(['Arsenii', 'Elena']);
   });
 
-  it('returns the assigned TestSession instructor without a client session id', async () => {
-    const result = await handler(request(actorAccountId, {}));
-    expect(result.items.map((item) => item.name)).toEqual(['Test Coach']);
-  });
-
-  it('accepts the browser payload and ignores the rs:live request key', async () => {
-    const result = await handler(
-      request(actorAccountId, {
-        idempotencyKey: 'read:booking_instructor_catalogue:rs:live',
-      })
-    );
-    expect(result.items.map((item) => item.name)).toEqual(['Test Coach']);
-    expect(result.items.map((item) => item.name)).not.toContain('Arsenii');
-    expect(result.items.map((item) => item.name)).not.toContain('Elena');
+  it('refuses a TestActor and never answers with either scope', async () => {
+    await expect(handler(request(actorAccountId, {}))).rejects.toMatchObject(retired);
   });
 
   it('returns LIVE instructors when a LIVE account sends the same request key', async () => {
@@ -196,86 +185,16 @@ describe('queryBookingInstructorCatalogueReadModels callable', () => {
     expect(result.items.map((item) => item.name)).toEqual(['Arsenii', 'Elena']);
   });
 
-  it('rejects an unassigned TestActor', async () => {
-    const unassigned = firestore();
-    const missingAssignment = {
-      collection(name: string) {
-        return {
-          doc(id: string) {
-            if (name === 'test_actor_assignments') {
-              return { get: async () => ({ exists: false, data: () => undefined }) };
-            }
-            return unassigned.collection(name).doc(id);
-          },
-          limit(count: number) {
-            return unassigned.collection(name).limit(count);
-          },
-        };
-      },
-    } as unknown as Firestore;
-    await expect(
-      createQueryBookingInstructorCatalogueReadModelsHandler(missingAssignment)(
-        request(actorAccountId)
-      )
-    ).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_ACTOR_NO_SESSION' },
-    });
-  });
-
-  it('rejects an inactive assigned TestSession', async () => {
-    const inactive = firestore();
-    const wrapped = {
-      collection(name: string) {
-        return {
-          doc(id: string) {
-            if (name === 'test_actor_assignments' && id === actorAccountId) {
-              return {
-                get: async () => ({
-                  exists: true,
-                  data: () =>
-                    TestActorAssignmentSchema.parse({
-                      accountId: actorAccountId,
-                      activeTestSessionId: sessionB,
-                      revision: 1,
-                      updatedAt: createdAt,
-                      audit,
-                    }),
-                }),
-              };
-            }
-            return inactive.collection(name).doc(id);
-          },
-          limit: (...args: unknown[]) => inactive.collection(name).limit(...(args as [number])),
-        };
-      },
-    } as unknown as Firestore;
-    await expect(
-      createQueryBookingInstructorCatalogueReadModelsHandler(wrapped)(request(actorAccountId))
-    ).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_SESSION_NOT_ACTIVE' },
-    });
-  });
-
   it('keeps an explicit LIVE administrator on LIVE instructors', async () => {
     const result = await handler(request(adminAccountId));
     expect(result.items.map((item) => item.name)).toEqual(['Arsenii', 'Elena']);
   });
 
-  it('returns the requested TestSession for an administrator', async () => {
-    const result = await handler(
-      request(adminAccountId, { requestedTestSessionId: sessionA })
-    );
-    expect(result.items.map((item) => item.name)).toEqual(['Test Coach']);
-  });
-
-  it('does not let a TestActor choose a session', async () => {
-    await expect(
-      handler(request(actorAccountId, { requestedTestSessionId: sessionA }))
-    ).rejects.toMatchObject({
-      code: 'permission-denied',
-      details: { code: 'TEST_ACTOR_REQUEST_FORBIDDEN' },
-    });
+  it('refuses a requested TestSession for an administrator and a TestActor', async () => {
+    for (const uid of [adminAccountId, actorAccountId]) {
+      await expect(
+        handler(request(uid, { requestedTestSessionId: sessionA }))
+      ).rejects.toMatchObject(retired);
+    }
   });
 });

@@ -1,9 +1,12 @@
 ---
-status: accepted
+status: superseded by ADR-0012
 date: 2026-09-20
 ---
 
 # ADR-0010: Canonical Test Sessions and Live/Test Data Isolation
+
+> **Superseded on 2026-12-25** by
+> [ADR-0012](0012-separate-production-and-staging-environments.md). The text below is history.
 
 Carve Academy will keep one production Firebase project and isolate test work
 through server-authoritative Test Sessions, not a separate staging project and

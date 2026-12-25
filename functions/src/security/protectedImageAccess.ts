@@ -14,6 +14,7 @@ import {
 } from '@ski-academy/shared-domain';
 import { requireActiveAccount } from './activeAccount';
 import { createFirestoreCanonicalExecutionScopeStore } from '../canonical/testSessions/canonicalExecutionScopeResolver';
+import { testSessionsRetiredHttpsError } from '../canonical/testSessions/testSessionsRetired';
 import { resolveCanonicalReadScope } from '../canonical/testSessions/canonicalReadScopeResolver';
 import {
   loadTargetedAccountManagerAuthorization,
@@ -54,6 +55,8 @@ export async function authorizeProtectedImage(
   token?: DecodedIdToken
 ) {
   let path = protectedImagePath(rawPath);
+  // Never ignore the session of an old tab: its LIVE-path upload was meant for TEST.
+  if (requestedSession !== undefined) throw testSessionsRetiredHttpsError();
   const read = async (name: string) => (await db.doc(name).get()).data();
   const profile = await read(`users/${uid}`);
   const account = requireActiveAccount(uid, profile);

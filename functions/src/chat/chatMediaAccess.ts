@@ -2,12 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Transaction } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
-import {
-  AccountIdSchema,
-  normalizeFirestoreDocument,
-  type Account,
-} from '@ski-academy/shared-domain';
-import { resolveCanonicalExecutionScope } from '../canonical/testSessions/canonicalExecutionScopeResolver';
+import type { Account } from '@ski-academy/shared-domain';
 import { requireActiveAccount } from '../security/activeAccount';
 import { requireAdministratorAccountSessionPolicy } from '../security/administratorSession';
 
@@ -60,49 +55,20 @@ export async function authorizeChatMedia(
     if (!account) throw new HttpsError('permission-denied', 'Inactive account');
     const admin = account.role === 'admin';
     const actor = await read(`test_actors/${uid}`);
-    if (path.sessionId || actor) {
-      const scope = await resolveCanonicalExecutionScope(
-        {
-          readTestActor: async () => normalizeFirestoreDocument(actor),
-          readTestActorAssignment: async () =>
-            normalizeFirestoreDocument(await read(`test_actor_assignments/${uid}`)),
-          readTestSession: async (id) =>
-            normalizeFirestoreDocument(await read(`test_sessions/${id}`)),
-        },
-        {
-          accountId: AccountIdSchema.parse(uid),
-          accountLifecycleStatus: account.lifecycle?.status,
-          isAdministrator: admin,
-          requestedTestSessionId: actor ? undefined : path.sessionId,
-        }
-      ).catch(() => {
-        throw new HttpsError('permission-denied', 'Invalid canonical TEST scope');
-      });
-      if (scope.dataScope !== 'test' || scope.testSessionId !== path.sessionId)
-        throw new HttpsError('permission-denied', 'Mismatched active TEST assignment');
-      if (actor && canonicalAccount.dataScope !== 'test')
-        throw new HttpsError('permission-denied', 'Inconsistent TEST identity');
-    }
-    if (path.sessionId) {
-      const membership = await read(`test_sessions/${path.sessionId}/membership/${uid}`);
-      if (!membership || (!admin && actor?.allowed !== true))
-        throw new HttpsError('permission-denied', 'Invalid TEST context');
-      if (!admin && account.testSessionId && account.testSessionId !== path.sessionId)
-        throw new HttpsError('permission-denied', 'Mismatched TEST account');
-    } else if (
+    // ADR-0012: TEST media paths and TEST principals are refused, never resolved.
+    if (
+      path.sessionId ||
       actor ||
       (account.dataScope !== undefined && account.dataScope !== 'live') ||
       account.testSessionId
     ) {
-      throw new HttpsError('permission-denied', 'TEST principal on LIVE path');
+      throw new HttpsError('permission-denied', 'TEST chat access is retired');
     }
-    if (admin && !path.sessionId) requireAdministratorAccountSessionPolicy(account, token);
+    if (admin) requireAdministratorAccountSessionPolicy(account, token);
     const booking = await read(`bookings/${path.threadId}`);
     const course = await read(`courses/${path.threadId}`);
     const inScope = (record: FirebaseFirestore.DocumentData) =>
-      path.sessionId
-        ? record.dataScope === 'test' && record.testSessionId === path.sessionId
-        : (record.dataScope === undefined || record.dataScope === 'live') && !record.testSessionId;
+      (record.dataScope === undefined || record.dataScope === 'live') && !record.testSessionId;
     // A collision cannot use the course branch to bypass Booking authorization.
     const subject = booking ?? course;
     if (!subject || !inScope(subject) || (booking && course && !inScope(course)))

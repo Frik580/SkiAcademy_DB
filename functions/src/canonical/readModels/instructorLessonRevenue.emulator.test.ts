@@ -3,8 +3,6 @@ import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
   TestActorSchema,
-  TestActorAssignmentSchema,
-  TestSessionSchema,
 } from '@ski-academy/shared-domain';
 import {
   revenueAccount,
@@ -238,37 +236,12 @@ describeEmulator('instructor revenue transactions and callable authorization', (
         audit: revenueAudit,
       })
     );
-    await db.doc('test_actor_assignments/revenue_coach').set(
-      TestActorAssignmentSchema.parse({
-        accountId: 'revenue_coach',
-        activeTestSessionId: 'test_revenue',
-        revision: 1,
-        updatedAt: revenueAt,
-        audit: revenueAudit,
-      })
-    );
-    await db.doc('test_sessions/test_revenue').set(
-      TestSessionSchema.parse({
-        testSessionId: 'test_revenue',
-        schemaVersion: 1,
-        status: 'active',
-        label: 'Revenue Test',
-        createdByAccountId: 'revenue_admin',
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 1,
-        revision: 1,
-        createdAt: revenueAt,
-        updatedAt: revenueAt,
-        audit: revenueAudit,
-      })
-    );
+    // ADR-0012: the projection stays isolated, but nobody can open the TEST scope.
     const handler = createResolveInstructorLessonRevenueHandler(db);
-    expect((await handler({ auth: { uid: 'revenue_coach' }, data: {} } as never)).summaryPath).toBe(
-      testSummary.path
-    );
-    await db.doc('test_sessions/test_revenue').update({ status: 'locked' });
-    await expect(
-      handler({ auth: { uid: 'revenue_coach' }, data: {} } as never)
-    ).rejects.toMatchObject({ code: 'failed-precondition' });
+    const read = () => handler({ auth: { uid: 'revenue_coach' }, data: {} } as never);
+    const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
+    await expect(read()).rejects.toMatchObject(retired);
+    await db.doc('test_actors/revenue_coach').delete();
+    await expect(read()).rejects.toMatchObject(retired);
   });
 });

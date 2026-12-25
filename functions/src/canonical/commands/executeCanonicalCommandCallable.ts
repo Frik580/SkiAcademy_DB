@@ -8,7 +8,6 @@ import type {
 } from '@ski-academy/shared-domain';
 import {
   CanonicalCommandError,
-  TestSessionPolicyError,
   identityDocumentMatchesReadScope,
 } from '@ski-academy/shared-domain';
 import { instructorCatalogPath } from '../bookings/bookingStore';
@@ -44,6 +43,7 @@ import {
   createFirestoreCanonicalExecutionScopeStore,
   resolveCanonicalExecutionScope,
 } from '../testSessions';
+import { testSessionsRetiredHttpsError } from '../testSessions/testSessionsRetired';
 
 function readCallableAccountProfile(
   data: Record<string, unknown> | undefined
@@ -71,31 +71,7 @@ function mapCallableContextError(error: unknown): never {
 
 function mapExecutionScopeError(error: unknown): never {
   if (error instanceof CanonicalExecutionScopeError) {
-    const invalidArgument = error.code === 'TEST_SESSION_ID_INVALID';
-    const permissionDenied =
-      error.code === 'TEST_SESSION_FORBIDDEN' ||
-      error.code === 'TEST_ACTOR_DISABLED' ||
-      error.code === 'TEST_ACTOR_REQUEST_FORBIDDEN' ||
-      error.code === 'TEST_ACTOR_ACCOUNT_INACTIVE';
-    throw new HttpsError(
-      invalidArgument
-        ? 'invalid-argument'
-        : permissionDenied
-          ? 'permission-denied'
-          : 'failed-precondition',
-      invalidArgument
-        ? 'The requested Test Session ID is invalid.'
-        : permissionDenied
-          ? 'This Test Session context is not permitted.'
-          : 'The Test Session context is unavailable.',
-      { code: error.code }
-    );
-  }
-  if (error instanceof TestSessionPolicyError) {
-    throw new HttpsError('failed-precondition', 'The Test Session is not active.', {
-      code: error.code,
-      ...(error.status === undefined ? {} : { status: error.status }),
-    });
+    throw testSessionsRetiredHttpsError();
   }
   throw error;
 }
@@ -206,6 +182,7 @@ export function createExecuteCanonicalCommandHandler(
         accountId: accountContext.accountId,
         accountLifecycleStatus: account?.lifecycle.status,
         isAdministrator: isAdministratorProfile(profile),
+        accountRecord: userData,
         requestedTestSessionId: transportInput.requestedTestSessionId,
       });
     } catch (error) {

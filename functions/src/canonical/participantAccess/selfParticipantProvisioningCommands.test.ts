@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   AccountIdSchema,
   AccountSchema,
-  CommandIdSchema,
   CorrelationIdSchema,
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
@@ -15,15 +14,10 @@ import {
   testCanonicalExecutionScope,
   timestampFromDate,
   type CommandEnvelope,
-  type TestSessionStatus,
 } from '@ski-academy/shared-domain';
 import { createAuthoritativeCommandClock } from '../commands/commandClock';
 import { createProductionCanonicalCommands } from '../commands/canonicalCommands';
 import { createInMemoryCanonicalTransactionExecutor } from '../transactions';
-import {
-  resolveCanonicalExecutionScope,
-  type CanonicalExecutionScopeStore,
-} from '../testSessions/canonicalExecutionScopeResolver';
 import { buildSelfIdentityProjectionRepair } from './selfParticipantProvisioningCommands';
 
 const accountId = AccountIdSchema.parse('account_self_provisioning_unit');
@@ -518,7 +512,6 @@ describe('canonical self Participant provisioning', () => {
 const testSessionId = TestSessionIdSchema.parse('test_provision_self_01');
 const otherSessionId = TestSessionIdSchema.parse('test_provision_self_02');
 const testScope = testCanonicalExecutionScope(testSessionId);
-const scopeCommandId = CommandIdSchema.parse('command_provision_test_scope_01');
 const dependentParticipantId = ParticipantIdSchema.parse('participant_test_dependent_unit');
 const dependentManagementId = ParticipantManagementIdSchema.parse('management_test_dependent_unit');
 
@@ -583,70 +576,11 @@ function seedProvisionedTestIdentity(input: {
   return seeded;
 }
 
-function scopeStore(input: {
-  readonly actor?: boolean;
-  readonly assignment?: boolean;
-  readonly status?: TestSessionStatus;
-}): CanonicalExecutionScopeStore {
-  const audit = {
-    createdByCommandId: scopeCommandId,
-    lastChangedByCommandId: scopeCommandId,
-    correlationId,
-  };
-  return {
-    async readTestActor() {
-      if (!input.actor) return undefined;
-      return {
-        accountId,
-        participantIds: [ParticipantIdSchema.parse('participant_existing_self_unit')],
-        kind: 'test_parent',
-        allowed: true,
-        dataScope: 'test',
-        revision: 1,
-        createdAt: decidedAt,
-        updatedAt: decidedAt,
-        audit,
-      };
-    },
-    async readTestActorAssignment() {
-      if (!input.assignment) return undefined;
-      return {
-        accountId,
-        activeTestSessionId: testSessionId,
-        revision: 1,
-        updatedAt: decidedAt,
-        audit,
-      };
-    },
-    async readTestSession() {
-      return {
-        testSessionId,
-        schemaVersion: 1,
-        status: input.status ?? 'active',
-        label: 'Provision fixture',
-        createdByAccountId: accountId,
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 0,
-        revision: 1,
-        createdAt: decidedAt,
-        updatedAt: decidedAt,
-        audit,
-      };
-    },
-  };
-}
-
 describe('TestActor provision_self_participant existing identity', () => {
   it('resolves an assigned TestActor with a provisioned TEST self Participant and does not mutate identity', async () => {
     const seeded = seedProvisionedTestIdentity({ includeDependent: true, profileDisplayName: 'Drifted Name' });
     const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
     const before = identityDocuments(executor.snapshot());
-
-    const scope = await resolveCanonicalExecutionScope(
-      scopeStore({ actor: true, assignment: true, status: 'active' }),
-      { accountId, accountLifecycleStatus: 'active', isAdministrator: false }
-    );
-    expect(scope).toEqual(testScope);
 
     const result = await commands(executor, testScope).execute(
       envelope('provision-self-participant-v2')
@@ -720,23 +654,6 @@ describe('TestActor provision_self_participant existing identity', () => {
     ).toBe(otherSessionId);
   });
 
-  it('does not reach provisioning when the TestActor has no assignment or an inactive session', async () => {
-    await expect(
-      resolveCanonicalExecutionScope(scopeStore({ actor: true, assignment: false }), {
-        accountId,
-        accountLifecycleStatus: 'active',
-        isAdministrator: false,
-      })
-    ).rejects.toEqual(expect.objectContaining({ code: 'TEST_ACTOR_NO_SESSION' }));
-
-    await expect(
-      resolveCanonicalExecutionScope(
-        scopeStore({ actor: true, assignment: true, status: 'locked' }),
-        { accountId, accountLifecycleStatus: 'active', isAdministrator: false }
-      )
-    ).rejects.toEqual(expect.objectContaining({ code: 'TEST_SESSION_NOT_ACTIVE' }));
-  });
-
   it('keeps the public idempotency key in separate LIVE and TEST namespaces', () => {
     const actorScope = encodeCommandActorScope(accountCommandActor(accountId));
     const publicKey = 'provision-self-participant-v2';
@@ -764,12 +681,6 @@ describe('TestActor provision_self_participant existing identity', () => {
     seeded.docs['monetary_events/monetary_event_login_seed'] = { eventKind: 'wallet_credit' };
     seeded.docs['settings/starter_credit'] = { amountKzt: 250 };
     const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
-    const scope = await resolveCanonicalExecutionScope(
-      scopeStore({ actor: true, assignment: true, status: 'active' }),
-      { accountId, accountLifecycleStatus: 'active', isAdministrator: false }
-    );
-    expect(scope).toEqual({ dataScope: 'test', testSessionId });
-
     const provision = await commands(executor, testScope).execute(
       envelope('provision-self-participant-v2')
     );

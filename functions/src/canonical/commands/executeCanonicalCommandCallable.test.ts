@@ -5,7 +5,10 @@ import { error as logError, warn } from 'firebase-functions/logger';
 import { requireCurrentAdministratorSession } from '../../security/administratorSession';
 import { createExecuteCanonicalCommandHandler } from './executeCanonicalCommandCallable';
 
-const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
+const { execute, readTestActor } = vi.hoisted(() => ({
+  execute: vi.fn(),
+  readTestActor: vi.fn(async (): Promise<Record<string, unknown> | undefined> => undefined),
+}));
 vi.mock('firebase-functions/logger', () => ({ error: vi.fn(), warn: vi.fn() }));
 vi.mock('./canonicalCommandRuntime', () => ({
   createCanonicalCommandRuntime: () => ({ createCommands: () => ({ execute }) }),
@@ -13,8 +16,7 @@ vi.mock('./canonicalCommandRuntime', () => ({
 }));
 vi.mock('../testSessions', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../testSessions')>()),
-  createFirestoreCanonicalExecutionScopeStore: vi.fn(),
-  resolveCanonicalExecutionScope: async () => ({ dataScope: 'live' }),
+  createFirestoreCanonicalExecutionScopeStore: () => ({ readTestActor }),
 }));
 
 describe('canonical callable unexpected exception diagnostics', () => {
@@ -200,6 +202,29 @@ describe('canonical callable authorization inputs', () => {
     );
     }
   );
+
+  it.each([
+    ['TEST Account without a registry record', { dataScope: 'test' }, undefined, {}],
+    ['registered TestActor', { dataScope: 'live' }, { allowed: true }, {}],
+    [
+      'old tab with a requested session',
+      { dataScope: 'live' },
+      undefined,
+      { requestedTestSessionId: 'test_old_tab' },
+    ],
+  ])('refuses a %s before dispatch and logs it', async (_, scope, actor, extra) => {
+    if (actor) readTestActor.mockResolvedValueOnce(actor);
+    const { result } = call({ kind: 'block_participant', ...extra }, { role: 'user', ...scope });
+    await expect(result).rejects.toMatchObject({
+      code: 'permission-denied',
+      details: { code: 'TEST_SESSIONS_RETIRED' },
+    });
+    expect(execute).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledExactlyOnceWith(
+      'Canonical security command event',
+      expect.objectContaining({ resultCode: 'TEST_SESSIONS_RETIRED' })
+    );
+  });
 
   it('rejects unknown command kinds before an Account read', async () => {
     const { get, result } = call({ kind: 'toString' });

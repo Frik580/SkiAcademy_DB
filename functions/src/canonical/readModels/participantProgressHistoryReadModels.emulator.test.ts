@@ -12,8 +12,6 @@ import {
   instructorRelationshipExpiresAt,
   participantBlockIdFromDirection,
   TestActorSchema,
-  TestActorAssignmentSchema,
-  TestSessionSchema,
 } from '@ski-academy/shared-domain';
 import {
   revenueAccount,
@@ -336,7 +334,7 @@ describeEmulator('progress history canonical Firestore integration', () => {
       call({ ...input, participantId: 'history_sibling', cursor: first.nextCursor })
     ).rejects.toMatchObject({ code: 'permission-denied' });
   });
-  it('resolves TEST actor scope server-side and isolates sessions and LIVE legacy rows', async () => {
+  it('hides TEST rows from LIVE and refuses the TestActor', async () => {
     await db.doc(`participant_progress_events/${participantId}_26`).set({
       ...(await db.doc(`participant_progress_events/${participantId}_1`).get()).data(),
       revision: 26,
@@ -355,36 +353,16 @@ describeEmulator('progress history canonical Firestore integration', () => {
         ...metadata,
       })
     );
-    await db.doc('test_actor_assignments/revenue_coach').set(
-      TestActorAssignmentSchema.parse({
-        accountId: 'revenue_coach',
-        activeTestSessionId: 'test_history',
-        revision: 1,
-        updatedAt: revenueAt,
-        audit: revenueAudit,
-      })
-    );
-    await db.doc('test_sessions/test_history').set(
-      TestSessionSchema.parse({
-        testSessionId: 'test_history',
-        schemaVersion: 1,
-        status: 'active',
-        label: 'History',
-        createdByAccountId: 'history_admin',
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 1,
-        ...metadata,
-      })
-    );
     await db.doc('users/revenue_coach').update({ dataScope: 'test' });
     await db
       .doc(`participants/${participantId}`)
       .update({ dataScope: 'test', testSessionId: 'test_history' });
-    expect((await call()).items.map((row) => row.revision)).toEqual([26]);
+    const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
+    await expect(call()).rejects.toMatchObject(retired);
     await expect(
       call({ ...input, requestedTestSessionId: 'test_unrelated' })
-    ).rejects.toMatchObject({ code: 'permission-denied' });
-    await db.doc('test_sessions/test_history').update({ status: 'locked' });
-    await expect(call()).rejects.toMatchObject({ code: 'failed-precondition' });
+    ).rejects.toMatchObject(retired);
+    await db.doc('test_actors/revenue_coach').delete();
+    await expect(call()).rejects.toMatchObject(retired);
   });
 });

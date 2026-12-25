@@ -298,6 +298,7 @@ const liveParticipantId = ParticipantIdSchema.parse('participant_live_cabinet_01
 const testParticipantId = ParticipantIdSchema.parse('participant_test_actor_01');
 const liveManagementId = ParticipantManagementIdSchema.parse('management_live_cabinet_01');
 const testManagementId = ParticipantManagementIdSchema.parse('management_test_actor_01');
+const retired = { code: 'permission-denied', details: { code: 'TEST_SESSIONS_RETIRED' } };
 const sessionA = TestSessionIdSchema.parse('test_read_scope_01');
 const sessionB = TestSessionIdSchema.parse('test_read_scope_02');
 const instructorIdForScope = InstructorIdSchema.parse('instructor_test_actor_01');
@@ -310,7 +311,7 @@ const scopeAt = timestampFromDate(new Date('2026-09-21T00:00:00.000Z'));
 const futureStart = timestampFromDate(new Date('2026-12-01T09:00:00.000Z'));
 const futureEnd = timestampFromDate(new Date('2026-12-01T10:00:00.000Z'));
 
-function scopeSession(id: typeof sessionA, status: 'active' | 'closed') {
+function scopeSession(id: typeof sessionA, status: 'active') {
   return {
     testSessionId: id,
     schemaVersion: 1,
@@ -377,10 +378,7 @@ function scopeBooking(input: {
   };
 }
 
-function createTestActorReadFirestore(input: {
-  readonly sessionAStatus?: 'active' | 'closed';
-  readonly assignTestActor?: boolean;
-}): Firestore {
+function createTestActorReadFirestore(): Firestore {
   const docs = new Map<string, Record<string, unknown>>();
   const put = (path: string, data: Record<string, unknown>) => docs.set(path, data);
   put(`users/${liveAccountId}`, scopeAccount(liveAccountId));
@@ -397,16 +395,14 @@ function createTestActorReadFirestore(input: {
     updatedAt: scopeAt,
     audit: scopeAudit,
   });
-  if (input.assignTestActor !== false) {
-    put(`test_actor_assignments/${testAccountId}`, {
-      accountId: testAccountId,
-      activeTestSessionId: sessionA,
-      revision: 1,
-      updatedAt: scopeAt,
-      audit: scopeAudit,
-    });
-  }
-  put(`test_sessions/${sessionA}`, scopeSession(sessionA, input.sessionAStatus ?? 'active'));
+  put(`test_actor_assignments/${testAccountId}`, {
+    accountId: testAccountId,
+    activeTestSessionId: sessionA,
+    revision: 1,
+    updatedAt: scopeAt,
+    audit: scopeAudit,
+  });
+  put(`test_sessions/${sessionA}`, scopeSession(sessionA, 'active'));
   put(`test_sessions/${sessionB}`, scopeSession(sessionB, 'active'));
   put(`participant_management/${liveManagementId}`, {
     participantManagementId: liveManagementId,
@@ -581,56 +577,26 @@ describe('queryLessonBookingReadModelsCallable TestActor account_hot', () => {
   });
 
   it('lets a LIVE account read only LIVE bookings with the default request', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore({}));
+    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore());
     const result = await handler(accountHot(liveAccountId));
     expect(result.scope).toBe('account_hot');
     if (result.scope !== 'account_hot') return;
     expect(result.items.map((item) => item.bookingId)).toEqual(['booking_live_cabinet_hot']);
   });
 
-  it('resolves an assigned TestActor to TEST without a client session id', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore({}));
-    const result = await handler(accountHot(testAccountId));
-    expect(result.scope).toBe('account_hot');
-    if (result.scope !== 'account_hot') return;
-    expect(result.items.map((item) => item.bookingId)).toEqual(['booking_test_actor_same']);
-  });
-
-  it('fails closed when a TestActor has no assignment', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(
-      createTestActorReadFirestore({ assignTestActor: false })
-    );
-    await expect(handler(accountHot(testAccountId))).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_ACTOR_NO_SESSION' },
-    });
-  });
-
-  it('fails closed when the assigned TestSession is closed', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(
-      createTestActorReadFirestore({ sessionAStatus: 'closed' })
-    );
-    await expect(handler(accountHot(testAccountId))).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_SESSION_NOT_ACTIVE' },
-    });
-  });
-
-  it('rejects a TestActor request for another session', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore({}));
+  it('refuses a TestActor with and without a requested session', async () => {
+    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore());
+    await expect(handler(accountHot(testAccountId))).rejects.toMatchObject(retired);
     await expect(
       handler({
         data: { scope: 'account_hot', requestedTestSessionId: sessionB },
         auth: { uid: testAccountId },
       } as CallableRequest<Record<string, unknown>>)
-    ).rejects.toMatchObject({
-      code: 'permission-denied',
-      details: { code: 'TEST_ACTOR_REQUEST_FORBIDDEN' },
-    });
+    ).rejects.toMatchObject(retired);
   });
 
-  it('keeps an ordinary Admin read on LIVE until Test context is requested', async () => {
-    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore({}));
+  it('keeps an Admin read on LIVE and refuses a requested Test context', async () => {
+    const handler = createQueryLessonBookingReadModelsHandler(createTestActorReadFirestore());
     await expect(
       handler({
         data: { scope: 'admin_detail', bookingId: 'booking_test_actor_same' },
@@ -651,6 +617,6 @@ describe('queryLessonBookingReadModelsCallable TestActor account_hot', () => {
         },
         auth: { uid: adminAccountId },
       } as CallableRequest<Record<string, unknown>>)
-    ).rejects.toThrow(/payments\//);
+    ).rejects.toMatchObject(retired);
   });
 });

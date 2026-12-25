@@ -1,5 +1,9 @@
 # T42 Canonical Test Sessions
 
+> **Retired on 2026-12-25** by
+> [ADR-0012](adr/0012-separate-production-and-staging-environments.md); removal is tracked in
+> [CA-ARCH-01](architecture/ca-arch-01-test-sessions-retirement.md). The text below is history.
+
 Date: 2026-09-22
 
 Status: **IN PROGRESS / T42B-8B EXECUTED (2026-09-22) / T42B-8C NOT STARTED**

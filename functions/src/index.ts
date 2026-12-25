@@ -64,8 +64,10 @@ import { createQueryInstructorParticipantRecommendationHistoryReadModelsHandler 
 import { createQueryParticipantProgressHistoryReadModelsHandler } from './canonical/readModels/queryParticipantProgressHistoryReadModelsCallable';
 import { createQueryParticipantAchievementsReadModelsHandler } from './canonical/readModels/queryParticipantAchievementsReadModelsCallable';
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable';
-import { createQueryTestSessionReadModelsHandler } from './canonical/readModels/queryTestSessionReadModelsCallable';
-import { createExecuteTestSessionLifecycleHandler } from './canonical/testSessions/executeTestSessionLifecycleCallable';
+import {
+  createRetiredTestSessionHandler,
+  refuseRequestedTestSession,
+} from './canonical/testSessions/testSessionsRetired';
 import type { PublicHomeEventSource } from './canonical/publicHome/publicHomePublisher';
 import {
   handlePublicHomeSourceEvent,
@@ -121,6 +123,7 @@ function onCall<T = CallableRequest['data'], R = unknown>(
 ) {
   const { guestAttempts, ...firebaseOptions } = options;
   return firebaseOnCall(firebaseOptions, async (request: CallableRequest<T>) => {
+    refuseRequestedTestSession(endpoint, request);
     const secret = guestActionTokenSecret.value();
     const principal = requestPrincipalKey(request, secret);
     await admitRequest(
@@ -465,13 +468,13 @@ export const queryParticipantLessonFeedbackReadModels = onCall(
 export const queryTestSessionReadModels = onCall(
   'queryTestSessionReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryTestSessionReadModelsHandler(getAdminFirestore())(request)
+  createRetiredTestSessionHandler('queryTestSessionReadModels')
 );
 
 export const executeTestSessionLifecycle = onCall(
   'executeTestSessionLifecycle',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createExecuteTestSessionLifecycleHandler(getAdminFirestore())(request)
+  createRetiredTestSessionHandler('executeTestSessionLifecycle')
 );
 
 export const deliverDomainOutboxOnCreate = onDocumentCreated(

@@ -12,16 +12,10 @@ import {
   testCanonicalExecutionScope,
   timestampFromDate,
   type Account,
-  type AccountId,
   type TestSessionId,
 } from '@ski-academy/shared-domain';
 import { createInMemoryCanonicalTransactionExecutor } from '../transactions';
 import { scopeCanonicalTransactionSession } from '../transactions/scopedCanonicalTransaction';
-import {
-  CanonicalExecutionScopeError,
-  resolveCanonicalExecutionScope,
-  type CanonicalExecutionScopeStore,
-} from './canonicalExecutionScopeResolver';
 import { assertPayerAccountAuthority } from './persistentTestAccountAuthority';
 
 const correlationId = CorrelationIdSchema.parse('correlation_payer_authority_01');
@@ -163,89 +157,5 @@ describe('assertPayerAccountAuthority', () => {
       { [`test_actors/${accountId}`]: actor(false) },
       LIVE_CANONICAL_EXECUTION_SCOPE
     );
-  });
-});
-
-describe('persistent TestActor command entry', () => {
-  const resolverAccountId = AccountIdSchema.parse('account_payer_resolver_01');
-
-  function store(input: {
-    actor?: Record<string, unknown>;
-    assignment?: Record<string, unknown>;
-    session?: Record<string, unknown>;
-  }): CanonicalExecutionScopeStore {
-    return {
-      async readTestActor(id: AccountId) {
-        return id === resolverAccountId ? input.actor : undefined;
-      },
-      async readTestActorAssignment(id: AccountId) {
-        return id === resolverAccountId ? input.assignment : undefined;
-      },
-      async readTestSession() {
-        return input.session;
-      },
-    };
-  }
-
-  it('fails closed when a TestActor has no assignment', async () => {
-    await expect(
-      resolveCanonicalExecutionScope(
-        store({
-          actor: {
-            ...actor(),
-            accountId: resolverAccountId,
-          },
-        }),
-        {
-          accountId: resolverAccountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-        }
-      )
-    ).rejects.toBeInstanceOf(CanonicalExecutionScopeError);
-    await expect(
-      resolveCanonicalExecutionScope(
-        store({
-          actor: {
-            ...actor(),
-            accountId: resolverAccountId,
-          },
-        }),
-        {
-          accountId: resolverAccountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-        }
-      )
-    ).rejects.toMatchObject({ code: 'TEST_ACTOR_NO_SESSION' });
-  });
-
-  it('fails closed when the assigned TestSession is inactive', async () => {
-    await expect(
-      resolveCanonicalExecutionScope(
-        store({
-          actor: { ...actor(), accountId: resolverAccountId },
-          assignment: { ...assignment(sessionId), accountId: resolverAccountId },
-          session: {
-            testSessionId: sessionId,
-            schemaVersion: 1,
-            status: 'locked',
-            label: 'Inactive payer session',
-            createdByAccountId: resolverAccountId,
-            config: { startingBalanceKzt: 100_000, clonedCourseIds: [] },
-            inventoryRevision: 0,
-            revision: 1,
-            createdAt: decidedAt,
-            updatedAt: decidedAt,
-            audit,
-          },
-        }),
-        {
-          accountId: resolverAccountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-        }
-      )
-    ).rejects.toMatchObject({ code: 'TEST_SESSION_NOT_ACTIVE' });
   });
 });

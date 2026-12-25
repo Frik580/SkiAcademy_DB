@@ -134,7 +134,7 @@ GitHub Actions (`.github/workflows/ci.yml`) на каждый push/PR в `main`:
 
 > Не храните реальные пароли в репозитории.
 
-Тестовые сессии на live Firebase project (`ski-school-8f3ca`) — **одобренная архитектура T42**, ещё не реализованы. Не смешивайте тестовую историю с live data и не планируйте отдельный staging project. См. [ADR-0010](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md).
+Production (`ski-school-8f3ca`) — только реальные операции. Все проверки и тестовые данные — в отдельном проекте `ski-school-staging` или в эмуляторах. Тестовые сессии внутри Production выводятся из эксплуатации. См. [ADR-0012](docs/adr/0012-separate-production-and-staging-environments.md).
 
 ---
 

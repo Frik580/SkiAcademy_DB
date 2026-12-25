@@ -63,9 +63,6 @@ import {
   type QueryParticipantAchievementsReadModelsResult,
   type QueryParticipantLessonFeedbackReadModelsInput,
   type QueryParticipantLessonFeedbackReadModelsResult,
-  type QueryTestSessionReadModelsInput,
-  type QueryTestSessionReadModelsResult,
-  type CanonicalReadSessionRequest,
   type BookingId,
   type InstructorId,
   type ParticipantId,
@@ -127,9 +124,6 @@ export const QUERY_PARTICIPANT_ACHIEVEMENTS_READ_MODELS_CALLABLE =
   'queryParticipantAchievementsReadModels';
 export const QUERY_PARTICIPANT_LESSON_FEEDBACK_READ_MODELS_CALLABLE =
   'queryParticipantLessonFeedbackReadModels';
-export const QUERY_TEST_SESSION_READ_MODELS_CALLABLE = 'queryTestSessionReadModels';
-
-type CanonicalReadQueryInput<T> = T & CanonicalReadSessionRequest;
 
 export function resolveInstructorLessonRevenue(scopeKey: string): Promise<{
   readonly summaryPath: string;
@@ -143,23 +137,6 @@ export function resolveInstructorLessonRevenue(scopeKey: string): Promise<{
       maxAttempts: 1,
     }
   );
-}
-
-function requestedReadSessionKey(input: unknown): string {
-  if (!input || typeof input !== 'object' || !('requestedTestSessionId' in input)) {
-    return 'live';
-  }
-  const value = (input as CanonicalReadSessionRequest).requestedTestSessionId;
-  return typeof value === 'string' && value.length > 0 ? value : 'live';
-}
-
-function attachReadSession<T extends object>(
-  transport: T,
-  source: CanonicalReadSessionRequest
-): CanonicalReadQueryInput<T> {
-  return source.requestedTestSessionId
-    ? { ...transport, requestedTestSessionId: source.requestedTestSessionId }
-    : transport;
 }
 
 export async function queryLessonPricingSettingsReadModel(
@@ -199,7 +176,7 @@ export async function queryOutboxDeadLetterReadModel(
 }
 
 export async function queryInstructorReviewReadModels(
-  input: CanonicalReadQueryInput<QueryInstructorReviewReadModelsInput>
+  input: QueryInstructorReviewReadModelsInput
 ): Promise<QueryInstructorReviewReadModelsResult> {
   const target =
     input.scope === 'instructor_reviews'
@@ -222,7 +199,7 @@ export async function queryInstructorReviewReadModels(
 }
 
 export async function queryParticipantProgressReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantProgressReadModelsInput>
+  input: QueryParticipantProgressReadModelsInput
 ): Promise<QueryParticipantProgressReadModelsResult> {
   const target =
     input.scope === 'managed'
@@ -249,7 +226,7 @@ export async function queryParticipantProgressReadModels(
 }
 
 export async function queryParticipantProgressHistoryReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantProgressHistoryReadModelsInput>
+  input: QueryParticipantProgressHistoryReadModelsInput
 ): Promise<QueryParticipantProgressHistoryReadModelsResult> {
   const identityHash = canonicalDeterministicHash([
     'read:participant_progress_history:v1',
@@ -257,7 +234,7 @@ export async function queryParticipantProgressHistoryReadModels(
     input.cursor ?? 'first',
   ]);
   const result = await invokeCanonicalReadCallable<
-    CanonicalReadQueryInput<QueryParticipantProgressHistoryReadModelsInput>,
+    QueryParticipantProgressHistoryReadModelsInput,
     unknown
   >('queryParticipantProgressHistoryReadModels', input, {
     idempotencyKey: `read:participant_progress_history:${identityHash}`,
@@ -267,7 +244,7 @@ export async function queryParticipantProgressHistoryReadModels(
 }
 
 export async function queryInstructorParticipantRecommendationHistoryReadModels(
-  input: CanonicalReadQueryInput<QueryInstructorParticipantRecommendationHistoryReadModelsInput>,
+  input: QueryInstructorParticipantRecommendationHistoryReadModelsInput,
   viewId?: string
 ): Promise<QueryInstructorParticipantRecommendationHistoryReadModelsResult> {
   const identityHash = canonicalDeterministicHash([
@@ -277,7 +254,7 @@ export async function queryInstructorParticipantRecommendationHistoryReadModels(
     viewId ?? 'shared',
   ]);
   const result = await invokeCanonicalReadCallable<
-    CanonicalReadQueryInput<QueryInstructorParticipantRecommendationHistoryReadModelsInput>,
+    QueryInstructorParticipantRecommendationHistoryReadModelsInput,
     unknown
   >('queryInstructorParticipantRecommendationHistoryReadModels', input, {
     idempotencyKey: `read:instructor_participant_recommendation_history:${identityHash}`,
@@ -314,7 +291,7 @@ export async function queryManagedParticipantProgressReadModels(
 }
 
 export async function queryParticipantAchievementsReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantAchievementsReadModelsInput>
+  input: QueryParticipantAchievementsReadModelsInput
 ): Promise<QueryParticipantAchievementsReadModelsResult> {
   const target = [...(input.participantIds ?? [])].sort().join(',') || 'all';
   const identityHash = canonicalDeterministicHash([
@@ -351,7 +328,7 @@ export async function queryManagedParticipantAchievementsReadModels(
 }
 
 export async function queryParticipantLessonFeedbackReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantLessonFeedbackReadModelsInput>
+  input: QueryParticipantLessonFeedbackReadModelsInput
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
   const target =
     input.scope === 'instructor_lesson'
@@ -374,19 +351,6 @@ export async function queryParticipantLessonFeedbackReadModels(
     QueryParticipantLessonFeedbackReadModelsResult
   >(QUERY_PARTICIPANT_LESSON_FEEDBACK_READ_MODELS_CALLABLE, input, {
     idempotencyKey: `read:participant_lesson_feedback:${identityHash}`,
-    maxAttempts: 1,
-  });
-}
-
-export async function queryTestSessionReadModels(
-  input: QueryTestSessionReadModelsInput
-): Promise<QueryTestSessionReadModelsResult> {
-  const target = input.scope === 'test_session_inventory' ? input.testSessionId : input.scope;
-  return invokeCanonicalReadCallable<
-    QueryTestSessionReadModelsInput,
-    QueryTestSessionReadModelsResult
-  >(QUERY_TEST_SESSION_READ_MODELS_CALLABLE, input, {
-    idempotencyKey: `read:test_session:${target}`,
     maxAttempts: 1,
   });
 }
@@ -461,7 +425,7 @@ function invokeCanonicalReadCallable<Input, Output>(
 ): Promise<Output> {
   const scopedOptions = {
     ...options,
-    idempotencyKey: `${options.idempotencyKey}:rs:${requestedReadSessionKey(input)}`,
+    idempotencyKey: `${options.idempotencyKey}:rs:live`,
   };
   const key = buildCanonicalReadInFlightKey(
     callableName,
@@ -542,7 +506,7 @@ export async function queryAccountInstructorReviewReadModels(
 }
 
 export async function queryAdminCourseEnrollmentReadModels(
-  input: CanonicalReadQueryInput<QueryAdminCourseEnrollmentReadModelsInput>
+  input: QueryAdminCourseEnrollmentReadModelsInput
 ): Promise<QueryAdminCourseEnrollmentReadModelsResult> {
   const target =
     input.scope === 'admin_enrollment_detail'
@@ -586,7 +550,7 @@ export async function queryAdminIdentityReadModels(
 }
 
 export async function queryAdminPlannerReadModels(
-  input: CanonicalReadQueryInput<QueryAdminPlannerReadModelsInput>
+  input: QueryAdminPlannerReadModelsInput
 ): Promise<QueryAdminPlannerReadModelsResult> {
   const identityHash = canonicalDeterministicHash([
     'read:admin_planner:v1',
@@ -605,7 +569,7 @@ export async function queryAdminPlannerReadModels(
 }
 
 export async function queryAdminCourseReadModels(
-  input: CanonicalReadQueryInput<QueryAdminCourseReadModelsInput>
+  input: QueryAdminCourseReadModelsInput
 ): Promise<QueryAdminCourseReadModelsResult> {
   const target =
     input.scope === 'admin_course_detail'
@@ -627,7 +591,7 @@ export async function queryAdminCourseReadModels(
 }
 
 export async function queryAdminFinanceReadModels(
-  input: CanonicalReadQueryInput<QueryAdminFinanceReadModelsInput>
+  input: QueryAdminFinanceReadModelsInput
 ): Promise<QueryAdminFinanceReadModelsResult> {
   const target =
     input.scope === 'admin_wallet'
@@ -678,9 +642,9 @@ function buildAdminIssueReadModelTransportInput(
 }
 
 export async function queryAdminIssueReadModels(
-  input: CanonicalReadQueryInput<QueryAdminIssueReadModelsInput>
+  input: QueryAdminIssueReadModelsInput
 ): Promise<QueryAdminIssueReadModelsResult> {
-  const transportInput = attachReadSession(buildAdminIssueReadModelTransportInput(input), input);
+  const transportInput = buildAdminIssueReadModelTransportInput(input);
   const idempotencyKey = buildCanonicalReadIdempotencyKey([
     'read:admin_issue',
     transportInput.scope,
@@ -756,9 +720,9 @@ function buildLessonBookingReadModelTransportInput(
 }
 
 export async function queryLessonBookingReadModels(
-  input: CanonicalReadQueryInput<QueryLessonBookingReadModelsInput>
+  input: QueryLessonBookingReadModelsInput
 ): Promise<QueryLessonBookingReadModelsResult> {
-  const transportInput = attachReadSession(buildLessonBookingReadModelTransportInput(input), input);
+  const transportInput = buildLessonBookingReadModelTransportInput(input);
   const idempotencyKey = createLessonBookingReadModelIdempotencyKey(transportInput);
   return invokeCanonicalReadCallable<
     QueryLessonBookingReadModelsInput,
@@ -775,7 +739,7 @@ export async function queryLessonBookingReadModels(
 }
 
 export async function queryManagedParticipantPickerReadModels(
-  input: CanonicalReadQueryInput<QueryManagedParticipantPickerReadModelsInput> = {}
+  input: QueryManagedParticipantPickerReadModelsInput = {}
 ): Promise<QueryManagedParticipantPickerReadModelsResult> {
   const idempotencyKey = input.accountId
     ? `read:managed_participant_picker:admin:${input.accountId}`
@@ -790,7 +754,7 @@ export async function queryManagedParticipantPickerReadModels(
 }
 
 export async function queryBookingProposalReadModels(
-  input: CanonicalReadQueryInput<QueryBookingProposalReadModelsInput>
+  input: QueryBookingProposalReadModelsInput
 ): Promise<QueryBookingProposalReadModelsResult> {
   const idempotencyKey = `read:booking_proposal:${input.scope}`;
   return invokeCanonicalReadCallable<
@@ -834,7 +798,7 @@ export async function queryBookingChangeRequestReadModels(
 }
 
 export async function queryParticipantInstructorAccessReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantInstructorAccessReadModelsInput>
+  input: QueryParticipantInstructorAccessReadModelsInput
 ): Promise<QueryParticipantInstructorAccessReadModelsResult> {
   const idempotencyKey = createParticipantInstructorAccessReadModelIdempotencyKey(input);
   return invokeCanonicalReadCallable<
@@ -888,12 +852,9 @@ function buildCourseEnrollmentReadModelTransportInput(
 }
 
 export async function queryCourseEnrollmentReadModels(
-  input: CanonicalReadQueryInput<QueryCourseEnrollmentReadModelsInput>
+  input: QueryCourseEnrollmentReadModelsInput
 ): Promise<QueryCourseEnrollmentReadModelsResult> {
-  const transportInput = attachReadSession(
-    buildCourseEnrollmentReadModelTransportInput(input),
-    input
-  );
+  const transportInput = buildCourseEnrollmentReadModelTransportInput(input);
   const idempotencyKey = createCourseEnrollmentReadModelIdempotencyKey(transportInput);
   return invokeCanonicalReadCallable<
     QueryCourseEnrollmentReadModelsInput,
@@ -910,7 +871,7 @@ export async function queryCourseEnrollmentReadModels(
 }
 
 export async function queryCourseCatalogReadModels(
-  input: CanonicalReadQueryInput<QueryCourseCatalogReadModelsInput>
+  input: QueryCourseCatalogReadModelsInput
 ): Promise<QueryCourseCatalogReadModelsResult> {
   const idempotencyKey = `read:course_catalog:${input.scope}:${input.courseId ?? 'all'}`;
   return invokeCanonicalReadCallable<
@@ -923,7 +884,7 @@ export async function queryCourseCatalogReadModels(
 }
 
 export async function queryCourseAttendanceReadModels(
-  input: CanonicalReadQueryInput<QueryCourseAttendanceReadModelsInput>
+  input: QueryCourseAttendanceReadModelsInput
 ): Promise<QueryCourseAttendanceReadModelsResult> {
   const idempotencyKey = buildCanonicalReadIdempotencyKey([
     'read:course_attendance',
@@ -941,7 +902,7 @@ export async function queryCourseAttendanceReadModels(
 }
 
 export async function queryInstructorCourseAssignmentReadModels(
-  input: CanonicalReadQueryInput<QueryInstructorCourseAssignmentReadModelsInput>
+  input: QueryInstructorCourseAssignmentReadModelsInput
 ): Promise<QueryInstructorCourseAssignmentReadModelsResult> {
   const idempotencyKey = buildCanonicalReadIdempotencyKey([
     'read:instructor_course_assignment',
@@ -958,21 +919,14 @@ export async function queryInstructorCourseAssignmentReadModels(
   });
 }
 
-/**
- * Authenticated lesson-booking instructor catalogue.
- * A persistent TestActor must not send requestedTestSessionId. The server
- * resolves the active assignment. The `:rs:` suffix on the transport key is
- * in-flight dedupe only and is not read-scope authority.
- */
-export async function queryBookingInstructorCatalogueReadModels(
-  input: CanonicalReadQueryInput<QueryBookingInstructorCatalogueReadModelsInput> = {}
-): Promise<QueryBookingInstructorCatalogueReadModelsResult> {
+/** Authenticated lesson-booking instructor catalogue. */
+export async function queryBookingInstructorCatalogueReadModels(): Promise<QueryBookingInstructorCatalogueReadModelsResult> {
   return invokeCanonicalReadCallable<
-    CanonicalReadQueryInput<QueryBookingInstructorCatalogueReadModelsInput>,
+    QueryBookingInstructorCatalogueReadModelsInput,
     QueryBookingInstructorCatalogueReadModelsResult
   >(
     QUERY_BOOKING_INSTRUCTOR_CATALOGUE_READ_MODELS_CALLABLE,
-    attachReadSession({} as QueryBookingInstructorCatalogueReadModelsInput, input),
+    {},
     {
       idempotencyKey: 'read:booking_instructor_catalogue',
       maxAttempts: 1,
@@ -981,7 +935,7 @@ export async function queryBookingInstructorCatalogueReadModels(
 }
 
 export async function queryInstructorOccupancyReadModels(
-  input: CanonicalReadQueryInput<QueryInstructorOccupancyReadModelsInput>
+  input: QueryInstructorOccupancyReadModelsInput
 ): Promise<QueryInstructorOccupancyReadModelsResult> {
   const identityHash = canonicalDeterministicHash([
     'read:instructor_occupancy:v1',
@@ -1000,7 +954,7 @@ export async function queryInstructorOccupancyReadModels(
 }
 
 export async function queryParticipantOccupancyReadModels(
-  input: CanonicalReadQueryInput<QueryParticipantOccupancyReadModelsInput>
+  input: QueryParticipantOccupancyReadModelsInput
 ): Promise<QueryParticipantOccupancyReadModelsResult> {
   const identityHash = canonicalDeterministicHash([
     'read:participant_occupancy:v1',

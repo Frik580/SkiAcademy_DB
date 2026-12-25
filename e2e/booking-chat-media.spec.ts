@@ -351,7 +351,9 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
     .collection('verified_chat_messages')
     .limit(10)
     .get();
-  const attachments = messages.docs.map((doc) => doc.data()).filter((message) => message.attachmentUrl);
+  const attachments = messages.docs
+    .map((doc) => doc.data())
+    .filter((message) => message.attachmentUrl);
   expect(attachments).toHaveLength(2);
   for (const attachment of attachments) {
     expect(attachment).toMatchObject({
@@ -544,7 +546,9 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
     const galleryImage = page.getByRole('img', { name: coachImageName, exact: true });
     await expect(galleryImage).toBeVisible();
     await expect(galleryImage).toHaveAttribute('src', /^blob:/);
-    await expect(page.getByRole('button', { name: mislabeledVideoName, exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: mislabeledVideoName, exact: true })).toHaveCount(
+      0
+    );
     await expect(page.getByRole('img', { name: svgName, exact: true })).toHaveCount(0);
     const viewerOpened = page.waitForEvent('popup');
     await page.getByRole('button', { name: coachImageName, exact: true }).click();
@@ -558,7 +562,10 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
     await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
     const homeworkHistory = page.getByRole('region', { name: 'Homework', exact: true });
     await expect(homeworkHistory.getByText(/Archived homework/).first()).toBeVisible();
-    const mislabeledVideo = homeworkHistory.getByRole('button', { name: mislabeledVideoName, exact: true });
+    const mislabeledVideo = homeworkHistory.getByRole('button', {
+      name: mislabeledVideoName,
+      exact: true,
+    });
     await mislabeledVideo.click();
     await expect(mislabeledVideo).toHaveText(/↻/);
     await expect(homeworkHistory.locator('video[src^="blob:"]')).toHaveCount(0);
@@ -580,7 +587,9 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           .evaluate((element) => (element as HTMLImageElement).naturalWidth)
       )
       .toBe(16);
-    expect(await nativeImageViewer.evaluate(() => localStorage.getItem('h1-svg-executed'))).toBeNull();
+    expect(
+      await nativeImageViewer.evaluate(() => localStorage.getItem('h1-svg-executed'))
+    ).toBeNull();
     expect(await page.evaluate(() => localStorage.getItem('h1-svg-executed'))).toBeNull();
     await nativeImageViewer.close();
     expect(directUrls).toEqual([]);
@@ -652,43 +661,24 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
         )
       ).status
     ).toBe(403);
-    const { TestActorSchema, TestActorAssignmentSchema, TestSessionSchema, BookingSchema } =
-      requireFunctions('@ski-academy/shared-domain') as typeof import('@ski-academy/shared-domain');
+    const { TestActorSchema } = requireFunctions(
+      '@ski-academy/shared-domain'
+    ) as typeof import('@ski-academy/shared-domain');
     const testSessionId = `test_session_media_${booking.bookingId}`;
     const testBookingId = `booking_media_test_${booking.bookingId}`;
     // Restore only this scenario's fixtures, including the outsider's LIVE/TEST identity.
     testDocumentsBefore.push(
       ...(await db.getAll(
-        db.doc(`test_sessions/${testSessionId}`),
         db.doc(`users/${runtime.studentBUid}`),
-        db.doc(`participants/${runtime.studentBParticipantId}`),
-        db.doc(`test_actors/${runtime.studentBUid}`),
-        db.doc(`test_actor_assignments/${runtime.studentBUid}`),
-        db.doc(`test_sessions/${testSessionId}/membership/${runtime.studentBUid}`),
-        db.doc(`bookings/${testBookingId}`)
+        db.doc(`test_actors/${runtime.studentBUid}`)
       ))
-    );
-    const metadata = {
-      revision: 1,
-      createdAt: original.createdAt,
-      updatedAt: original.updatedAt,
-      audit: original.audit,
-    };
-    await db.doc(`test_sessions/${testSessionId}`).set(
-      TestSessionSchema.parse({
-        ...metadata,
-        testSessionId,
-        schemaVersion: 1,
-        status: 'active',
-        label: 'Media browser TEST',
-        createdByAccountId: runtime.studentUid,
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 0,
-      })
     );
     await db.doc(`test_actors/${runtime.studentBUid}`).set(
       TestActorSchema.parse({
-        ...metadata,
+        revision: 1,
+        createdAt: original.createdAt,
+        updatedAt: original.updatedAt,
+        audit: original.audit,
         accountId: runtime.studentBUid,
         participantIds: [runtime.studentBParticipantId],
         kind: 'test_parent',
@@ -696,36 +686,8 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
         dataScope: 'test',
       })
     );
-    await db.doc(`test_actor_assignments/${runtime.studentBUid}`).set(
-      TestActorAssignmentSchema.parse({
-        accountId: runtime.studentBUid,
-        activeTestSessionId: testSessionId,
-        revision: 1,
-        updatedAt: original.updatedAt,
-        audit: original.audit,
-      })
-    );
-    await db
-      .doc(`test_sessions/${testSessionId}/membership/${runtime.studentBUid}`)
-      .set({ accountId: runtime.studentBUid });
-    await db.doc(`bookings/${testBookingId}`).set(
-      BookingSchema.parse({
-        ...original,
-        bookingId: testBookingId,
-        dataScope: 'test',
-        testSessionId,
-        party: { kind: 'individual', participantIds: [runtime.studentBParticipantId] },
-        occurrence: {
-          ...original.occurrence,
-          serviceParty: { participantIds: [runtime.studentBParticipantId] },
-        },
-      })
-    );
     const testPath = `test-sessions/${testSessionId}/booking-chat/${testBookingId}/test.jpg`;
-    const transformedAccount = db.doc(`users/${runtime.studentBUid}`);
-    const transformedParticipant = db.doc(`participants/${runtime.studentBParticipantId}`);
-    await transformedAccount.update({ dataScope: 'test' });
-    await transformedParticipant.update({ dataScope: 'test' });
+    await db.doc(`users/${runtime.studentBUid}`).update({ dataScope: 'test' });
     testStoragePaths.push(testPath);
     expect(
       await outsider.page.evaluate(
@@ -752,19 +714,10 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           bytes: [...image],
         }
       )
-    ).toEqual([204, 201]);
-    expect((await browserRead(outsider.page, outsider.token, testPath)).status).toBe(200);
+    ).toEqual([403, 403]);
+    expect((await browserRead(outsider.page, outsider.token, testPath)).status).toBe(403);
     expect((await browserRead(page, studentToken, testPath)).status).toBe(403);
     expect((await browserRead(outsider.page, outsider.token, livePath)).status).toBe(403);
-    expect(
-      (
-        await browserRead(
-          outsider.page,
-          outsider.token,
-          testPath.replace(testSessionId, 'test_session_other')
-        )
-      ).status
-    ).toBe(403);
     const avatarPath = `test-actors/${runtime.studentBParticipantId}/avatar.jpg`;
     testStoragePaths.push(avatarPath);
     const avatarRequest = (viewer: Page, token: string, path: string, upload = false) =>
@@ -780,11 +733,7 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
             signal: AbortSignal.timeout(20_000),
             cache: 'no-store',
           });
-          return {
-            status: response.status,
-            cacheControl: response.headers.get('cache-control'),
-            length: (await response.arrayBuffer()).byteLength,
-          };
+          return response.status;
         },
         {
           token,
@@ -792,34 +741,16 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           bytes: upload ? [...image] : undefined,
         }
       );
-    expect(
-      (
-        await avatarRequest(
-          outsider.page,
-          outsider.token,
-          `participant-avatars/${runtime.studentBParticipantId}/avatar.jpg`,
-          true
-        )
-      ).status
-    ).toBe(201);
-    expect(await avatarRequest(outsider.page, outsider.token, avatarPath)).toEqual({
-      status: 200,
-      cacheControl: 'private, no-store',
-      length: image.length,
-    });
-    expect((await avatarRequest(page, studentToken, avatarPath)).status).toBe(403);
-    const { getStorage } = requireFunctions(
-      'firebase-admin/storage'
-    ) as typeof import('firebase-admin/storage');
-    const [storedAvatar] = await getStorage()
-      .bucket(`${E2E_PROJECT_ID}.appspot.com`)
-      .file(avatarPath)
-      .getMetadata();
-    expect(storedAvatar.metadata?.firebaseStorageDownloadTokens).toBeUndefined();
-    await db.doc(`test_sessions/${testSessionId}`).update({ status: 'locked' });
-    expect((await avatarRequest(outsider.page, outsider.token, avatarPath)).status).toBe(403);
+    for (const [target, upload] of [
+      [`participant-avatars/${runtime.studentBParticipantId}/avatar.jpg`, true],
+      [avatarPath, true],
+      [avatarPath, false],
+    ] as const) {
+      expect(await avatarRequest(outsider.page, outsider.token, target, upload)).toBe(403);
+    }
+    expect(await avatarRequest(page, studentToken, avatarPath)).toBe(403);
     console.log(
-      'Browser roles: student/instructor/admin 200; outsider 403; owner/instructor revocation 403; LIVE-to-TEST 403; TEST avatar owner 200, after lock 403'
+      'Browser roles: student/instructor/admin 200; outsider 403; owner/instructor revocation 403; TEST paths and TEST identity 403'
     );
   } catch (error) {
     for (const [index, rolePage] of rolePages.entries()) {

@@ -753,46 +753,49 @@ describe('authorized canonical chat media gateway', () => {
     );
   });
 
-  it('enforces active TEST session, membership, scope and namespace for canonical Bookings', async () => {
+  it('refuses TEST paths and TEST identities even with an active session and membership', async () => {
     await seedTestStorageIsolationFixtures(env);
-    const testPath = `test-sessions/${STORAGE_TEST_SESSION_A}/booking-chat/booking_test_a/photo.jpg`;
+    const { createdAt, updatedAt, audit } = canonicalStorageBooking;
+    const metadata = { revision: 1, createdAt, updatedAt, audit };
+    const participantId = canonicalStorageBooking.party.participantIds[0];
+    const testChat = `test-sessions/${STORAGE_TEST_SESSION_A}/booking-chat/booking_test_a/photo.jpg`;
+    const testImages = [
+      `test-actors/${STORAGE_TEST_ACTOR_ID}/avatar`,
+      `test-actors/${participantId}/avatar.jpg`,
+      `test-sessions/${STORAGE_TEST_SESSION_A}/misc/private-image.jpg`,
+    ];
     await seedStorageFirestore(env, async (db) => {
-      const at = canonicalStorageBooking.updatedAt;
-      const audit = canonicalStorageBooking.audit;
-      const metadata = { revision: 1, createdAt: at, updatedAt: at, audit };
       await setDoc(
         doc(db, 'users', STORAGE_ADMIN_ID),
         { lifecycle: { status: 'active' } },
         { merge: true }
       );
-      for (const uid of [STORAGE_TEST_ACTOR_ID, STORAGE_TEST_ACTOR_B_ID]) {
-        await setDoc(
-          doc(db, 'users', uid),
-          { lifecycle: { status: 'active' }, dataScope: 'test' },
-          { merge: true }
-        );
-        await setDoc(
-          doc(db, 'test_actors', uid),
-          TestActorSchema.parse({
-            ...metadata,
-            accountId: uid,
-            participantIds: canonicalStorageBooking.party.participantIds,
-            kind: 'test_parent',
-            allowed: true,
-            dataScope: 'test',
-          })
-        );
-        await setDoc(
-          doc(db, 'test_actor_assignments', uid),
-          TestActorAssignmentSchema.parse({
-            accountId: uid,
-            activeTestSessionId: STORAGE_TEST_SESSION_A,
-            revision: 1,
-            updatedAt: at,
-            audit,
-          })
-        );
-      }
+      await setDoc(
+        doc(db, 'users', STORAGE_TEST_ACTOR_ID),
+        { lifecycle: { status: 'active' }, dataScope: 'test' },
+        { merge: true }
+      );
+      await setDoc(
+        doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID),
+        TestActorSchema.parse({
+          ...metadata,
+          accountId: STORAGE_TEST_ACTOR_ID,
+          participantIds: [participantId],
+          kind: 'test_parent',
+          allowed: true,
+          dataScope: 'test',
+        })
+      );
+      await setDoc(
+        doc(db, 'test_actor_assignments', STORAGE_TEST_ACTOR_ID),
+        TestActorAssignmentSchema.parse({
+          accountId: STORAGE_TEST_ACTOR_ID,
+          activeTestSessionId: STORAGE_TEST_SESSION_A,
+          revision: 1,
+          updatedAt,
+          audit,
+        })
+      );
       await setDoc(
         doc(db, 'test_sessions', STORAGE_TEST_SESSION_A),
         TestSessionSchema.parse({
@@ -812,226 +815,69 @@ describe('authorized canonical chat media gateway', () => {
         dataScope: 'test',
         testSessionId: STORAGE_TEST_SESSION_A,
       });
+      // The TestActor even manages the Participant of the LIVE Booking.
       await setDoc(
-        doc(
-          db,
-          'participant_management_active_owner',
-          canonicalStorageBooking.party.participantIds[0]
-        ),
+        doc(db, 'participant_management_active_owner', participantId),
         { accountId: STORAGE_TEST_ACTOR_ID },
         { merge: true }
       );
     });
-    await getStorage(getOrInitApp())
-      .bucket()
-      .file(testPath)
-      .save(Buffer.from('test media'), {
-        resumable: false,
-        metadata: { contentType: 'image/jpeg' },
-      });
-    expect((await request(STORAGE_TEST_ACTOR_ID, 'GET', testPath)).status).toBe(200);
-    // Homework fallback uses a LIVE path and must not make TEST messages reachable.
+    const bucket = getStorage(getOrInitApp()).bucket();
+    for (const target of [testChat, ...testImages])
+      await bucket
+        .file(target)
+        .save(JPEG, { resumable: false, metadata: { contentType: 'image/jpeg' } });
+    const image = (uid: string, method: string, target: string) =>
+      request(uid, method, target, {}, method === 'POST' ? JPEG : undefined, handleProtectedImages);
     const homeworkQuery = createQueryChatMessages(getAdminFirestore());
-    for (const uid of [STORAGE_TEST_ACTOR_ID, STORAGE_USER_ID, STORAGE_ADMIN_ID]) {
-      await expect(homeworkQuery({
-        auth: { uid }, data: { threadId: 'booking_test_a', homeworkOnly: true },
-      } as never)).rejects.toMatchObject({ code: 'permission-denied' });
-    }
-    await expect(homeworkQuery({
-      auth: { uid: STORAGE_TEST_ACTOR_ID },
-      data: { threadId: canonicalStorageBooking.bookingId, homeworkOnly: true },
-    } as never)).rejects.toMatchObject({ code: 'permission-denied' });
-    expect((await request(STORAGE_ADMIN_ID, 'GET', testPath)).status).toBe(200);
-    expect((await request(STORAGE_TEST_ACTOR_B_ID, 'GET', testPath)).status).toBe(403);
-    expect((await request(STORAGE_USER_ID, 'GET', testPath)).status).toBe(403);
-    expect((await request(STORAGE_TEST_ACTOR_ID)).status).toBe(403);
-    const ownAvatar = `test-actors/${STORAGE_TEST_ACTOR_ID}/avatar`;
-    const managedId = 'participant_test_managed_avatar';
-    const managementId = 'management_test_managed_avatar';
-    await seedStorageFirestore(env, async (db) => {
-      const { createdAt, updatedAt, audit } = canonicalStorageBooking;
-      const metadata = { revision: 1, createdAt, updatedAt, audit };
-      await setDoc(
-        doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID),
-        {
-          participantIds: [managedId],
-        },
-        { merge: true }
-      );
-      await setDoc(doc(db, 'participants', managedId), {
-        ...metadata,
-        dataScope: 'test',
-        participantId: managedId,
-        displayName: 'Managed TEST fixture',
-        age: { kind: 'age_years', years: 12 },
-        skillLevel: 'beginner',
-        discipline: 'ski',
-        management: { kind: 'managed', participantManagementId: managementId },
-        lifecycle: { status: 'active' },
-      });
-      await setDoc(doc(db, 'participant_management', managementId), {
-        ...metadata,
-        participantManagementId: managementId,
-        accountId: STORAGE_TEST_ACTOR_ID,
-        participantId: managedId,
-        role: 'owner',
-        authority: 'parent_guardian',
-        status: 'active',
-      });
-    });
-    const managedUpload = (uid: string) =>
-      request(
-        uid,
-        'POST',
-        `participant-avatars/${managedId}/avatar.jpg`,
-        {},
-        JPEG,
-        handleProtectedImages
-      );
-    expect(await managedUpload(STORAGE_TEST_ACTOR_ID)).toMatchObject({
-      status: 201,
-      body: { path: `test-actors/${managedId}/avatar.jpg` },
-    });
-    expect((await managedUpload(STORAGE_TEST_ACTOR_B_ID)).status).toBe(403);
-
-    const participantId = 'participant_avatar_revocation';
-    const instructorId = 'test-instructor-a';
-    const participantAvatar = `test-actors/${participantId}/avatar.jpg`;
-    const bookingId = 'booking_avatar_revocation';
-    const booking = {
-      ...canonicalStorageBooking,
-      bookingId,
-      dataScope: 'test',
-      testSessionId: STORAGE_TEST_SESSION_A,
-      party: { kind: 'individual', participantIds: [participantId] },
-      occurrence: {
-        ...canonicalStorageBooking.occurrence,
-        instructorId,
-        serviceParty: { participantIds: [participantId] },
-      },
+    const expectRefused = async () => {
+      for (const uid of [STORAGE_TEST_ACTOR_ID, STORAGE_USER_ID, STORAGE_ADMIN_ID]) {
+        expect((await request(uid, 'GET', testChat)).status).toBe(403);
+        await expect(
+          homeworkQuery({
+            auth: { uid },
+            data: { threadId: 'booking_test_a', homeworkOnly: true },
+          } as never)
+        ).rejects.toMatchObject({ code: 'permission-denied' });
+        for (const target of testImages)
+          for (const method of ['GET', 'POST'])
+            expect((await image(uid, method, target)).status).toBe(403);
+      }
+      // LIVE paths stay closed to the TEST identity.
+      expect((await request(STORAGE_TEST_ACTOR_ID)).status).toBe(403);
+      expect(
+        (
+          await image(
+            STORAGE_TEST_ACTOR_ID,
+            'POST',
+            `participant-avatars/${participantId}/avatar.jpg`
+          )
+        ).status
+      ).toBe(403);
+      await expect(
+        homeworkQuery({
+          auth: { uid: STORAGE_TEST_ACTOR_ID },
+          data: { threadId: canonicalStorageBooking.bookingId, homeworkOnly: true },
+        } as never)
+      ).rejects.toMatchObject({ code: 'permission-denied' });
     };
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(doc(db, 'participants', participantId), {
-        participantId,
-        displayName: 'Participant fixture',
-        age: { kind: 'age_years', years: 12 },
-        skillLevel: 'beginner',
-        discipline: 'ski',
-        management: { kind: 'unmanaged_guest' },
-        lifecycle: { status: 'active' },
-        revision: 1,
-        createdAt: booking.createdAt,
-        updatedAt: booking.updatedAt,
-        audit: booking.audit,
-        dataScope: 'test',
-        testSessionId: STORAGE_TEST_SESSION_A,
-      });
-      await setDoc(doc(db, 'instructors', instructorId), {
-        id: instructorId,
-        name: 'Instructor fixture',
-        linkedAccountId: STORAGE_TEST_ACTOR_ID,
-        pricePerHourKZT: 10_000,
-        dataScope: 'test',
-      });
-      await setDoc(doc(db, 'bookings', bookingId), booking);
-    });
-    await getStorage(getOrInitApp())
-      .bucket()
-      .file(participantAvatar)
-      .save(Buffer.from('avatar'), {
-        resumable: false,
-        metadata: { contentType: 'image/jpeg' },
-      });
-    const readAvatar = (uid: string) =>
-      request(uid, 'GET', participantAvatar, {}, Buffer.alloc(0), handleProtectedImages);
-    expect((await readAvatar(STORAGE_TEST_ACTOR_ID)).status).toBe(200);
-    expect((await readAvatar(STORAGE_TEST_ACTOR_B_ID)).status).toBe(403);
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(doc(db, 'bookings', bookingId), {
-        ...booking,
-        lifecycle: {
-          status: 'cancelled',
-          cancelledAt: booking.updatedAt,
-          reasonCode: 'account_owner_cancelled',
-        },
-      });
-    });
-    expect((await readAvatar(STORAGE_TEST_ACTOR_ID)).status).toBe(403);
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(doc(db, 'bookings', bookingId), booking);
-      await setDoc(
-        doc(db, 'instructors', instructorId),
-        {
-          linkedAccountId: STORAGE_TEST_ACTOR_B_ID,
-        },
-        { merge: true }
-      );
-    });
-    expect((await readAvatar(STORAGE_TEST_ACTOR_ID)).status).toBe(403);
-    expect((await readAvatar(STORAGE_ADMIN_ID)).status).toBe(200);
-
-    const misc = `test-sessions/${STORAGE_TEST_SESSION_A}/misc/private-image.jpg`;
-    const imageRequest = (uid: string, method: string, body = JPEG) =>
-      request(uid, method, misc, {}, body, handleProtectedImages);
-    expect((await imageRequest(STORAGE_TEST_ACTOR_ID, 'POST')).status).toBe(201);
-    expect((await imageRequest(STORAGE_TEST_ACTOR_ID, 'GET')).status).toBe(200);
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(
-        doc(db, 'test_sessions', STORAGE_TEST_SESSION_A, 'membership', STORAGE_TEST_ACTOR_B_ID),
-        { accountId: STORAGE_TEST_ACTOR_B_ID }
-      );
-    });
-    expect((await imageRequest(STORAGE_TEST_ACTOR_B_ID, 'GET')).status).toBe(403);
-    expect((await imageRequest(STORAGE_TEST_ACTOR_B_ID, 'POST')).status).toBe(403);
-
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(
-        doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID),
-        {
-          accountId: STORAGE_TEST_ACTOR_B_ID,
-        },
-        { merge: true }
-      );
-    });
+    await expectRefused();
+    // The refusal must survive the later removal of the registry.
+    await seedStorageFirestore(env, (db) =>
+      deleteDoc(doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID))
+    );
+    await expectRefused();
+    // An old tab must not have its TEST upload land on a LIVE path.
     await expect(
       authorizeProtectedImage(
         getAdminFirestore(),
         STORAGE_ADMIN_ID,
-        ownAvatar,
-        false,
+        'courses/course_live.jpg',
+        true,
         STORAGE_TEST_SESSION_A
       )
-    ).rejects.toMatchObject({ code: 'permission-denied' });
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(
-        doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID),
-        {
-          accountId: STORAGE_TEST_ACTOR_ID,
-        },
-        { merge: true }
-      );
-      await deleteDoc(
-        doc(db, 'test_sessions', STORAGE_TEST_SESSION_A, 'membership', STORAGE_TEST_ACTOR_B_ID)
-      );
-    });
-    await expect(
-      authorizeProtectedImage(getAdminFirestore(), STORAGE_TEST_ACTOR_ID, ownAvatar, true)
-    ).resolves.toMatchObject({ sessionId: STORAGE_TEST_SESSION_A });
-    await expect(
-      authorizeProtectedImage(getAdminFirestore(), STORAGE_TEST_ACTOR_B_ID, ownAvatar, false)
-    ).rejects.toMatchObject({ code: 'permission-denied' });
-    expect((await request(STORAGE_ADMIN_ID, 'GET', 'chat/booking_test_a/photo.jpg')).status).toBe(
-      403
-    );
-    await seedStorageFirestore(env, async (db) => {
-      await setDoc(doc(db, 'test_sessions', STORAGE_TEST_SESSION_A), { status: 'locked' });
-    });
-    expect((await request(STORAGE_ADMIN_ID, 'GET', testPath)).status).toBe(403);
-    expect((await readAvatar(STORAGE_ADMIN_ID)).status).toBe(403);
-    await expect(
-      authorizeProtectedImage(getAdminFirestore(), STORAGE_TEST_ACTOR_ID, ownAvatar, false)
-    ).rejects.toMatchObject({ code: 'permission-denied' });
-  });
+    ).rejects.toMatchObject({ details: { code: 'TEST_SESSIONS_RETIRED' } });
+  }, 120_000);
 
   it('enforces MIME, exact image limit, bounded chunks and private temporary paths', async () => {
     expect((await request(STORAGE_USER_ID, 'GET', '../users/x')).status).toBe(400);

@@ -21,6 +21,7 @@ const actorAccountId = AccountIdSchema.parse('account_course_catalog_actor_01');
 const adminAccountId = AccountIdSchema.parse('account_course_catalog_admin_01');
 const sessionA = TestSessionIdSchema.parse('test_course_catalog_callable_a01');
 const sessionB = TestSessionIdSchema.parse('test_course_catalog_callable_b01');
+const retired = { code: 'permission-denied', details: { code: 'TEST_SESSIONS_RETIRED' } };
 const createdAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
 const correlationId = CorrelationIdSchema.parse('correlation_course_catalog_callable_01');
 const audit = {
@@ -185,82 +186,10 @@ describe('queryCourseCatalogReadModels product scope', () => {
     );
   });
 
-  it('returns only the assigned TestSession course without a client session id', async () => {
-    const result = await handler(request(actorAccountId, { scope: 'product' }));
-    expect(result.items.map((item) => item.courseId)).toEqual(['course_catalog_callable_test_a']);
-    expect(result.items[0]?.presentation?.description).toBe('course_catalog_callable_test_a');
-  });
-
-  it('rejects an unassigned TestActor before listing LIVE courses', async () => {
-    const base = firestore();
-    const missingAssignment = {
-      collection(path: string) {
-        return {
-          doc(id: string) {
-            if (path === 'test_actor_assignments') {
-              return { get: async () => ({ exists: false, data: () => undefined }) };
-            }
-            return base.collection(path).doc(id);
-          },
-          limit(count: number) {
-            return base.collection(path).limit(count);
-          },
-          get() {
-            return base.collection(path).get();
-          },
-        };
-      },
-    } as unknown as Firestore;
+  it('refuses a TestActor before listing courses', async () => {
     await expect(
-      createQueryCourseCatalogReadModelsHandler(missingAssignment)(
-        request(actorAccountId, { scope: 'product' })
-      )
-    ).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_ACTOR_NO_SESSION' },
-    });
-  });
-
-  it('rejects an inactive assigned TestSession', async () => {
-    const base = firestore();
-    const inactive = {
-      collection(path: string) {
-        return {
-          doc(id: string) {
-            if (path === 'test_actor_assignments' && id === actorAccountId) {
-              return {
-                get: async () => ({
-                  exists: true,
-                  data: () =>
-                    TestActorAssignmentSchema.parse({
-                      accountId: actorAccountId,
-                      activeTestSessionId: sessionB,
-                      revision: 1,
-                      updatedAt: createdAt,
-                      audit,
-                    }),
-                }),
-              };
-            }
-            return base.collection(path).doc(id);
-          },
-          limit(count: number) {
-            return base.collection(path).limit(count);
-          },
-          get() {
-            return base.collection(path).get();
-          },
-        };
-      },
-    } as unknown as Firestore;
-    await expect(
-      createQueryCourseCatalogReadModelsHandler(inactive)(
-        request(actorAccountId, { scope: 'product' })
-      )
-    ).rejects.toMatchObject({
-      code: 'failed-precondition',
-      details: { code: 'TEST_SESSION_NOT_ACTIVE' },
-    });
+      handler(request(actorAccountId, { scope: 'product' }))
+    ).rejects.toMatchObject(retired);
   });
 
   it('keeps an explicit LIVE administrator on LIVE courses', async () => {
@@ -270,10 +199,14 @@ describe('queryCourseCatalogReadModels product scope', () => {
     );
   });
 
-  it('returns the requested TestSession for an administrator', async () => {
-    const result = await handler(
-      request(adminAccountId, { scope: 'product', requestedTestSessionId: sessionA })
-    );
-    expect(result.items.map((item) => item.courseId)).toEqual(['course_catalog_callable_test_a']);
+  it('refuses a requested TestSession for an administrator and a guest', async () => {
+    for (const [uid, scope] of [
+      [adminAccountId, 'product'],
+      [undefined, 'public'],
+    ] as const) {
+      await expect(
+        handler(request(uid, { scope, requestedTestSessionId: sessionA }))
+      ).rejects.toMatchObject(retired);
+    }
   });
 });

@@ -52,7 +52,6 @@ const maxTwenty = [
   'revokeOwnAdministratorSessions',
   'executeCanonicalCommand',
   'executeGuestCanonicalCommand',
-  'executeTestSessionLifecycle',
   'queryAccountWalletHistory',
   'queryAdminCourseEnrollmentReadModels',
   'queryAdminCourseReadModels',
@@ -82,7 +81,6 @@ const maxTwenty = [
   'queryParticipantProgressReadModels',
   'queryParticipantProgressHistoryReadModels',
   'queryInstructorParticipantRecommendationHistoryReadModels',
-  'queryTestSessionReadModels',
   'resolveInstructorLessonRevenue',
   'scheduledPurgeExpiredNotifications',
 ];
@@ -147,7 +145,7 @@ describe('reviewed Functions deployment configuration', () => {
 
   it('requires the exact scaling map and export inventory in the generated specification', () => {
     const spec = deploymentSpec();
-    expect(Object.keys(spec)).toHaveLength(69);
+    expect(Object.keys(spec)).toHaveLength(67);
     expect(
       Object.fromEntries(Object.entries(spec).map(([name, e]) => [name, e.maxInstances]))
     ).toEqual(expectedCaps);

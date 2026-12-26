@@ -15,6 +15,17 @@ const { runtimeMember, serviceOf } = require('./productionInitial.cjs');
 
 const pending = null;
 
+// The opposite: Functions already removed from the manifest and still to be deleted in Production
+// by `deploy:functions:prod:retire -- --transition <id>`, the only command that deletes one.
+//   deletes  the exact callable Functions; none of them has a job or a trigger
+//   sha      the commit both must run: it only answers TEST_SESSIONS_RETIRED
+// Set back to null by a reviewed change once they are gone.
+const retiring = Object.freeze({
+  id: 'ca-arch-01',
+  deletes: Object.freeze(['executeTestSessionLifecycle', 'queryTestSessionReadModels']),
+  sha: 'db62652562c8d1054e8c91c37bd0bc1adf7d7e0b',
+});
+
 const phraseOf = (transition) =>
   'CREATE ' + transition.creates.length + ' FUNCTIONS ' + transition.id;
 
@@ -55,6 +66,22 @@ function missingCreates(liveIds, check, transition = module.exports.pending) {
   return missing;
 }
 
+// Retired Functions Production still has: all of them or none, like missingCreates.
+function remainingDeletes(liveIds, check, transition = module.exports.retiring) {
+  if (!transition) return [];
+  const left = transition.deletes.filter((id) => liveIds.includes(id));
+  check(
+    left.length === 0 || left.length === transition.deletes.length,
+    'interrupted deletion ' +
+      transition.id +
+      ': still present ' +
+      left.join(', ') +
+      '; repeat npm run deploy:functions:prod:retire -- --transition ' +
+      transition.id
+  );
+  return left;
+}
+
 // The owner turns publication off before the Functions exist; an absent document is not enough.
 async function requirePublicationOff(get, check, transition = module.exports.pending) {
   const path = transition.publicationSwitch;
@@ -88,9 +115,11 @@ function validateTransition(a, check, transition = module.exports.pending) {
 
 module.exports = {
   pending,
+  retiring,
   phraseOf,
   approvalOf,
   missingCreates,
+  remainingDeletes,
   requirePublicationOff,
   validateTransition,
 };

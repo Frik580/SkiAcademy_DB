@@ -7,6 +7,8 @@
 //                            only verification or observation is missing
 //   deploy:prod:rollback     managed rollback of a journaled release
 //   deploy:hosting:prod | deploy:functions:prod | deploy:rules:prod | deploy:indexes:prod
+//   deploy:functions:prod:retire -- --transition <id>
+//                            deletes the Functions pinned in productionTransition.cjs
 //   node scripts/productionDeploy.mjs accept --release <id> --source <file>
 //                            optional: record an acceptance made outside the runner (no cloud access)
 //
@@ -71,6 +73,13 @@ import {
   verifyRollback,
 } from './release/releaseRollback.mjs';
 import {
+  executeRetirement,
+  phraseOf,
+  planRetirement,
+  readFleet,
+  verifyRetirement,
+} from './release/releaseRetirement.mjs';
+import {
   OBSERVATION_MINUTES,
   logQuery,
   observe,
@@ -92,6 +101,7 @@ export const COMMANDS = {
   indexes: { scope: 'indexes' },
   complete: { legacy: 'completion:prod' },
   rollback: {},
+  retire: {},
   accept: {},
 };
 
@@ -139,7 +149,7 @@ export function parseArgs(argv) {
     throw new Error('--allow-index-deletion is not valid for ' + command);
   if (options.observe !== null && !(Number.isFinite(options.observe) && options.observe >= 0))
     throw new Error('--observe expects minutes >= 0');
-  if (options.transition && !['functions', 'plan'].includes(command))
+  if (options.transition && !['functions', 'plan', 'retire'].includes(command))
     throw new Error('--transition is only valid for deploy:functions:prod');
   if (options.sources.length && command !== 'accept')
     throw new Error('--source is only valid for accept');
@@ -1118,6 +1128,91 @@ async function commandRollback(deps, options, home) {
   return { exitCode: status === 'ROLLBACK_VERIFIED' ? 0 : 1, status };
 }
 
+// Deletes the pinned Functions. `plan --transition <id>` shows the same without any write.
+async function commandRetire(deps, options, home) {
+  const { retiring } = transitions;
+  if (!retiring || options.transition !== retiring.id)
+    throw new Error('no pinned deletion ' + (options.transition ?? '(--transition is required)'));
+  const local = localPreconditions(deps);
+  const manifest = JSON.parse(deps.readFile(MANIFEST));
+  const reader = await deps.reader();
+  const before = await readFleet(reader);
+  const { targets, problems } = planRetirement({ fleet: before, manifest, retiring });
+  deps.log(
+    'Deletion ' +
+      retiring.id +
+      ' · ' +
+      PROJECT +
+      ' · Functions ' +
+      Object.keys(before.functions).length
+  );
+  for (const id of targets) deps.log('  DELETE ' + id + ' ' + before.functions[id].revision);
+  for (const problem of problems) deps.error('BLOCKED ' + problem);
+  if (problems.length) return { exitCode: 3, status: 'BLOCKED', problems };
+  if (!targets.length) {
+    const left = verifyRetirement({ before, after: before, retiring });
+    deps.log(
+      left.length
+        ? left.join('\n') +
+            '\nThe Functions are gone; removing what is left is a separate decision.'
+        : 'Nothing to delete: the Functions are gone.'
+    );
+    return {
+      exitCode: left.length ? 1 : 0,
+      status: left.length ? 'INCOMPLETE' : 'NOTHING_TO_DELETE',
+    };
+  }
+  if (options.command === 'plan') {
+    deps.log('Read-only. The command asks for ' + phraseOf(retiring));
+    return { exitCode: 0, status: 'READY', targets };
+  }
+  const review = await candidateReview({
+    sha: local.gitHead,
+    checkout: local,
+    ...deps.candidateReviewOptions,
+  });
+  deps.log('A deleted Function has no rollback. The other Functions are not redeployed.');
+  const confirmation = await deps.confirm({ phrases: [phraseOf(retiring)], env: deps.env });
+  // The owner may have answered much later: the approved state must still be the live one.
+  if (JSON.stringify(await readFleet(reader)) !== JSON.stringify(before))
+    throw new Error('Production changed while waiting for the confirmation. Nothing deleted.');
+  const { dir } = createRelease(home, local.gitHead, new Date(deps.now()), 'retirements');
+  appendJournal(dir, { type: 'retire-start', retiring, targets, before, review, confirmation });
+  let failure;
+  try {
+    await executeRetirement({
+      targets,
+      writer: deps.writer(),
+      reader,
+      sleep: deps.sleep,
+      now: deps.now,
+      log: deps.log,
+    });
+  } catch (error) {
+    failure = redact(error.message);
+  }
+  let pending = ['Production was not read back'];
+  try {
+    for (const delay of [0, 10000, 20000, 30000, 60000]) {
+      if (delay) await deps.sleep(delay);
+      pending = verifyRetirement({ before, after: await readFleet(reader), retiring });
+      if (!pending.length) break;
+    }
+  } catch (error) {
+    failure ??= redact(error.message);
+  }
+  const status = !failure && !pending.length ? 'RETIRED_AND_VERIFIED' : 'RETIREMENT_INCOMPLETE';
+  appendJournal(dir, { type: 'retire-result', status, failure, pending });
+  summarize(deps, 'Deletion ' + retiring.id, {
+    Status: status,
+    Failure: failure,
+    Pending: pending.join('; ') || undefined,
+    Journal: dir,
+    Next: status === 'RETIRED_AND_VERIFIED' ? undefined : 'Run the same command again',
+  });
+  return { exitCode: status === 'RETIRED_AND_VERIFIED' ? 0 : 1, status };
+}
+
 // Records an acceptance that was made outside the runner. No cloud access; the journal stays
 // byte for byte as it is, and the release does not become DEPLOYED_AND_VERIFIED.
 async function commandAccept(deps, options, home) {
@@ -1161,10 +1256,13 @@ export async function main(argv, deps = defaultDeps()) {
     if (outcome.report) deps.error(JSON.stringify(outcome.report));
     return { exitCode: outcome.exitCode ?? 1, legacy: command.legacy };
   }
+  if (command.readOnly && options.transition && options.transition === transitions.retiring?.id)
+    return commandRetire(deps, options, home);
   if (command.readOnly) return commandPlan(deps, options, home);
   return withLock(home, () => {
     if (options.command === 'complete') return commandComplete(deps, options, home);
     if (options.command === 'accept') return commandAccept(deps, options, home);
+    if (options.command === 'retire') return commandRetire(deps, options, home);
     if (options.command === 'rollback') return commandRollback(deps, options, home);
     return commandRelease(deps, options, home);
   });

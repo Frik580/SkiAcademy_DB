@@ -33,8 +33,8 @@ function validateInitial(a, check) {
   check(
     a.scope === 'full' &&
       equal(a.phases, ['functions', 'firestore', 'storage', 'hosting']) &&
-      // The audited 55 plus the two CA-PERF-02 Functions added to the manifest later.
-      patches.length === 57 &&
+      // The audited 55, plus two CA-PERF-02 Functions, minus two retired by CA-ARCH-01.
+      patches.length === 55 &&
       initialCreates.length === 12 &&
       equal(
         a.operations,

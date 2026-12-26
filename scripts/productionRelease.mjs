@@ -858,8 +858,16 @@ export async function liveGate(a, reader, phase, report) {
               check
             )
           : [];
+      // The same holds until the pinned Functions, already out of the manifest, are deleted.
+      const retired =
+        a.scope === 'release'
+          ? transitions.remainingDeletes(
+              [...current.keys()].map((name) => name.split('/').at(-1)),
+              check
+            )
+          : [];
       check(
-        current.size === ids.length - absent.length &&
+        current.size === ids.length - absent.length + retired.length &&
           ids.every((id) => absent.includes(id) || current.has(nameOf(id))),
         'initial fleet transition required'
       );

@@ -153,11 +153,6 @@
       "secret": true,
       "type": "http"
     },
-    "executeTestSessionLifecycle": {
-      "profile": 2,
-      "secret": true,
-      "type": "http"
-    },
     "mutateChatMessage": {
       "profile": 2,
       "secret": true,
@@ -324,11 +319,6 @@
       "type": "http"
     },
     "queryScopedClientDocuments": {
-      "profile": 2,
-      "secret": true,
-      "type": "http"
-    },
-    "queryTestSessionReadModels": {
       "profile": 2,
       "secret": true,
       "type": "http"

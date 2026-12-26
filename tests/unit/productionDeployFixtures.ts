@@ -181,3 +181,14 @@ export const REPOSITORY_TRANSITION = instances[1].pending;
 export function pinTransition(transition: unknown) {
   for (const instance of instances) instance.pending = transition;
 }
+export const REPOSITORY_RETIREMENT = (instances[1] as any).retiring;
+export function pinRetirement(retiring: unknown) {
+  for (const instance of instances as any[]) instance.retiring = retiring;
+}
+// The deletion of the two Test Session Functions. Pinned here so that the tests of the mechanism
+// survive the day the repository goes back to null.
+export const CA_ARCH_01 = Object.freeze({
+  id: 'ca-arch-01',
+  deletes: Object.freeze(['executeTestSessionLifecycle', 'queryTestSessionReadModels']),
+  sha: 'db62652562c8d1054e8c91c37bd0bc1adf7d7e0b',
+});

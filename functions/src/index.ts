@@ -64,10 +64,7 @@ import { createQueryInstructorParticipantRecommendationHistoryReadModelsHandler 
 import { createQueryParticipantProgressHistoryReadModelsHandler } from './canonical/readModels/queryParticipantProgressHistoryReadModelsCallable';
 import { createQueryParticipantAchievementsReadModelsHandler } from './canonical/readModels/queryParticipantAchievementsReadModelsCallable';
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable';
-import {
-  createRetiredTestSessionHandler,
-  refuseRequestedTestSession,
-} from './canonical/testSessions/testSessionsRetired';
+import { refuseRequestedTestSession } from './canonical/testSessions/testSessionsRetired';
 import type { PublicHomeEventSource } from './canonical/publicHome/publicHomePublisher';
 import {
   handlePublicHomeSourceEvent,
@@ -463,18 +460,6 @@ export const queryParticipantLessonFeedbackReadModels = onCall(
     createQueryParticipantLessonFeedbackReadModelsHandler(getAdminFirestore(), () =>
       guestActionTokenSecret.value()
     )(request)
-);
-
-export const queryTestSessionReadModels = onCall(
-  'queryTestSessionReadModels',
-  CANONICAL_CALLABLE_OPTIONS,
-  createRetiredTestSessionHandler('queryTestSessionReadModels')
-);
-
-export const executeTestSessionLifecycle = onCall(
-  'executeTestSessionLifecycle',
-  CANONICAL_CALLABLE_OPTIONS,
-  createRetiredTestSessionHandler('executeTestSessionLifecycle')
 );
 
 export const deliverDomainOutboxOnCreate = onDocumentCreated(

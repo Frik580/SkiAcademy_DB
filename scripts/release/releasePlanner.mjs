@@ -346,7 +346,12 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
       plan,
       'DELETE_FUNCTION',
       'Function deletion or rename is blocked by the Deploy Guard: ' +
-        functionsPlan.deletes.join(', ')
+        functionsPlan.deletes.join(', ') +
+        (functionsPlan.deletes.every((id) => transitions.retiring?.deletes.includes(id))
+          ? ' (npm run deploy:functions:prod:retire -- --transition ' +
+            transitions.retiring.id +
+            ')'
+          : '')
     );
   }
   if (functionsPlan.pinned.length)

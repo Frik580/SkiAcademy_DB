@@ -59,6 +59,9 @@ const { project, number, functions, region, runtime, builder } = manifest;
 const ids = Object.keys(functions) as (keyof typeof functions)[];
 // CA-PERF-02 added these after the audited 67-Function inventory was recorded.
 const addedAfterAudit = ['scheduledReconcilePublicHome', 'syncPublicHomeInstructorRating'];
+// CA-ARCH-01 removed these after it. The recorded inventory itself stays as it was.
+const retiredAfterAudit = ['executeTestSessionLifecycle', 'queryTestSessionReadModels'];
+const notRetired = (id: string) => !retiredAfterAudit.includes(id);
 const auditedIds = ids.filter((id) => !addedAfterAudit.includes(id)) as (keyof typeof stage)[];
 const sha = 'b'.repeat(40);
 const digest = (value: string | Buffer) => createHash('sha256').update(value).digest('hex');
@@ -777,9 +780,9 @@ describe('initial residual IAM acceptance', () => {
 });
 
 describe('initial production transition', () => {
-  it('accepts only the approved 57 PATCH and 12 CREATE through the full entrypoint', async () => {
+  it('accepts only the approved 55 PATCH and 12 CREATE through the full entrypoint', async () => {
     const f = initialFixture();
-    expect(Object.values(f.approval.operations).filter((op) => op === 'PATCH')).toHaveLength(57);
+    expect(Object.values(f.approval.operations).filter((op) => op === 'PATCH')).toHaveLength(55);
     expect(Object.values(f.approval.operations).filter((op) => op === 'CREATE')).toHaveLength(12);
     expect((await f.run()).verified).toBe(true);
     expect(f.calls.filter((call) => call.includes('scripts/productionFunctions.cjs'))).toHaveLength(
@@ -866,39 +869,41 @@ describe('initial production transition', () => {
     );
   });
 
-  it('validates the initial scope with all 55 recorded Production revisions', () => {
+  it('validates the initial scope with the recorded Production revisions', () => {
     const { approval } = initialFixture();
     const current = new Map(
-      Object.entries(prod).map(([id, recorded]) => {
-        const name = nameOf(id);
-        const revision = recorded.options.revision;
-        const service = recorded.run.latestReadyRevision.split('/revisions/')[0];
-        expect(recorded.run.latestReadyRevision).toBe(`${serviceOf(id)}/revisions/${revision}`);
-        Object.assign(approval.baseline.functions[id], {
-          revision,
-          sha: recorded.sha,
-          updateTime: recorded.updated,
-        });
-        return [
-          name,
-          {
-            name,
-            environment: recorded.generation,
-            state: recorded.state,
+      Object.entries(prod)
+        .filter(([id]) => notRetired(id))
+        .map(([id, recorded]) => {
+          const name = nameOf(id);
+          const revision = recorded.options.revision;
+          const service = recorded.run.latestReadyRevision.split('/revisions/')[0];
+          expect(recorded.run.latestReadyRevision).toBe(`${serviceOf(id)}/revisions/${revision}`);
+          Object.assign(approval.baseline.functions[id], {
+            revision,
+            sha: recorded.sha,
             updateTime: recorded.updated,
-            serviceConfig: { service, revision, serviceAccountEmail: recorded.revisionSA },
-            buildConfig: { serviceAccount: recorded.serviceAccount },
-          },
-        ];
-      })
+          });
+          return [
+            name,
+            {
+              name,
+              environment: recorded.generation,
+              state: recorded.state,
+              updateTime: recorded.updated,
+              serviceConfig: { service, revision, serviceAccountEmail: recorded.revisionSA },
+              buildConfig: { serviceAccount: recorded.serviceAccount },
+            },
+          ];
+        })
     );
-    expect(current.size).toBe(55);
+    expect(current.size).toBe(53);
     expect(
       approval.baseline.functions.queryInstructorParticipantRecommendationHistoryReadModels.revision
     ).toBe('queryinstructorparticipantrecommendationhistoryreadmo-00003-hab');
     expect(Object.values(approval.operations).sort()).toEqual([
       ...Array(12).fill('CREATE'),
-      ...Array(57).fill('PATCH'),
+      ...Array(55).fill('PATCH'),
     ]);
     expect(() => validatePlan(approval)).not.toThrow();
     // Not part of the recorded fleet.
@@ -1229,16 +1234,16 @@ it('keeps Firebase CLI IAM writes blocked while applying the approved scheduler 
 });
 
 describe('production manifest and pinned Firebase boundaries', () => {
-  it('matches the audited 67, 55+12 and disjoint proposed waves', () => {
-    expect(ids).toHaveLength(69);
-    expect(auditedIds).toEqual(Object.keys(stage));
-    expect(auditedIds).toEqual(Object.keys(graph.exports));
-    expect(ids.filter((id) => Object.hasOwn(prod, id))).toHaveLength(55);
+  it('matches the audited fleet without the two retired Functions', () => {
+    expect(ids).toHaveLength(67);
+    expect(auditedIds).toEqual(Object.keys(stage).filter(notRetired));
+    expect(auditedIds).toEqual(Object.keys(graph.exports).filter(notRetired));
+    expect(ids.filter((id) => Object.hasOwn(prod, id))).toHaveLength(53);
     expect(
       [1, 2, 3, 4, 5].map((w) => auditedIds.filter((id) => graph.exports[id].wave === w).length)
-    ).toEqual([1, 14, 7, 37, 8]);
+    ).toEqual([1, 14, 7, 36, 7]);
     expect(graph.exports.queryLessonPricingSettingsReadModel.wave).toBe(1);
-    expect(ids.filter((id) => functions[id].secret)).toHaveLength(42);
+    expect(ids.filter((id) => functions[id].secret)).toHaveLength(40);
     expect(JSON.stringify(manifest)).not.toContain('ski-school-staging');
     for (const id of auditedIds) {
       const { serviceAccountEmail, revision, secretEnvironmentVariables, ...opts } = stage[id]
@@ -1391,7 +1396,8 @@ describe('metadata gates with mocked read-only APIs', () => {
     fault: string,
     scope: Scope = 'full',
     transitioning = false,
-    absent: string[] = []
+    absent: string[] = [],
+    extra: string[] = []
   ) => {
     const live = ids.filter((id) => !absent.includes(id));
     const f = transitioning ? initialFixture() : fixture(scope);
@@ -1549,10 +1555,10 @@ describe('metadata gates with mocked read-only APIs', () => {
           };
         case 'cloudfunctions':
           return {
-            functions: live
+            functions: [...live, ...(extra as typeof live)]
               .filter((id) => a.operations[id] !== 'CREATE')
               .map((id) => {
-                const x = functions[id];
+                const x = functions[id] ?? { type: 'http', profile: 2 };
                 return {
                   name: nameOf(id),
                   state: 'ACTIVE',
@@ -1631,7 +1637,7 @@ describe('metadata gates with mocked read-only APIs', () => {
           throw new Error('unmocked API');
       }
     });
-    if (absent.length) {
+    if (absent.length || extra.length) {
       // The planned release scope of CA-OPS-01, which has no npm key of its own here.
       a.scope = 'release' as Scope;
       await liveGate(a, { get, principal: 'test' }, null, {});
@@ -1707,6 +1713,22 @@ describe('metadata gates with mocked read-only APIs', () => {
       await expect(
         exercise('public managed service', scope, false, addedAfterAudit)
       ).rejects.toThrow('unexpected public IAM binding');
+    }
+  );
+  it.each(['hosting', 'rules'] as const)(
+    'keeps a planned %s release possible until the retired Functions are deleted',
+    async (scope) => {
+      await expect(exercise('', scope, false, [], retiredAfterAudit)).resolves.toBeDefined();
+      for (const id of retiredAfterAudit)
+        await expect(exercise('', scope, false, [], [id])).rejects.toThrow('interrupted deletion');
+      for (const wrong of [['strayFunction'], [...retiredAfterAudit, 'strayFunction']])
+        await expect(exercise('', scope, false, [], wrong)).rejects.toThrow(
+          'initial fleet transition required'
+        );
+      // One stranger must not hide behind one missing Function.
+      await expect(
+        exercise('', scope, false, ['optimizeImage'], ['strayFunction'])
+      ).rejects.toThrow('initial fleet transition required');
     }
   );
   it('accepts the complete baseline and stops at failed local build', async () => {
@@ -2146,7 +2168,7 @@ it('reports partial Functions writes without continuing to Rules', async () => {
     changed: [ids[0]],
     drift: 'fleet drift',
   });
-  expect(outcome.report.unchanged).toHaveLength(68);
+  expect(outcome.report.unchanged).toHaveLength(ids.length - 1);
   expect(f.spawnDeploy).toHaveBeenCalledTimes(3);
 });
 it('rejects a production environment on the staging path', async () => {

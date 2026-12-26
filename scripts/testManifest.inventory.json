@@ -757,5 +757,6 @@
   "tests/unit/zodWithoutJsonSchema.test.ts": "app-unit",
   "tests/unit/useCabinetFirstLoading.test.ts": "app-unit",
   "functions/src/canonical/testSessions/testSessionsRetired.test.ts": "functions-unit",
-  "tests/unit/adminRetiredTestSessionLinks.test.tsx": "app-unit"
+  "tests/unit/adminRetiredTestSessionLinks.test.tsx": "app-unit",
+  "scripts/caArch01TestDataCleanup.test.mjs": "node-guards"
 }

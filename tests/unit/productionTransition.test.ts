@@ -56,7 +56,7 @@ describe('no pending transition', () => {
 
   it('pins none after ca-perf-02 and keeps both Functions in the fleet', () => {
     expect(REPOSITORY_TRANSITION).toBeNull();
-    expect(Object.keys(manifest.functions)).toHaveLength(69);
+    expect(Object.keys(manifest.functions)).toHaveLength(67);
     expect(Object.keys(manifest.functions)).toEqual(expect.arrayContaining(created));
   });
 

@@ -758,5 +758,6 @@
   "tests/unit/useCabinetFirstLoading.test.ts": "app-unit",
   "functions/src/canonical/testSessions/testSessionsRetired.test.ts": "functions-unit",
   "tests/unit/adminRetiredTestSessionLinks.test.tsx": "app-unit",
-  "scripts/caArch01TestDataCleanup.test.mjs": "node-guards"
+  "scripts/caArch01TestDataCleanup.test.mjs": "node-guards",
+  "tests/unit/productionRetirement.test.ts": "app-unit"
 }

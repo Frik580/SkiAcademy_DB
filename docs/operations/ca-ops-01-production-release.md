@@ -266,6 +266,10 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 Создание проверено с подменённым API: [`productionTransition.test.ts`](../../tests/unit/productionTransition.test.ts), `productionDeployRunner.test.ts`, `deploymentProduction.test.ts`. Запрос задачи в тесте строит сама функция Firebase CLI `jobFromEndpoint` с адресом, который CLI фактически отправил в Production; без исправления тест падает той же ошибкой. URL нового сервиса совпадает с manifest: проверено на Production после первой попытки (`scheduledreconcilepublichome-sl4d74zvka-uc.a.run.app`). Создание задачи и выдача права подтверждены в Production второй попыткой.
 
+## 13a. Удаление закреплённых Functions (CA-ARCH-01)
+
+`deploy:functions:prod:retire -- --transition <id>` — единственная команда, которая удаляет Functions Production: только закреплённые в `retiring` файла `productionTransition.cjs`. Проверки, порядок и поведение выпусков — [CA-ARCH-01 A4](ca-arch-01-a4-release.md).
+
 ## 14. Наблюдение и итог выпуска
 
 ### Причина сбоя 19–22.12.2026

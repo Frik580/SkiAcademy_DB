@@ -1,6 +1,7 @@
 // CA-OPS-01: read-only observation of Production, normalized for the planner.
 // Every read reuses the release reader (explicit Firebase user, retried GET evidence only).
 import { createRequire } from 'node:module';
+import transitions from '../productionTransition.cjs';
 import { hostingVersions, ruleVersions } from '../productionRelease.mjs';
 import { HOSTING_ENVIRONMENTS, parseHostingBuildInfo } from '../deploymentProvenance.mjs';
 import { retryAfterMs } from './releaseRetry.mjs';
@@ -82,7 +83,8 @@ export async function collectSnapshot(reader, { fetchImpl = fetch } = {}) {
 }
 
 // Narrow write client for the release runner's own operations. Every path is allowlisted:
-// index create/delete, Cloud Run traffic for rollback and Rules release rollback.
+// index create/delete, Cloud Run traffic for rollback, Rules release rollback and the pinned
+// Function deletion.
 const WRITE_RULES = [
   [
     'POST',
@@ -103,6 +105,16 @@ const WRITE_RULES = [
     'PATCH',
     'firebaserules',
     /^v1\/projects\/ski-school-8f3ca\/releases\/(cloud\.firestore|firebase\.storage\/ski-school-8f3ca\.firebasestorage\.app)$/,
+  ],
+  [
+    'DELETE',
+    'cloudfunctions',
+    {
+      test: (path) =>
+        (transitions.retiring?.deletes ?? []).some(
+          (id) => path === 'v2/' + prefix + '/locations/us-central1/functions/' + id
+        ),
+    },
   ],
   ['POST', 'logging', /^v2\/entries:list$/],
 ];

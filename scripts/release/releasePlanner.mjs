@@ -212,6 +212,15 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
           deployed.global !== candidateFp.global ? 'shared build input changed' : 'source changed',
         ];
     }
+    if (live?.labelSha && live.sha && live.labelSha !== live.sha)
+      plan.notes.push(
+        id +
+          ': labelled ' +
+          live.labelSha.slice(0, 8) +
+          ' but runs ' +
+          live.sha.slice(0, 8) +
+          ', an update did not reach Cloud Run'
+      );
     // A transition only creates. Everything else waits for the next ordinary release.
     if (transition && op === 'PATCH') {
       reason = 'deferred by transition (' + reason + ')';

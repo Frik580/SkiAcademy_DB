@@ -24,6 +24,11 @@ const {
 } = require('../../scripts/productionFunctions.cjs');
 const { serviceOf } = require('../../scripts/productionInitial.cjs');
 const transitions = require('../../scripts/productionTransition.cjs');
+const {
+  BATCH_SIZE,
+  BATCH_PAUSE_MS,
+  createBatches,
+} = require('../../scripts/productionBatches.cjs');
 const { project, region, runtime } = manifest;
 const SCHEDULED = 'scheduledReconcilePublicHome';
 const RATING = 'syncPublicHomeInstructorRating';
@@ -217,6 +222,37 @@ function assertOk(ok: unknown, message: string) {
   if (!ok) throw new Error(message);
 }
 
+describe('Functions batches', () => {
+  it('stay below 60 Cloud Run writes per minute even with two writes per Function', () => {
+    expect(BATCH_SIZE * 2).toBeLessThan(60);
+    expect(BATCH_PAUSE_MS).toBeGreaterThanOrEqual(60000);
+  });
+
+  it('do not delay a small release and continue after a failed Function', async () => {
+    const pause = vi.fn(async () => undefined);
+    const small = createBatches({ total: 3, size: 3, pause });
+    await Promise.all([1, 2, 3].map((n) => small(async () => n)));
+    expect(pause).not.toHaveBeenCalled();
+    const run = createBatches({ total: 5, size: 2, pause });
+    const results = await Promise.allSettled(
+      [0, 1, 2, 3, 4].map((n) =>
+        run(async () => {
+          if (n === 1) throw new Error('quota');
+          return n;
+        })
+      )
+    );
+    expect(results.map((r) => r.status)).toEqual([
+      'fulfilled',
+      'rejected',
+      'fulfilled',
+      'fulfilled',
+      'fulfilled',
+    ]);
+    expect(pause).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe('fleet transition in the Functions child', () => {
   const { Client } = require('firebase-tools/lib/apiv2');
   const run = require('firebase-tools/lib/gcp/run');
@@ -225,7 +261,10 @@ describe('fleet transition in the Functions child', () => {
   const build = require('firebase-tools/lib/deploy/functions/build');
   const prompts = require('firebase-tools/lib/deploy/functions/prompts');
   const artifacts = require('firebase-tools/lib/functions/artifacts');
+  const { Fabricator } = require('firebase-tools/lib/deploy/functions/release/fabricator');
   const patched: [any, string][] = [
+    [Fabricator.prototype, 'createEndpoint'],
+    [Fabricator.prototype, 'updateEndpoint'],
     [Client.prototype, 'request'],
     [run, 'setInvokerCreate'],
     [run, 'setInvokerUpdate'],
@@ -309,6 +348,49 @@ describe('fleet transition in the Functions child', () => {
     await gcf.generateUploadUrl(project, region);
     return policy;
   };
+
+  it('makes Firebase CLI release the fleet in batches', async () => {
+    const targets = Object.keys(manifest.functions).filter((id) => !created.includes(id));
+    const started: string[] = [];
+    const running: { id: string; end: () => void }[] = [];
+    Fabricator.prototype.updateEndpoint = ({ endpoint }: any) => {
+      started.push(endpoint.id);
+      return new Promise<void>((end) => running.push({ id: endpoint.id, end }));
+    };
+    const pauses: { ms: number; end: () => void }[] = [];
+    const approval = {
+      operations: Object.fromEntries(targets.map((id) => [id, 'PATCH'])),
+      baseline: { functions: {} },
+      sha: 'b'.repeat(40),
+      scope: 'release',
+    };
+    for (const id of created) (approval.operations as any)[id] = 'SKIP';
+    makePolicy(approval, undefined, undefined, {
+      pause: (ms: number) => new Promise<void>((end) => pauses.push({ ms, end })),
+    }).install();
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const all = targets.map((id) =>
+      Fabricator.prototype.updateEndpoint.call({}, { endpoint: { id } })
+    );
+    await settle();
+    expect(started).toEqual(targets.slice(0, BATCH_SIZE));
+    for (const { end } of running.splice(1)) end();
+    await settle();
+    expect(pauses).toEqual([]); // one Function of the batch is still running
+    running.pop()!.end();
+    await settle();
+    expect(pauses.map((p) => p.ms)).toEqual([BATCH_PAUSE_MS]);
+    expect(started).toHaveLength(BATCH_SIZE);
+    for (let done = BATCH_SIZE; done < targets.length; done += BATCH_SIZE) {
+      pauses.pop()!.end();
+      await settle();
+      expect(started).toEqual(targets.slice(0, done + BATCH_SIZE));
+      for (const { end } of running.splice(0)) end();
+      await settle();
+    }
+    await Promise.all(all);
+    expect(started).toEqual(targets);
+  });
 
   it('grants the runtime alone the right to call each new service, once', async () => {
     const policy = await install();

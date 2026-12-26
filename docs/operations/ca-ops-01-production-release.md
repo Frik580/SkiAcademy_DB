@@ -41,7 +41,7 @@
 
 Planner сравнивает **фактическое** состояние Production с кандидатом, а не последний коммит:
 
-- **Functions.** Для каждой Function берётся её live `commit_sha`. Fingerprint (`scripts/release/functionsFingerprint.mjs`) вычисляется из Git-дерева этого коммита и кандидата: export-оператор в `functions/src/index.ts`, все используемые им top-level объявления, все top-level побочные эффекты, транзитивное замыкание импортов по blob id, общие входы сборки (`functions/package*.json`, tsconfig, `packages/shared-domain`, секция `functions` в `firebase.json`, корневой `package.json` без `scripts`, генератор provenance), запись манифеста, профиль и глобальные ключи манифеста. Равные fingerprint → `SKIP` с сохранением своего SHA. Неразрешимый импорт, недоступный коммит, dirty или неизвестная provenance → `PATCH`.
+- **Functions.** Для каждой Function берётся `commit_sha` её ревизии Cloud Run, а не метка самой Function: метка меняется, даже если Cloud Run ревизию не принял. Расхождение видно в плане строкой `labelled … but runs …`. Fingerprint (`scripts/release/functionsFingerprint.mjs`) вычисляется из Git-дерева этого коммита и кандидата: export-оператор в `functions/src/index.ts`, все используемые им top-level объявления, все top-level побочные эффекты, транзитивное замыкание импортов по blob id, общие входы сборки (`functions/package*.json`, tsconfig, `packages/shared-domain`, секция `functions` в `firebase.json`, корневой `package.json` без `scripts`, генератор provenance), запись манифеста, профиль и глобальные ключи манифеста. Равные fingerprint → `SKIP` с сохранением своего SHA. Неразрешимый импорт, недоступный коммит, dirty или неизвестная provenance → `PATCH`.
 - **Hosting.** Live `build-info.json` обоих сайтов. Изменение клиентских путей между live SHA и кандидатом → `DEPLOY`; совпадает primary, но не `carveacademy` → `SYNC` (только clone).
 - **Rules.** Содержимое live ruleset против файла (с нормализацией окончаний строк).
 - **Indexes.** Live composite против LIVE-набора репозитория (§5), с нормализацией неявного `__name__` как в firebase-tools.
@@ -53,6 +53,8 @@ Planner сравнивает **фактическое** состояние Produ
 Guard: новый scope `release`. Firebase CLI получает `--only functions:<targets>`; `plan()` требует ровно утверждённые цели; `endpoint()` отклоняет любую операцию, не совпадающую с approval; после выпуска каждая Function проверяется против своего ожидаемого SHA (`SKIP` — baseline SHA и неизменная revision, цели — SHA выпуска). `SKIP` чужого SHA допустим только в scope `release` и только с evidence `isolation`, где fingerprint live-коммита равен fingerprint кандидата.
 
 Проверено на реальном репозитории: разрыв `9264bf5b → 2d63882b` (Kaspi QR) даёт 4 Functions — `protectedImages` и три, импортирующие общий `mediaTypePolicy.ts`, — вместо 67.
+
+**Выпуск частями.** Cloud Run принимает 60 записей в минуту на регион, а Firebase CLI запускает все обновления сразу. 26.12.2026 из-за этого 10 функций из 67 не обновились ([итоги](ca-arch-01-a5-release.md#итоги-production-26122026)). Guard обновляет по 25 Functions; следующая часть начинается через 60 секунд после завершения предыдущей ([`productionBatches.cjs`](../../scripts/productionBatches.cjs)). До 25 Functions выпускаются без пауз. Повторная запись одной Function в том же выпуске по-прежнему запрещена: после отказа нужен `deploy:prod:complete`.
 
 ## 5. Индексы
 

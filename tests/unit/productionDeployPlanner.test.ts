@@ -33,6 +33,8 @@ import {
   snapshotOf,
 } from './productionDeployFixtures';
 
+import { collectSnapshot } from '../../scripts/release/productionSnapshot.mjs';
+
 const require = createRequire(import.meta.url);
 const { makePolicy, nameOf, functionsOnly } = require('../../scripts/productionFunctions.cjs');
 const { serviceOf } = require('../../scripts/productionInitial.cjs');
@@ -283,12 +285,82 @@ describe('CA-OPS-01 planner scenarios', () => {
     expect(plan({ analysis, options: { scope: 'hosting' } }).phases).toEqual(['hosting']);
   });
 
+  it('plans a Function again when its label is new but the running commit is not', () => {
+    const snapshot = snapshotOf({ fnSha: NEW, hostingSha: NEW });
+    for (const fn of Object.values(snapshot.functions)) fn.labelSha = NEW;
+    snapshot.functions.syncClientUserSignal.sha = OLD;
+    const p = plan({ snapshot, analysis: analysisOf({ changed: ['syncClientUserSignal'] }) });
+    expect(p.components.functions.targets).toEqual(['syncClientUserSignal']);
+    expect(renderPlan(p)).toMatch(/syncClientUserSignal: labelled bbbbbbbb but runs aaaaaaaa/);
+  });
+
   it('renders a compact human plan', () => {
     const text = renderPlan(
       plan({ analysis: analysisOf({ changed: ['protectedImages'], paths: ['src/a.ts'] }) })
     );
     expect(text).toMatch(/PATCH protectedImages/);
     expect(text).toMatch(/Confirmations required: DEPLOY/);
+  });
+});
+
+describe('CA-OPS-01 snapshot', () => {
+  const index = { fields: [], queryScope: 'COLLECTION', state: 'READY' };
+  const read = (revisions: Record<string, any>) =>
+    collectSnapshot(
+      {
+        principal: 'owner@example.com',
+        projectPolicy: async () => ({ etag: 'e' }),
+        get: async (service: string, path: string) => {
+          if (service === 'cloudfunctions')
+            return {
+              functions: ['a', 'b', 'c'].map((id) => ({
+                name: 'projects/p/locations/r/functions/' + id,
+                state: 'ACTIVE',
+                labels: { commit_sha: NEW, commit_dirty: 'false' },
+                serviceConfig: {
+                  service: 'projects/p/locations/r/services/' + id,
+                  ...(id === 'c' ? {} : { revision: id + '-00001-abc' }),
+                },
+              })),
+            };
+          if (service === 'run') {
+            const id = path.match(/services\/(\w+)\/revisions/)![1];
+            return { name: path.slice(3), labels: revisions[id], ...revisions[id]?.override };
+          }
+          if (service === 'firebasehosting') {
+            const name = path.match(/sites\/[^/]+/)![0] + '/versions/v1';
+            return { releases: [{ version: { name, status: 'FINALIZED' } }] };
+          }
+          if (service === 'firestore')
+            return {
+              indexes: [{ ...index, name: 'projects/p/databases/d/collectionGroups/g/indexes/1' }],
+            };
+          if (path.includes('/releases/'))
+            return { rulesetName: 'projects/' + project + '/rulesets/r' };
+          return { source: { files: [{ content: 'rules' }] } };
+        },
+      } as any,
+      { fetchImpl: (async () => ({ ok: false })) as any }
+    );
+  const clean = (sha: string) => ({ commit_sha: sha, commit_dirty: 'false' });
+
+  it('takes the commit from the Cloud Run revision, not from the Function label', async () => {
+    const { functions } = (await read({ a: clean(NEW), b: clean(OLD) })) as any;
+    expect(functions.a).toMatchObject({ sha: NEW, labelSha: NEW, dirty: false });
+    expect(functions.b).toMatchObject({ sha: OLD, labelSha: NEW, dirty: false });
+    expect(functions.c).toMatchObject({ sha: null, dirty: true });
+  });
+
+  it('never trusts an unlabelled, dirty or foreign revision', async () => {
+    const { functions } = (await read({
+      a: undefined,
+      b: { commit_sha: NEW, commit_dirty: 'true' },
+    })) as any;
+    expect(functions.a).toMatchObject({ sha: null, dirty: true });
+    expect(functions.b).toMatchObject({ sha: NEW, dirty: true });
+    await expect(read({ a: clean(NEW), b: { override: { name: 'x/other' } } })).rejects.toThrow(
+      'unexpected revision of b'
+    );
   });
 });
 
@@ -390,6 +462,21 @@ describe('CA-OPS-01 guard: planned release scope', () => {
     const approval = releaseApproval(single(), snapshotOf());
     delete approval.evidence.isolation;
     expect(() => validatePlan(approval)).toThrow(/isolation evidence/);
+  });
+
+  it('records a label that differs from the running commit, only for a planned release', () => {
+    const s = snapshotOf();
+    s.functions.optimizeImage.labelSha = NEW;
+    s.functions.protectedImages.labelSha = OLD;
+    const approval = releaseApproval(single(), s);
+    expect(approval.baseline.functions.optimizeImage.labelSha).toBe(NEW);
+    expect(approval.baseline.functions.protectedImages).not.toHaveProperty('labelSha');
+    expect(() => validatePlan(approval)).not.toThrow();
+    for (const labelSha of ['main', OLD]) {
+      const wrong = structuredClone(approval);
+      wrong.baseline.functions.optimizeImage.labelSha = labelSha;
+      expect(() => validatePlan(wrong)).toThrow('operation/rollback optimizeImage');
+    }
   });
 
   it('rejects a legacy scope that tries to SKIP a Function at another commit', () => {

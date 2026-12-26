@@ -1387,6 +1387,16 @@ describe('production manifest and pinned Firebase boundaries', () => {
       await expect(verify()).rejects.toThrow('unexpected revision');
     }
     run.latestReadyRevision = approvedRevision;
+    // A refused update leaves a new label on the Function. The gate accepts it only when approved.
+    const deployed = f.labels;
+    f.labels = { ...deployed, commit_sha: 'f'.repeat(40) };
+    await expect(verify()).rejects.toThrow('identity/provenance');
+    a.baseline.functions[id].labelSha = 'f'.repeat(40);
+    await expect(verify()).resolves.toBeUndefined();
+    live.labels = f.labels;
+    await expect(verify()).rejects.toThrow('revision/image mismatch');
+    live.labels = f.labels = deployed;
+    delete a.baseline.functions[id].labelSha;
     run.trafficStatuses[0].percent = 50;
     await expect(verify()).rejects.toThrow();
     run.trafficStatuses[0].percent = 100;

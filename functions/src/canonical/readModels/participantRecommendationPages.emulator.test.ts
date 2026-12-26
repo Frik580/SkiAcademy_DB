@@ -6,9 +6,7 @@ import {
   AccountIdSchema,
   BookingIdSchema,
   ParticipantIdSchema,
-  TestSessionIdSchema,
   participantLessonFeedbackIdFromLessonParticipant,
-  testCanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import { queryParticipantLessonFeedbackReadModels } from './participantLessonFeedbackReadModels';
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './queryParticipantLessonFeedbackReadModelsCallable';
@@ -22,9 +20,6 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('recommendation pages on F
     const outsider = AccountIdSchema.parse(`rec_outsider_${suffix}`);
     const participants = ['a', 'b'].map((id) => ParticipantIdSchema.parse(`rec_${id}_${suffix}`));
     const [participantId, child] = participants;
-    const readScope = testCanonicalReadScope(
-      TestSessionIdSchema.parse(`test_rec_session_${suffix}`)
-    );
     const stamp = { seconds: 1_780_000_000, nanoseconds: 0 };
     const metadata = {
       revision: 1,
@@ -75,7 +70,7 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('recommendation pages on F
         completedItemIds: index === 0 ? ['item_0'] : [],
         lessonStartsAt: { seconds: stamp.seconds - index, nanoseconds: 0 },
         lessonDate: '2026-06-01',
-        ...(test ? { dataScope: 'test', testSessionId: readScope.testSessionId } : {}),
+        ...(test ? { dataScope: 'test', testSessionId: `test_rec_session_${suffix}` } : {}),
       });
       return feedbackId;
     }
@@ -128,13 +123,6 @@ describe.skipIf(!process.env.FIRESTORE_EMULATOR_HOST)('recommendation pages on F
           db,
           { scope: 'managed_recommendations', participantId: child, cursor },
           { accountId, cursorSecret }
-        )
-      ).rejects.toMatchObject({ code: 'invalid-argument' });
-      await expect(
-        queryParticipantLessonFeedbackReadModels(
-          db,
-          { scope: 'managed_recommendations', participantId, cursor },
-          { accountId, cursorSecret, readScope }
         )
       ).rejects.toMatchObject({ code: 'invalid-argument' });
 

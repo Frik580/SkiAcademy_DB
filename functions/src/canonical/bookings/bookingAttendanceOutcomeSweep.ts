@@ -29,7 +29,7 @@ import {
   type PendingBookingAttendanceOutcomeWork,
 } from './bookingAttendanceOutcomeWork';
 import { isLessonBookingAttendanceOutcomeWorkMigrationReady } from './bookingAttendanceOutcomeWorkSync';
-import { resolveWorkerExecutionScope } from '../testSessions/workerExecutionScope';
+import { workerExecutionScope } from '../scope/workerScope';
 
 export {
   BOOKING_ATTENDANCE_OUTCOME_SWEEP_DEADLINE,
@@ -52,7 +52,7 @@ export type BookingAttendanceOutcomeSweepOutcome =
   | 'invalid_integrity'
   | 'failed'
   | 'future_skipped'
-  | 'session_inactive_skipped';
+  | 'test_record_skipped';
 
 export interface BookingAttendanceOutcomeSweepCursor {
   readonly dueAtSeconds: number;
@@ -278,7 +278,7 @@ async function processCandidate(
 
   let executionScope: CanonicalExecutionScope | undefined;
   try {
-    executionScope = await resolveWorkerExecutionScope(firestore, parsedWork);
+    executionScope = workerExecutionScope(parsedWork);
   } catch {
     await updatePendingWorkIfCurrent(
       firestore,
@@ -295,7 +295,7 @@ async function processCandidate(
     return {
       bookingId: parsedWork.bookingId,
       deadlineId: parsedWork.deadlineId,
-      outcome: 'session_inactive_skipped',
+      outcome: 'test_record_skipped',
     };
   }
 

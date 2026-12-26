@@ -1,6 +1,5 @@
 import {
   CanonicalTimestampSchema,
-  LIVE_CANONICAL_READ_SCOPE,
   PUBLIC_HOME_DETAILS_COLLECTION,
   PUBLIC_HOME_PATH,
   PUBLIC_HOME_SCHEMA_VERSION,
@@ -8,7 +7,7 @@ import {
   PublicHomeCourseDetailsSchema,
   PublicHomeSchema,
   compareCanonicalTimestamps,
-  documentMatchesReadScope,
+  isLiveCanonicalRecord,
   publicHomeCourseDetailsPath,
   timestampFromDate,
   type CanonicalTimestamp,
@@ -309,9 +308,7 @@ export async function handlePublicHomeSourceChange(
   enqueue: (eventSource: PublicHomeEventSource) => Promise<PublicHomeReport>
 ): Promise<PublicHomeReport> {
   const { eventSource } = change;
-  const live = [change.before, change.after].some(
-    (data) => data && documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, data)
-  );
+  const live = [change.before, change.after].some((data) => data && isLiveCanonicalRecord(data));
   if (!live) return { result: 'not_live', eventSource };
   const snapshot = await firestore.doc(PUBLIC_HOME_STATE_PATH).get();
   if (!isEnabled(snapshot)) return { result: 'disabled', eventSource };

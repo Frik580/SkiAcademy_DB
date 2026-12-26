@@ -10,14 +10,12 @@ import {
   OccurrenceIdSchema,
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
-  TestSessionIdSchema,
   accountCommandActor,
   attendanceIdFromBookingIdentity,
   ATTENDANCE_IDENTITY_STRATEGY_VERSION,
   instructorRelationshipExpiresAt,
   instructorRelationshipIdFromPair,
   paymentIdFromBookingId,
-  testCanonicalExecutionScope,
   timestampFromDate,
   type CommandEnvelope,
   type ParticipantId,
@@ -550,57 +548,6 @@ describe('participantProgressCommands', () => {
     expect(levelLog?.data.testSessionId).toBeUndefined();
   });
 
-  it('writes the student activity log in the resolved TEST scope and replays once', async () => {
-    const testSessionId = TestSessionIdSchema.parse('test_progress_activity_01');
-    const scope = testCanonicalExecutionScope(testSessionId);
-    const world = seedWorld();
-    world[`bookings/${bookingId}`] = {
-      ...world[`bookings/${bookingId}`],
-      dataScope: 'test',
-      testSessionId,
-    };
-    world[`users/${studentAccountId}`] = {
-      ...seedAccount(studentAccountId),
-      dataScope: 'test',
-    };
-    world[`users/${instructorAccountId}`] = {
-      ...seedAccount(instructorAccountId),
-      instructorId,
-      dataScope: 'test',
-    };
-    world[`instructors/${instructorId}`] = {
-      id: instructorId,
-      name: 'TEST Coach',
-      pricePerHourKZT: 12_000,
-      linkedAccountId: instructorAccountId,
-      dataScope: 'test',
-      testSessionId,
-    };
-    world[`participants/${participantId}`] = {
-      ...seedParticipant(participantId, managementId),
-      dataScope: 'test',
-      testSessionId,
-    };
-    const executor = createInMemoryCanonicalTransactionExecutor(world);
-    const commands = createProductionCanonicalCommands({ ...environment(), scope }, executor);
-    const request = envelope({ expectedRevision: 0, idempotencyKey: 'test-progress-activity-01' });
-
-    expect((await commands.execute(request)).status).toBe('success');
-    expect((await commands.execute(request)).status).toBe('success');
-
-    const logPath = [...executor.snapshot().docs.entries()].find(
-      ([, doc]) => doc.data.type === 'skill_scores_updated'
-    )![0];
-    const log = executor.snapshot().docs.get(logPath);
-    expect(log?.data).toMatchObject({
-      userId: studentAccountId,
-      type: 'skill_scores_updated',
-      dataScope: 'test',
-      testSessionId,
-    });
-    expect([...executor.snapshot().docs.keys()].filter((path) => path === logPath)).toHaveLength(1);
-  });
-
   it('creates revision 1 from a missing document and does not copy leftover /users progress', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor({
       ...seedWorld(),
@@ -745,39 +692,6 @@ function levelEnvelope(
 }
 
 describe('unified participant levels', () => {
-  it('keeps TEST command identity and events scoped without notifying an unstamped LIVE account', async () => {
-    const testSessionId = TestSessionIdSchema.parse('test_level_identity_01');
-    const scope = testCanonicalExecutionScope(testSessionId);
-    const world = seedWorld() as Record<string, Record<string, unknown>>;
-    for (const path of [
-      `instructors/${instructorId}`,
-      `participants/${participantId}`,
-      `bookings/${bookingId}`,
-    ]) {
-      world[path] = { ...world[path], dataScope: 'test', testSessionId };
-    }
-    const executor = createInMemoryCanonicalTransactionExecutor(world);
-    const commands = createProductionCanonicalCommands({ ...environment(), scope }, executor);
-    expect(
-      (await commands.execute(envelope({ expectedRevision: 0, skillScores: { carving: 20 } })))
-        .status
-    ).toBe('success');
-    expect((await commands.execute(levelEnvelope({ action: 'confirm' }, 1))).status).toBe(
-      'success'
-    );
-    const docs = executor.snapshot().docs;
-    const progress = docs.get(`participant_progress/${participantId}`)!.data;
-    const audit = progress.audit as { lastChangedByCommandId: string };
-    expect(docs.get(`participant_progress_events/${participantId}_2`)?.data).toMatchObject({
-      commandId: audit.lastChangedByCommandId,
-      dataScope: 'test',
-      testSessionId,
-    });
-    expect([...docs.values()].some((doc) => doc.data.type === 'level_up')).toBe(false);
-    expect(
-      [...docs.values()].filter((doc) => doc.data.commandKind === 'manage_participant_level')
-    ).toHaveLength(1);
-  });
   const read = (executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>) =>
     executor.snapshot().docs.get(`participant_progress/${participantId}`)?.data;
   it('does not invent administrative provenance for a historical official level', async () => {

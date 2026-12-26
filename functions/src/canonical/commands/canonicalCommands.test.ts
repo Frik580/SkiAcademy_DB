@@ -8,7 +8,6 @@ import {
   BookingIdSchema,
   InstructorIdSchema,
   ParticipantIdSchema,
-  TestSessionIdSchema,
   systemCommandActor,
   SystemActorIdSchema,
   type CommandEnvelope,
@@ -109,18 +108,16 @@ describe('CanonicalCommands.execute', () => {
     });
   });
 
-  it('propagates an authoritative TEST scope through the canonical runtime seam', async () => {
-    const testSessionId = TestSessionIdSchema.parse('test_runtime_scope_01');
+  it('propagates the LIVE scope through the canonical runtime seam', async () => {
     const commands = createCanonicalCommands(
       {
         create_confirmed_booking: async (envelope, env) => {
-          expect(env.scope).toEqual({ dataScope: 'test', testSessionId });
+          expect(env.scope).toEqual({ dataScope: 'live' });
           return commandSuccessResult(envelope.kind, envelope.context.correlationId);
         },
       },
       {
         ...testEnvironment('2026-06-01T12:00:00.000Z'),
-        scope: { dataScope: 'test', testSessionId },
       }
     );
 

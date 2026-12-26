@@ -1,5 +1,4 @@
 import type { ResolvedResortOperatingHours } from '@ski-academy/shared-domain';
-import { ProtectedImage } from '../../../media/ProtectedImage';
 import { ScheduleConflictDay } from './ScheduleConflictDay';
 import {
   scheduleDayEvents,
@@ -231,7 +230,7 @@ export const ScheduleCalendar: React.FC<ScheduleCalendarProps> = ({
               <div className="mb-3 flex items-center justify-between gap-3">
                 <div className="flex min-w-0 items-center gap-2">
                   {instructor.avatarUrl ? (
-                    <ProtectedImage
+                    <img
                       src={instructor.avatarUrl}
                       alt=""
                       className="h-8 w-8 shrink-0 rounded-full object-cover"

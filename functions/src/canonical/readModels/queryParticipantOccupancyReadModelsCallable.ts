@@ -7,15 +7,14 @@ import {
 } from '@ski-academy/shared-domain';
 import { queryParticipantOccupancyReadModels } from './participantOccupancyReadModels';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryParticipantOccupancyReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryParticipantOccupancyReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryParticipantOccupancyReadModelsInputSchema,
       request.data
     );
@@ -29,23 +28,10 @@ export function createQueryParticipantOccupancyReadModelsHandler(firestore: Fire
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: parsedAccountId.data,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
-      return await queryParticipantOccupancyReadModels(firestore, parsedAccountId.data, input, {
-        readContext,
-        readScope,
-      });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
-    }
+    await requireLiveAccount(firestore, parsedAccountId.data);
+    const readContext = createReadModelRequestContext(firestore);
+    return await queryParticipantOccupancyReadModels(firestore, parsedAccountId.data, input, {
+      readContext,
+    });
   };
 }

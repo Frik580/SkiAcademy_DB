@@ -23,9 +23,7 @@ import {
   type QueryAdminIssueReadModelsInput,
   type QueryAdminIssueReadModelsResult,
   type ReadModelAdministratorActor,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import { parseAdminIssue } from '../adminIssues';
 import { parseAttendance } from '../bookings/attendanceStore';
@@ -38,7 +36,9 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import {
+  parseIfLive,
+} from './readModelScope';
 
 export class InvalidAdminIssueReadCursorError extends Error {
   constructor() {
@@ -164,8 +164,7 @@ function resolutionGuidanceForIssue(issue: AdminIssue): AdminIssueResolutionGuid
 async function loadIssueAttendance(
   firestore: Firestore,
   issue: AdminIssue,
-  booking: ReturnType<typeof parseBooking> | undefined,
-  readScope: CanonicalReadScope
+  booking: ReturnType<typeof parseBooking> | undefined
 ): Promise<Attendance[]> {
   if (issue.subjectRef.subjectKind === 'booking' && issue.occurrenceId) {
     if (issue.participantId) {
@@ -177,7 +176,7 @@ async function loadIssueAttendance(
       });
       const snapshot = await firestore.collection('attendance').doc(attendanceId).get();
       return snapshot.exists &&
-        documentMatchesReadScope(readScope, snapshot.data() ?? {})
+        isLiveCanonicalRecord(snapshot.data() ?? {})
         ? [
             parseIssueAttendanceDocument(
               issue,
@@ -200,7 +199,7 @@ async function loadIssueAttendance(
       })
     );
     return snapshots.flatMap((snapshot) =>
-      snapshot.exists && documentMatchesReadScope(readScope, snapshot.data() ?? {})
+      snapshot.exists && isLiveCanonicalRecord(snapshot.data() ?? {})
         ? [
             parseIssueAttendanceDocument(
               issue,
@@ -224,7 +223,7 @@ async function loadIssueAttendance(
       courseDayId: issue.courseDayId,
     });
     const snapshot = await firestore.collection('attendance').doc(attendanceId).get();
-    return snapshot.exists && documentMatchesReadScope(readScope, snapshot.data() ?? {})
+    return snapshot.exists && isLiveCanonicalRecord(snapshot.data() ?? {})
       ? [
           parseIssueAttendanceDocument(
             issue,
@@ -241,7 +240,7 @@ async function loadIssueAttendance(
     .limit(64)
     .get();
   return snapshot.docs.flatMap((document) => {
-    if (!documentMatchesReadScope(readScope, document.data() ?? {})) return [];
+    if (!isLiveCanonicalRecord(document.data() ?? {})) return [];
     return [
       parseIssueAttendanceDocument(issue, document.id, document.data() as Record<string, unknown>),
     ];
@@ -254,7 +253,6 @@ export async function buildAdminIssueDetail(
   issue: AdminIssue,
   readContext: ReadModelRequestContext = createReadModelRequestContext(firestore)
 ) {
-  const readScope = readContext.readScope;
   const subjectSnapshot =
     issue.subjectRef.subjectKind === 'booking'
       ? await readContext.booking(issue.subjectRef.bookingId)
@@ -318,7 +316,7 @@ export async function buildAdminIssueDetail(
     throw adminIssueReadIntegrityError('payments', paymentId);
   }
 
-  const attendance = await loadIssueAttendance(firestore, issue, booking, readScope);
+  const attendance = await loadIssueAttendance(firestore, issue, booking);
   for (const record of attendance) {
     if (
       enrollment &&
@@ -497,21 +495,15 @@ export async function queryAdminIssueReadModels(
   input: QueryAdminIssueReadModelsInput,
   options: {
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryAdminIssueReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   if (input.scope === 'admin_detail') {
     const snapshot = await firestore.collection('admin_issues').doc(input.issueId!).get();
     if (!snapshot.exists) {
       return { scope: 'admin_detail' };
     }
-    const issue = parseIfVisibleInReadScope(
-      snapshot.data(),
-      (data) => parseIssueDocument(snapshot.id, data),
-      readScope
-    );
+    const issue = parseIfLive(snapshot.data(), (data) => parseIssueDocument(snapshot.id, data));
     return {
       scope: 'admin_detail',
       ...(issue ? { item: await buildAdminIssueDetail(firestore, actor, issue, readContext) } : {}),
@@ -526,11 +518,7 @@ export async function queryAdminIssueReadModels(
     .limit(pageSize + 1)
     .get();
   const issues = snapshot.docs.flatMap((document) => {
-    const issue = parseIfVisibleInReadScope(
-      document.data(),
-      (data) => parseIssueDocument(document.id, data),
-      readScope
-    );
+    const issue = parseIfLive(document.data(), (data) => parseIssueDocument(document.id, data));
     return issue ? [issue] : [];
   });
   const page = issues.slice(0, pageSize);

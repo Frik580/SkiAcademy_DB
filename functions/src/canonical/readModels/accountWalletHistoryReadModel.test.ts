@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
-  LIVE_CANONICAL_READ_SCOPE,
   MonetaryEventSchema,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
@@ -143,7 +142,7 @@ describe('account wallet history read model', () => {
         },
       ]
     );
-    const result = await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE);
+    const result = await queryAccountWalletHistory(db, accountId);
     expect(result.operations.map((r) => r.type)).toEqual([
       'top_up',
       'lesson_payment',
@@ -182,7 +181,6 @@ describe('account wallet history read model', () => {
       const page = await queryAccountWalletHistory(
         db,
         accountId,
-        LIVE_CANONICAL_READ_SCOPE,
         cursor
       );
       ids.push(...page.operations.map((r) => r.id));
@@ -195,12 +193,12 @@ describe('account wallet history read model', () => {
 
   it('rejects another account cursor and malformed cursors', async () => {
     const { db } = fakeFirestore(Array.from({ length: 35 }, (_, i) => historyEvent(i)));
-    const first = await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE);
+    const first = await queryAccountWalletHistory(db, accountId);
     await expect(
-      queryAccountWalletHistory(db, 'other', LIVE_CANONICAL_READ_SCOPE, first.nextCursor)
+      queryAccountWalletHistory(db, 'other', first.nextCursor)
     ).rejects.toMatchObject({ code: 'invalid-argument' });
     await expect(
-      queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE, 'bad')
+      queryAccountWalletHistory(db, accountId, 'bad')
     ).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
@@ -210,7 +208,7 @@ describe('account wallet history read model', () => {
       historyEvent(2, 400, { eventKind: 'admin_price_adjustment' }),
       historyEvent(3, -200, { eventKind: 'wallet_adjustment' }),
     ]);
-    const page = await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE);
+    const page = await queryAccountWalletHistory(db, accountId);
     expect(page.operations.map((r) => r.type)).toEqual([
       'admin_adjustment',
       'admin_adjustment',
@@ -228,13 +226,12 @@ describe('account wallet history read model', () => {
         })
       )
     );
-    const first = await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE);
+    const first = await queryAccountWalletHistory(db, accountId);
     expect(first.operations).toEqual([]);
     expect(first.nextCursor).toBeTruthy();
     const second = await queryAccountWalletHistory(
       db,
       accountId,
-      LIVE_CANONICAL_READ_SCOPE,
       first.nextCursor
     );
     expect(second.operations).toEqual([]);

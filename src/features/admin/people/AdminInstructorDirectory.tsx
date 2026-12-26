@@ -2,7 +2,6 @@ import { useAdminDialog } from '../components/useAdminDialog';
 import {
   AccountIdSchema,
   InstructorIdSchema,
-  LIVE_CANONICAL_EXECUTION_SCOPE,
   canonicalDeterministicHash,
   instructorAssetStoragePath,
   type AccountId,
@@ -262,10 +261,7 @@ export function AdminInstructorDirectory({ adminAccountId }: AdminInstructorDire
     setError(undefined);
     try {
       const optimized = await optimizeInstructorImage(file);
-      const url = await uploadImage(
-        optimized,
-        instructorAssetStoragePath(LIVE_CANONICAL_EXECUTION_SCOPE, instructorIdForPath)
-      );
+      const url = await uploadImage(optimized, instructorAssetStoragePath(instructorIdForPath));
       setProfileDraft((previous) => ({ ...previous, avatarUrl: url }));
     } catch (error) {
       setError(formatMediaUploadLimit(error, language) ?? text.mutationFailed);

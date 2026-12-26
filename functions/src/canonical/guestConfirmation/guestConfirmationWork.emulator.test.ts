@@ -11,7 +11,6 @@ import {
   MonetaryEventSchema,
   CommandIdSchema,
   CorrelationIdSchema,
-  TestSessionIdSchema,
   paymentIdFromBookingId,
   paymentIdFromCourseEnrollmentId,
   monetaryEventIdFromCommandEffect,
@@ -711,7 +710,7 @@ describe.skipIf(!emulator)(
     it('keeps TEST scoped financial state out of the LIVE reconciliation queue', async () => {
       const fixture = await seed('booking_test_scope', true, 'cancelled', {
         dataScope: 'test',
-        testSessionId: TestSessionIdSchema.parse('test_session_guest_work'),
+        testSessionId: 'test_session_guest_work',
       });
       expect(
         await syncGuestConfirmationWork(db, { paymentId: fixture.payment.paymentId, now })

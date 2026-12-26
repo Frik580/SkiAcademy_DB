@@ -8,17 +8,12 @@ import {
   OccurrenceIdSchema,
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
-  TestSessionIdSchema,
   boundCanonicalReadIdempotencyCursor,
   buildCanonicalReadIdempotencyKey,
   paymentIdFromBookingId,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { createQueryLessonBookingReadModelsHandler } from './queryLessonBookingReadModelsCallable';
-import {
-  isTestScopeCollection,
-  missingTestScopeCollection,
-} from '../testSessions/missingTestScopeCollection';
 
 const instructorAccountId = AccountIdSchema.parse('account_instructor_panel_01');
 const instructorId = InstructorIdSchema.parse('instructor_panel_fixture_01');
@@ -73,7 +68,6 @@ function createInstructorPanelFirestore(
       if (name === 'bookings') {
         return bookingsQuery;
       }
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     },
   } as unknown as Firestore;
@@ -121,7 +115,6 @@ function createAdminFirestore(
         };
       }
       if (name === 'bookings') return bookingsQuery;
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     },
   } as unknown as Firestore;
@@ -299,8 +292,8 @@ const testParticipantId = ParticipantIdSchema.parse('participant_test_actor_01')
 const liveManagementId = ParticipantManagementIdSchema.parse('management_live_cabinet_01');
 const testManagementId = ParticipantManagementIdSchema.parse('management_test_actor_01');
 const retired = { code: 'permission-denied', details: { code: 'TEST_SESSIONS_RETIRED' } };
-const sessionA = TestSessionIdSchema.parse('test_read_scope_01');
-const sessionB = TestSessionIdSchema.parse('test_read_scope_02');
+const sessionA = 'test_read_scope_01';
+const sessionB = 'test_read_scope_02';
 const instructorIdForScope = InstructorIdSchema.parse('instructor_test_actor_01');
 const scopeAudit = {
   createdByCommandId: 'command_test_actor_read',
@@ -310,22 +303,6 @@ const scopeAudit = {
 const scopeAt = timestampFromDate(new Date('2026-09-21T00:00:00.000Z'));
 const futureStart = timestampFromDate(new Date('2026-12-01T09:00:00.000Z'));
 const futureEnd = timestampFromDate(new Date('2026-12-01T10:00:00.000Z'));
-
-function scopeSession(id: typeof sessionA, status: 'active') {
-  return {
-    testSessionId: id,
-    schemaVersion: 1,
-    status,
-    label: 'Test actor read fixture',
-    createdByAccountId: adminAccountId,
-    config: { startingBalanceKzt: 100000, clonedCourseIds: [] },
-    inventoryRevision: 0,
-    revision: 1,
-    createdAt: scopeAt,
-    updatedAt: scopeAt,
-    audit: scopeAudit,
-  };
-}
 
 function scopeAccount(
   accountId: string,
@@ -384,26 +361,6 @@ function createTestActorReadFirestore(): Firestore {
   put(`users/${liveAccountId}`, scopeAccount(liveAccountId));
   put(`users/${testAccountId}`, scopeAccount(testAccountId, { dataScope: 'test' }));
   put(`users/${adminAccountId}`, scopeAccount(adminAccountId, { role: 'admin' }));
-  put(`test_actors/${testAccountId}`, {
-    accountId: testAccountId,
-    participantIds: [testParticipantId],
-    kind: 'test_parent',
-    allowed: true,
-    dataScope: 'test',
-    revision: 1,
-    createdAt: scopeAt,
-    updatedAt: scopeAt,
-    audit: scopeAudit,
-  });
-  put(`test_actor_assignments/${testAccountId}`, {
-    accountId: testAccountId,
-    activeTestSessionId: sessionA,
-    revision: 1,
-    updatedAt: scopeAt,
-    audit: scopeAudit,
-  });
-  put(`test_sessions/${sessionA}`, scopeSession(sessionA, 'active'));
-  put(`test_sessions/${sessionB}`, scopeSession(sessionB, 'active'));
   put(`participant_management/${liveManagementId}`, {
     participantManagementId: liveManagementId,
     accountId: liveAccountId,

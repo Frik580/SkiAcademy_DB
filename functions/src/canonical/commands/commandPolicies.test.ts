@@ -7,12 +7,8 @@ import {
   CorrelationIdSchema,
   InstructorIdSchema,
   ParticipantIdSchema,
-  TestSessionIdSchema,
   accountCommandActor,
   commandSuccessResult,
-  isTestSessionExistingIdentityBootstrap,
-  isTestSessionStarterCreditBootstrapNoOp,
-  resolveTestSessionCommandSupport,
   type CommandEnvelope,
 } from '@ski-academy/shared-domain';
 import { createCanonicalCommands, createProductionCommandHandlers } from './canonicalCommands';
@@ -45,19 +41,6 @@ describe('canonical command policy inventory', () => {
     expect(Object.values(handlers).every((handler) => typeof handler === 'function')).toBe(true);
   });
 
-  it('reuses the current TEST classification and permits only the existing bootstrap exceptions', () => {
-    for (const kind of COMMAND_KINDS) {
-      const policy = getCommandPolicy(kind)!;
-      expect(policy.testSupport).toBe(resolveTestSessionCommandSupport(kind));
-      expect(policy.testBootstrap === 'existing_self_identity').toBe(
-        isTestSessionExistingIdentityBootstrap(kind)
-      );
-      expect(policy.testBootstrap === 'starter_credit_noop').toBe(
-        isTestSessionStarterCreditBootstrapNoOp(kind)
-      );
-    }
-  });
-
   it('allows only guest kinds backed by guest handlers', () => {
     const transportKinds = CallableGuestCommandTransportSchema.options.map(
       (schema) => schema.shape.kind.value
@@ -88,10 +71,6 @@ describe('canonical command policy inventory', () => {
 
 describe('canonical command policy enforcement', () => {
   const clock = createAuthoritativeCommandClock(new Date('2026-01-01T00:00:00Z'));
-  const testScope = {
-    dataScope: 'test',
-    testSessionId: TestSessionIdSchema.parse('test_session_policy'),
-  } as const;
   const bookingId = BookingIdSchema.parse('booking_policy_validation');
   const envelope: CommandEnvelope<'create_confirmed_booking'> = {
     kind: 'create_confirmed_booking',
@@ -110,39 +89,34 @@ describe('canonical command policy enforcement', () => {
   };
 
   it.each(['account_owner', 'parent_guardian'] as const)(
-    'dispatches valid booking %s context in LIVE and TEST and rejects instructor context',
+    'dispatches valid booking %s context and rejects instructor context',
     async (exercisedCapability) => {
-      for (const scope of [{ dataScope: 'live' } as const, testScope]) {
-        const handler = vi.fn(async () =>
-          commandSuccessResult(envelope.kind, envelope.context.correlationId)
-        );
-        const commands = createCanonicalCommands(
-          { create_confirmed_booking: handler },
-          { clock, scope }
-        );
-        await expect(
-          commands.execute(
-            {
-              ...envelope,
-              context: { ...envelope.context, exercisedCapability },
-            },
-            'authenticated_callable'
-          )
-        ).resolves.toMatchObject({ status: 'success' });
-        await expect(
-          commands.execute(
-            {
-              ...envelope,
-              context: { ...envelope.context, exercisedCapability: 'instructor' },
-            },
-            'authenticated_callable'
-          )
-        ).resolves.toMatchObject({
-          status: 'error',
-          error: { code: 'forbidden' },
-        });
-        expect(handler).toHaveBeenCalledTimes(1);
-      }
+      const handler = vi.fn(async () =>
+        commandSuccessResult(envelope.kind, envelope.context.correlationId)
+      );
+      const commands = createCanonicalCommands({ create_confirmed_booking: handler }, { clock });
+      await expect(
+        commands.execute(
+          {
+            ...envelope,
+            context: { ...envelope.context, exercisedCapability },
+          },
+          'authenticated_callable'
+        )
+      ).resolves.toMatchObject({ status: 'success' });
+      await expect(
+        commands.execute(
+          {
+            ...envelope,
+            context: { ...envelope.context, exercisedCapability: 'instructor' },
+          },
+          'authenticated_callable'
+        )
+      ).resolves.toMatchObject({
+        status: 'error',
+        error: { code: 'forbidden' },
+      });
+      expect(handler).toHaveBeenCalledTimes(1);
     }
   );
 

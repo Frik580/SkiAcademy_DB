@@ -11,16 +11,14 @@ describe('booking chat attachment storage contract', () => {
     ).toBe('chat/booking_chat_01/photo.jpg');
   });
 
-  it('uses the isolated TEST prefix for the authorized media gateway', () => {
-    expect(
-      resolveBookingChatAttachmentStoragePath(
-        {
-          id: 'booking_chat_01',
-          dataScope: 'test',
-          testSessionId: 'test_session_storage_a',
-        },
-        'photo.jpg'
-      )
-    ).toBe('test-sessions/test_session_storage_a/booking-chat/booking_chat_01/photo.jpg');
+  it('refuses to build a path for a TEST or malformed Booking', () => {
+    for (const scope of [
+      { dataScope: 'test', testSessionId: 'test_session_storage_a' },
+      { dataScope: 'test' },
+      { dataScope: 'live', testSessionId: 'test_session_storage_a' },
+    ])
+      expect(() =>
+        resolveBookingChatAttachmentStoragePath({ id: 'booking_chat_01', ...scope }, 'photo.jpg')
+      ).toThrow('MALFORMED_STORAGE_SCOPE');
   });
 });

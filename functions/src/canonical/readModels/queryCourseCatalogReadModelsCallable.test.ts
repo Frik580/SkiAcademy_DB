@@ -5,11 +5,6 @@ import {
   AccountIdSchema,
   AccountSchema,
   CorrelationIdSchema,
-  ParticipantIdSchema,
-  TestActorAssignmentSchema,
-  TestActorSchema,
-  TestSessionIdSchema,
-  TestSessionSchema,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { canonicalCourseDeliveryFixtures } from '@ski-academy/shared-domain/testing';
@@ -19,8 +14,8 @@ import { createQueryCourseCatalogReadModelsHandler } from './queryCourseCatalogR
 const liveAccountId = AccountIdSchema.parse('account_course_catalog_live_01');
 const actorAccountId = AccountIdSchema.parse('account_course_catalog_actor_01');
 const adminAccountId = AccountIdSchema.parse('account_course_catalog_admin_01');
-const sessionA = TestSessionIdSchema.parse('test_course_catalog_callable_a01');
-const sessionB = TestSessionIdSchema.parse('test_course_catalog_callable_b01');
+const sessionA = 'test_course_catalog_callable_a01';
+const sessionB = 'test_course_catalog_callable_b01';
 const retired = { code: 'permission-denied', details: { code: 'TEST_SESSIONS_RETIRED' } };
 const createdAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
 const correlationId = CorrelationIdSchema.parse('correlation_course_catalog_callable_01');
@@ -45,21 +40,6 @@ function account(accountId: ReturnType<typeof AccountIdSchema.parse>, dataScope?
   };
 }
 
-function session(testSessionId: typeof sessionA, status: 'active' | 'locked' = 'active') {
-  return TestSessionSchema.parse({
-    testSessionId,
-    schemaVersion: 1,
-    status,
-    label: 'course catalogue',
-    createdByAccountId: adminAccountId,
-    config: { startingBalanceKzt: 100_000, clonedCourseIds: [] },
-    inventoryRevision: 0,
-    revision: 1,
-    createdAt,
-    updatedAt: createdAt,
-    audit,
-  });
-}
 
 function seedCourse(
   seed: Record<string, Record<string, unknown>>,
@@ -94,26 +74,6 @@ function firestore(): Firestore {
     [`users/${liveAccountId}`]: account(liveAccountId),
     [`users/${actorAccountId}`]: account(actorAccountId, 'test'),
     [`users/${adminAccountId}`]: account(adminAccountId),
-    [`test_actors/${actorAccountId}`]: TestActorSchema.parse({
-      accountId: actorAccountId,
-      participantIds: [ParticipantIdSchema.parse('participant_course_catalog_actor_01')],
-      kind: 'test_parent',
-      allowed: true,
-      dataScope: 'test',
-      revision: 1,
-      createdAt,
-      updatedAt: createdAt,
-      audit,
-    }) as unknown as Record<string, unknown>,
-    [`test_actor_assignments/${actorAccountId}`]: TestActorAssignmentSchema.parse({
-      accountId: actorAccountId,
-      activeTestSessionId: sessionA,
-      revision: 1,
-      updatedAt: createdAt,
-      audit,
-    }) as unknown as Record<string, unknown>,
-    [`test_sessions/${sessionA}`]: session(sessionA) as unknown as Record<string, unknown>,
-    [`test_sessions/${sessionB}`]: session(sessionB, 'locked') as unknown as Record<string, unknown>,
   };
   seedCourse(seed, 'course_catalog_callable_live', { dataScope: 'live' });
   seedCourse(seed, 'course_catalog_callable_legacy', {});

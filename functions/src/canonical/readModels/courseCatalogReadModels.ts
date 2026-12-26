@@ -10,8 +10,6 @@ import {
   type CourseDay,
   type QueryCourseCatalogReadModelsInput,
   type QueryCourseCatalogReadModelsResult,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import {
   FieldPath,
@@ -28,38 +26,35 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope, queryDocsMatchingReadScope } from './readModelScope';
+import { parseIfLive, liveDocs } from './readModelScope';
 
 /**
  * Public catalog visibility. The callable catalog and the public home projection
  * share these checks, so both publish the same set of courses.
  */
 export function visibleCatalogCourse(
-  doc: Pick<QueryDocumentSnapshot, 'id' | 'data'>,
-  readScope: CanonicalReadScope
+  doc: Pick<QueryDocumentSnapshot, 'id' | 'data'>
 ): Course | undefined {
-  const course = parseIfVisibleInReadScope(doc.data(), parseCourse, readScope);
+  const course = parseIfLive(doc.data(), parseCourse);
   return course?.courseId === doc.id && course.lifecycle === 'active' ? course : undefined;
 }
 
 export function visibleCatalogContent(
   data: Record<string, unknown> | undefined,
-  courseId: Course['courseId'],
-  readScope: CanonicalReadScope
+  courseId: Course['courseId']
 ): CourseCatalogContent | undefined {
-  const content = parseIfVisibleInReadScope(data, parseCourseCatalogContent, readScope);
+  const content = parseIfLive(data, parseCourseCatalogContent);
   return content && content.courseId === courseId && !content.isHidden ? content : undefined;
 }
 
 /** Ordered days of a course with a complete schedule, otherwise undefined. */
 export function operationalCatalogDays(
   course: Course,
-  dayDocuments: readonly QueryDocumentSnapshot[],
-  readScope: CanonicalReadScope
+  dayDocuments: readonly QueryDocumentSnapshot[]
 ): CourseDay[] | undefined {
   const courseDays = sortedCourseDays(
     parseCourseDays(
-      queryDocsMatchingReadScope(dayDocuments, readScope).map((doc) => ({
+      liveDocs(dayDocuments).map((doc) => ({
         data: doc.data() as Record<string, unknown>,
       }))
     )
@@ -92,14 +87,11 @@ function catalogPresentation(
 
 async function readCatalogPresentation(
   firestore: Firestore,
-  courseId: Course['courseId'],
-  readScope: CanonicalReadScope
+  courseId: Course['courseId']
 ): Promise<CourseCatalogReadModel['presentation']> {
   const snapshot = await firestore.collection('course_catalog_content').doc(courseId).get();
-  const content = parseIfVisibleInReadScope(
-    snapshot.exists ? snapshot.data() : undefined,
-    (data) => parseCourseCatalogContent(data, courseId),
-    readScope
+  const content = parseIfLive(snapshot.exists ? snapshot.data() : undefined, (data) =>
+    parseCourseCatalogContent(data, courseId)
   );
   return catalogPresentation(content);
 }
@@ -108,12 +100,11 @@ async function buildCourseCatalogReadModel(
   firestore: Firestore,
   course: Course,
   now: ReturnType<typeof timestampFromDate>,
-  readScope: CanonicalReadScope,
   readDays = (courseId: Course['courseId']) =>
     firestore.collection(courseDaysCollectionPath(courseId)).get()
 ): Promise<CourseCatalogReadModel | undefined> {
   const dayDocuments = await readDays(course.courseId);
-  const courseDays = operationalCatalogDays(course, dayDocuments.docs, readScope);
+  const courseDays = operationalCatalogDays(course, dayDocuments.docs);
   if (!courseDays) {
     return undefined;
   }
@@ -153,15 +144,12 @@ async function queryCatalogPage(
   input: QueryCourseCatalogReadModelsInput,
   page: NonNullable<QueryCourseCatalogReadModelsInput['page']>,
   now: ReturnType<typeof timestampFromDate>,
-  readScope: CanonicalReadScope,
   secret: string,
   principalId: string | undefined
 ): Promise<QueryCourseCatalogReadModelsResult> {
-  const scopeKey =
-    readScope.dataScope === 'live' ? 'live' : `test/sessions/${readScope.testSessionId}`;
   const codec = scopedReadCursor(
     secret,
-    JSON.stringify(['course_catalog', input.scope, scopeKey, principalId ?? ''])
+    JSON.stringify(['course_catalog', input.scope, 'live', principalId ?? ''])
   );
   let values: unknown[] = [];
   if (page.cursor) {
@@ -179,22 +167,17 @@ async function queryCatalogPage(
     throw new HttpsError('aborted', 'Catalog snapshot expired.');
   }
   let query = firestore.collection('courses').orderBy(FieldPath.documentId());
-  if (readScope.dataScope === 'test') {
-    query = query
-      .where('dataScope', '==', 'test')
-      .where('testSessionId', '==', readScope.testSessionId);
-  }
   if (typeof after === 'string') query = query.startAfter(after);
   return firestore.runTransaction(
     async (tx) => {
       const [snapshot, courseSignal, contentSignal] = await Promise.all([
         tx.get(query.limit(CATALOG_PAGE_SIZE + 1)),
-        tx.get(firestore.doc(`client_read_runtime/${scopeKey}/collections/courses`)),
-        tx.get(firestore.doc(`client_read_runtime/${scopeKey}/collections/course_catalog_content`)),
+        tx.get(firestore.doc('client_read_runtime/live/collections/courses')),
+        tx.get(firestore.doc('client_read_runtime/live/collections/course_catalog_content')),
       ]);
       const scanned = snapshot.docs.slice(0, CATALOG_PAGE_SIZE);
       const courses = scanned.flatMap((doc) => {
-        const course = visibleCatalogCourse(doc, readScope);
+        const course = visibleCatalogCourse(doc);
         return course ? [course] : [];
       });
       const contents = courses.length
@@ -204,23 +187,14 @@ async function queryCatalogPage(
         : [];
       const items = await Promise.all(
         courses.map(async (course, index) => {
-          const content = visibleCatalogContent(
-            contents[index]?.data(),
-            course.courseId,
-            readScope
-          );
+          const content = visibleCatalogContent(contents[index]?.data(), course.courseId);
           if (!content) return undefined;
-          const item = await buildCourseCatalogReadModel(
-            firestore,
-            course,
-            now,
-            readScope,
-            (courseId) =>
-              tx.get(
-                firestore
-                  .collection(courseDaysCollectionPath(courseId))
-                  .limit(CATALOG_COURSE_DAYS_READ_LIMIT)
-              )
+          const item = await buildCourseCatalogReadModel(firestore, course, now, (courseId) =>
+            tx.get(
+              firestore
+                .collection(courseDaysCollectionPath(courseId))
+                .limit(CATALOG_COURSE_DAYS_READ_LIMIT)
+            )
           );
           return item && { ...item, presentation: catalogPresentation(content) };
         })
@@ -237,7 +211,7 @@ async function queryCatalogPage(
                   { timestamp: [snapshotTime.seconds, snapshotTime.nanoseconds] },
                 ])
               : null,
-          scopeKey,
+          scopeKey: 'live',
           revisions: [courseSignal.get('revision') ?? null, contentSignal.get('revision') ?? null],
         },
       };
@@ -252,14 +226,11 @@ export async function queryCourseCatalogReadModels(
   options: {
     readonly now?: Date;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
     readonly pageSecret?: string;
     readonly principalId?: string;
   } = {}
 ): Promise<QueryCourseCatalogReadModelsResult> {
   const now = timestampFromDate(options.now ?? new Date());
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   if (input.page) {
     if (!options.pageSecret) throw new HttpsError('internal', 'Catalog pagination is unavailable.');
     return queryCatalogPage(
@@ -267,13 +238,11 @@ export async function queryCourseCatalogReadModels(
       input,
       input.page,
       now,
-      readScope,
       options.pageSecret,
       options.principalId
     );
   }
-  const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const includePresentation = input.scope === 'product';
 
   if (input.scope === 'authenticated' || input.courseId) {
@@ -282,14 +251,14 @@ export async function queryCourseCatalogReadModels(
     if (!course) {
       return { scope: input.scope, items: [] };
     }
-    const item = await buildCourseCatalogReadModel(firestore, course, now, readScope);
+    const item = await buildCourseCatalogReadModel(firestore, course, now);
     if (!item) {
       return { scope: input.scope, items: [] };
     }
     if (!includePresentation) {
       return { scope: input.scope, items: [item] };
     }
-    const presentation = await readCatalogPresentation(firestore, course.courseId, readScope);
+    const presentation = await readCatalogPresentation(firestore, course.courseId);
     return {
       scope: input.scope,
       items: [presentation ? { ...item, presentation } : item],
@@ -299,11 +268,11 @@ export async function queryCourseCatalogReadModels(
   const snapshot = await firestore.collection('courses').limit(50).get();
   const items: CourseCatalogReadModel[] = [];
   for (const doc of snapshot.docs) {
-    const course = parseIfVisibleInReadScope(doc.data(), parseCourse, readScope);
+    const course = parseIfLive(doc.data(), parseCourse);
     if (!course) {
       continue;
     }
-    const item = await buildCourseCatalogReadModel(firestore, course, now, readScope);
+    const item = await buildCourseCatalogReadModel(firestore, course, now);
     if (!item) {
       continue;
     }
@@ -311,7 +280,7 @@ export async function queryCourseCatalogReadModels(
       items.push(item);
       continue;
     }
-    const presentation = await readCatalogPresentation(firestore, course.courseId, readScope);
+    const presentation = await readCatalogPresentation(firestore, course.courseId);
     items.push(presentation ? { ...item, presentation } : item);
   }
   items.sort((left, right) => left.title.localeCompare(right.title));

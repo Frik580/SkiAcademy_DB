@@ -10,6 +10,20 @@ const ADAPTERS = Object.freeze({
   legacy: 1,
   stagingLiveFixtures: 1,
 });
+// Restored backups may still hold TEST records, so the reset tool compares both markers itself.
+function assertSameScope(left, right) {
+  const parse = (record) => {
+    const { dataScope = 'live', testSessionId } = record;
+    if (
+      dataScope === 'live'
+        ? testSessionId !== undefined
+        : dataScope !== 'test' || !domain.TestSessionIdSchema.safeParse(testSessionId).success
+    )
+      throw Error('MALFORMED_PERSISTED_SCOPE');
+    return `${dataScope}/${testSessionId ?? ''}`;
+  };
+  if (parse(left) !== parse(right)) throw Error('CROSS_SCOPE_FORBIDDEN');
+}
 const RUNTIME_IDS = [
   'admin_people',
   'admin_courses',
@@ -107,10 +121,7 @@ function projectionActions(snapshot, actions, now, blockers) {
         );
         if (enrollment.enrollmentId !== source.path.split('/')[1])
           throw Error('Enrollment identity/path mismatch');
-        domain.assertSameCanonicalScope(
-          domain.parsePersistedCanonicalScope(course),
-          domain.parsePersistedCanonicalScope(enrollment)
-        );
+        assertSameScope(course, enrollment);
         if (!deleted.has(source.path) && ACTIVE_SEATS.has(enrollment.lifecycle.status)) {
           if (participants.has(enrollment.participantId))
             throw Error('duplicate remaining Participant enrollment');

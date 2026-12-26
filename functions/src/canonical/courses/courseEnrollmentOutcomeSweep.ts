@@ -19,7 +19,7 @@ import {
   resolveCourseEnrollmentOutcomeEnvelope,
   type PendingCourseEnrollmentOutcomeWork,
 } from './courseEnrollmentOutcomeWork';
-import { resolveWorkerExecutionScope } from '../testSessions/workerExecutionScope';
+import { workerExecutionScope } from '../scope/workerScope';
 
 export const COURSE_ENROLLMENT_OUTCOME_SWEEP_PAGE_SIZE = 25;
 export const COURSE_ENROLLMENT_OUTCOME_SWEEP_MAX_CANDIDATES = 25;
@@ -32,7 +32,7 @@ export type CourseEnrollmentOutcomeSweepCandidateOutcome =
   | 'future_skipped'
   | 'invalid_work'
   | 'retry_scheduled'
-  | 'session_inactive_skipped';
+  | 'test_record_skipped';
 
 export interface CourseEnrollmentOutcomeSweepResult {
   readonly candidateDocsRead: number;
@@ -41,7 +41,7 @@ export interface CourseEnrollmentOutcomeSweepResult {
   readonly invalid: number;
   readonly retried: number;
   readonly futureSkipped: number;
-  readonly inactiveSessionSkipped: number;
+  readonly testRecordSkipped: number;
   readonly truncated: boolean;
   readonly outcomes: readonly {
     readonly enrollmentId: string;
@@ -119,7 +119,7 @@ async function processCandidate(
 
   let executionScope: CanonicalExecutionScope | undefined;
   try {
-    executionScope = await resolveWorkerExecutionScope(firestore, work);
+    executionScope = workerExecutionScope(work);
   } catch {
     await updatePendingWorkIfCurrent(
       firestore,
@@ -132,7 +132,7 @@ async function processCandidate(
     return { enrollmentId: work.enrollmentId, outcome: 'invalid_work' };
   }
   if (!executionScope) {
-    return { enrollmentId: work.enrollmentId, outcome: 'session_inactive_skipped' };
+    return { enrollmentId: work.enrollmentId, outcome: 'test_record_skipped' };
   }
 
   try {
@@ -232,8 +232,7 @@ export async function sweepCourseEnrollmentOutcomes(
     invalid: outcomes.filter((entry) => entry.outcome === 'invalid_work').length,
     retried: outcomes.filter((entry) => entry.outcome === 'retry_scheduled').length,
     futureSkipped: outcomes.filter((entry) => entry.outcome === 'future_skipped').length,
-    inactiveSessionSkipped: outcomes.filter((entry) => entry.outcome === 'session_inactive_skipped')
-      .length,
+    testRecordSkipped: outcomes.filter((entry) => entry.outcome === 'test_record_skipped').length,
     truncated: snapshot.size > limit,
     outcomes,
   };

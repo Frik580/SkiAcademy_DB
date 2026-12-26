@@ -6,26 +6,18 @@ import {
 } from '@ski-academy/shared-domain';
 import { queryOutboxDeadLetterReadModel } from './outboxDeadLetterReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryOutboxDeadLetterReadModelHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryOutboxDeadLetterReadModelResult> => {
-    const { requestedTestSessionId } = parseReadModelCallableData(
-      QueryOutboxDeadLetterReadModelInputSchema,
-      request.data
+    parseReadModelCallableData(QueryOutboxDeadLetterReadModelInputSchema, request.data);
+    await resolveAdministratorCanonicalRead(
+      firestore,
+      request.auth?.uid,
+      request.auth?.token ?? null
     );
-    try {
-      const { readScope } = await resolveAdministratorCanonicalRead(
-        firestore,
-        request.auth?.uid,
-        requestedTestSessionId,
-        request.auth?.token ?? null
-      );
-      return await queryOutboxDeadLetterReadModel(firestore, readScope);
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
-    }
+    return await queryOutboxDeadLetterReadModel(firestore);
   };
 }

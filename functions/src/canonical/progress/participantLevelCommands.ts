@@ -29,7 +29,7 @@ import {
   parseParticipant,
   participantPath,
 } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import { instructorCatalogPath } from '../bookings/bookingStore';
 import { assertInstructorMayUpdateParticipantProgress } from './participantProgressCommands';
 import {
@@ -79,7 +79,7 @@ export function createParticipantLevelCommandHandlers(
             const personDoc = await session.tx.get({ path: personPath });
             session.plan.planRead({ path: personPath, category: 'authorization_check' });
             const participant = assertParticipantActive(envelope, parseParticipant(personDoc.data));
-            assertTestMutableSubjectScope({
+            assertLiveSubject({
               correlationId: envelope.context.correlationId,
               scope: session.scope,
               persisted: participant,

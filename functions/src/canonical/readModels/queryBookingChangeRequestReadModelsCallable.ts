@@ -17,9 +17,8 @@ import {
   resolveCallableInstructorId,
 } from './resolveCallableInstructorId';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryBookingChangeRequestReadModelsHandler(firestore: Firestore) {
   return async (
@@ -27,7 +26,7 @@ export function createQueryBookingChangeRequestReadModelsHandler(firestore: Fire
   ): Promise<QueryBookingChangeRequestReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedBookingChangeRequestReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryBookingChangeRequestReadModelsInputSchema,
       raw
     );
@@ -43,36 +42,23 @@ export function createQueryBookingChangeRequestReadModelsHandler(firestore: Fire
 
     const isAdminScope = input.scope === 'admin_open' || input.scope === 'admin_detail';
 
-    const liveContext = createReadModelRequestContext(firestore);
+    const readContext = createReadModelRequestContext(firestore);
     try {
       const administratorActor = isAdminScope
-        ? await resolveCallableAdministratorActor(firestore, request.auth.uid, liveContext)
+        ? await resolveCallableAdministratorActor(firestore, request.auth.uid, readContext)
         : undefined;
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: parsedAccountId.data,
-          accountLifecycleStatus: 'active',
-          isAdministrator: isAdminScope,
-          requestedTestSessionId,
-        }
-      );
-      if (administratorActor && readScope.dataScope === 'live') {
+      await requireLiveAccount(firestore, parsedAccountId.data);
+      if (administratorActor) {
         requireAdministratorAccountSessionPolicy(
-          (await liveContext.account(administratorActor.accountId)).data(), request.auth?.token
+          (await readContext.account(administratorActor.accountId)).data(), request.auth?.token
         );
       }
-      const readContext =
-        readScope.dataScope === 'live'
-          ? liveContext
-          : createReadModelRequestContext(firestore, { readScope });
 
       if (isAdminScope) {
         return await queryBookingChangeRequestReadModels(firestore, input, {
           accountId: parsedAccountId.data,
           administratorActor,
           readContext,
-          readScope,
         });
       }
 
@@ -91,13 +77,12 @@ export function createQueryBookingChangeRequestReadModelsHandler(firestore: Fire
         accountId: parsedAccountId.data,
         instructorId,
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof BookingChangeRequestAdminReadForbiddenError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

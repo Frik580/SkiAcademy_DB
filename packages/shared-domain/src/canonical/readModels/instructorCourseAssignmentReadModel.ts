@@ -4,11 +4,11 @@ import {
   CourseDayIdSchema,
   CourseIdSchema,
   InstructorIdSchema,
-  TestSessionIdSchema,
   type CourseDayId,
   type CourseId,
 } from '../identifiers';
 import { CourseScheduleProjectionReadModelSchema } from './courseDayScheduleProjection';
+import { CanonicalExecutionScopeSchema } from '../canonicalScope';
 import { AggregateRevisionSchema, CanonicalTimestampSchema } from '../primitives';
 
 export const INSTRUCTOR_COURSE_ASSIGNMENT_READ_SCOPES = ['instructor_assigned'] as const;
@@ -77,18 +77,6 @@ export type InstructorCourseAssignmentReadModel = z.output<
   typeof InstructorCourseAssignmentReadModelSchema
 >;
 
-export const InstructorCourseAssignmentReadModelCursorReadScopeSchema = z.discriminatedUnion(
-  'dataScope',
-  [
-    z.object({ dataScope: z.literal('live') }).strict(),
-    z.object({ dataScope: z.literal('test'), testSessionId: TestSessionIdSchema }).strict(),
-  ]
-);
-
-export type InstructorCourseAssignmentReadModelCursorReadScope = z.output<
-  typeof InstructorCourseAssignmentReadModelCursorReadScopeSchema
->;
-
 const InstructorCourseAssignmentSortKeySchema = z
   .object({
     title: z.string().trim().min(1).max(200),
@@ -99,7 +87,7 @@ const InstructorCourseAssignmentSortKeySchema = z
 export const InstructorCourseAssignmentReadModelCursorSchema = z
   .object({
     instructorId: InstructorIdSchema,
-    readScope: InstructorCourseAssignmentReadModelCursorReadScopeSchema,
+    readScope: CanonicalExecutionScopeSchema,
     roster: z
       .object({
         exhausted: z.boolean(),

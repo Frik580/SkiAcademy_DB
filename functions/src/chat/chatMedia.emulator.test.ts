@@ -27,16 +27,11 @@ import {
 import { getOrInitApp } from '../adminApp';
 import { handleBookingChatMedia } from './chatMediaHttp';
 import { handleProtectedImages } from '../security/protectedImagesHttp';
-import { authorizeProtectedImage } from '../security/protectedImageAccess';
+import { authorizeProtectedImageUpload } from '../security/protectedImageAccess';
 import { getAdminFirestore } from '../adminFirestore';
 import { createQueryChatMessages } from './chatMessagesRead';
 import { createMutateChatMessage } from './chatMessagesWrite';
 import { handleChatMessagesStream } from './chatMessagesStream';
-import {
-  TestActorSchema,
-  TestActorAssignmentSchema,
-  TestSessionSchema,
-} from '@ski-academy/shared-domain';
 
 let env: RulesTestEnvironment;
 const tokens = new Map<string, string>();
@@ -753,10 +748,8 @@ describe('authorized canonical chat media gateway', () => {
     );
   });
 
-  it('refuses TEST paths and TEST identities even with an active session and membership', async () => {
+  it('refuses TEST paths and TEST identities even when the TestActor manages the LIVE Participant', async () => {
     await seedTestStorageIsolationFixtures(env);
-    const { createdAt, updatedAt, audit } = canonicalStorageBooking;
-    const metadata = { revision: 1, createdAt, updatedAt, audit };
     const participantId = canonicalStorageBooking.party.participantIds[0];
     const testChat = `test-sessions/${STORAGE_TEST_SESSION_A}/booking-chat/booking_test_a/photo.jpg`;
     const testImages = [
@@ -774,40 +767,6 @@ describe('authorized canonical chat media gateway', () => {
         doc(db, 'users', STORAGE_TEST_ACTOR_ID),
         { lifecycle: { status: 'active' }, dataScope: 'test' },
         { merge: true }
-      );
-      await setDoc(
-        doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID),
-        TestActorSchema.parse({
-          ...metadata,
-          accountId: STORAGE_TEST_ACTOR_ID,
-          participantIds: [participantId],
-          kind: 'test_parent',
-          allowed: true,
-          dataScope: 'test',
-        })
-      );
-      await setDoc(
-        doc(db, 'test_actor_assignments', STORAGE_TEST_ACTOR_ID),
-        TestActorAssignmentSchema.parse({
-          accountId: STORAGE_TEST_ACTOR_ID,
-          activeTestSessionId: STORAGE_TEST_SESSION_A,
-          revision: 1,
-          updatedAt,
-          audit,
-        })
-      );
-      await setDoc(
-        doc(db, 'test_sessions', STORAGE_TEST_SESSION_A),
-        TestSessionSchema.parse({
-          ...metadata,
-          testSessionId: STORAGE_TEST_SESSION_A,
-          schemaVersion: 1,
-          status: 'active',
-          label: 'Chat media TEST',
-          createdByAccountId: STORAGE_ADMIN_ID,
-          config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-          inventoryRevision: 0,
-        })
       );
       await setDoc(doc(db, 'bookings', 'booking_test_a'), {
         ...canonicalStorageBooking,
@@ -832,7 +791,8 @@ describe('authorized canonical chat media gateway', () => {
     const homeworkQuery = createQueryChatMessages(getAdminFirestore());
     const expectRefused = async () => {
       for (const uid of [STORAGE_TEST_ACTOR_ID, STORAGE_USER_ID, STORAGE_ADMIN_ID]) {
-        expect((await request(uid, 'GET', testChat)).status).toBe(403);
+        // A TEST path is not a chat path at all, so it is refused before any read.
+        expect((await request(uid, 'GET', testChat)).status).toBe(400);
         await expect(
           homeworkQuery({
             auth: { uid },
@@ -840,8 +800,7 @@ describe('authorized canonical chat media gateway', () => {
           } as never)
         ).rejects.toMatchObject({ code: 'permission-denied' });
         for (const target of testImages)
-          for (const method of ['GET', 'POST'])
-            expect((await image(uid, method, target)).status).toBe(403);
+          expect((await image(uid, 'POST', target)).status).toBe(400);
       }
       // LIVE paths stay closed to the TEST identity.
       expect((await request(STORAGE_TEST_ACTOR_ID)).status).toBe(403);
@@ -862,19 +821,14 @@ describe('authorized canonical chat media gateway', () => {
       ).rejects.toMatchObject({ code: 'permission-denied' });
     };
     await expectRefused();
-    // The refusal must survive the later removal of the registry.
-    await seedStorageFirestore(env, (db) =>
-      deleteDoc(doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID))
-    );
-    await expectRefused();
     // An old tab must not have its TEST upload land on a LIVE path.
     await expect(
-      authorizeProtectedImage(
+      authorizeProtectedImageUpload(
         getAdminFirestore(),
         STORAGE_ADMIN_ID,
         'courses/course_live.jpg',
-        true,
-        STORAGE_TEST_SESSION_A
+        STORAGE_TEST_SESSION_A,
+        undefined
       )
     ).rejects.toMatchObject({ details: { code: 'TEST_SESSIONS_RETIRED' } });
   }, 120_000);
@@ -1415,7 +1369,7 @@ describe('CA-SEC-06A media upload security', () => {
     expect((await file.download())[0]).toEqual(JPEG);
     await expect(
       request(STORAGE_ADMIN_ID, 'GET', original, {}, Buffer.alloc(0), handleProtectedImages)
-    ).resolves.toMatchObject({ status: 403 });
+    ).resolves.toMatchObject({ status: 405 });
     await account.update({ adminSessionsRevokedThrough: Math.floor(Date.now() / 1000) + 1 });
     await expect(
       upload(STORAGE_ADMIN_ID, `kaspi-qr/${STORAGE_ADMIN_ID}/${randomUUID()}`)
@@ -1428,8 +1382,8 @@ describe('CA-SEC-06A media upload security', () => {
     })
       .gif()
       .toBuffer();
-    // TEST session misc images keep their historical GIF support (unit-tested in
-    // mediaTypePolicy); LIVE public participant/catalog images do not.
+    // Public participant and catalog images are JPEG, PNG or WebP only (see
+    // mediaTypePolicy).
     for (const target of ['instructors/instructor_media_gif.jpg', 'courses/course_media_gif.webp']) {
       expect(
         await request(STORAGE_ADMIN_ID, 'POST', target, {}, gif, handleProtectedImages)

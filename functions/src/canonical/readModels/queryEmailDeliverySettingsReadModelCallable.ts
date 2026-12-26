@@ -7,7 +7,7 @@ import {
 import { emailDeliveryProviderConfigured } from '../auditOutbox/outboxDeliveryAdapters';
 import { queryEmailDeliverySettingsReadModel } from './emailDeliverySettingsReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryEmailDeliverySettingsReadModelHandler(
   firestore: Firestore,
@@ -16,20 +16,12 @@ export function createQueryEmailDeliverySettingsReadModelHandler(
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryEmailDeliverySettingsReadModelResult> => {
-    const { requestedTestSessionId } = parseReadModelCallableData(
-      QueryEmailDeliverySettingsReadModelInputSchema,
-      request.data
+    parseReadModelCallableData(QueryEmailDeliverySettingsReadModelInputSchema, request.data);
+    await resolveAdministratorCanonicalRead(
+      firestore,
+      request.auth?.uid,
+      request.auth?.token ?? null
     );
-    try {
-      await resolveAdministratorCanonicalRead(
-        firestore,
-        request.auth?.uid,
-        requestedTestSessionId,
-        request.auth?.token ?? null
-      );
-      return await queryEmailDeliverySettingsReadModel(firestore, isProviderConfigured());
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
-    }
+    return await queryEmailDeliverySettingsReadModel(firestore, isProviderConfigured());
   };
 }

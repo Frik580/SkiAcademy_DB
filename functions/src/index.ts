@@ -64,7 +64,7 @@ import { createQueryInstructorParticipantRecommendationHistoryReadModelsHandler 
 import { createQueryParticipantProgressHistoryReadModelsHandler } from './canonical/readModels/queryParticipantProgressHistoryReadModelsCallable';
 import { createQueryParticipantAchievementsReadModelsHandler } from './canonical/readModels/queryParticipantAchievementsReadModelsCallable';
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable';
-import { refuseRequestedTestSession } from './canonical/testSessions/testSessionsRetired';
+import { refuseRequestedTestSession } from './canonical/scope/retiredTestSessions';
 import type { PublicHomeEventSource } from './canonical/publicHome/publicHomePublisher';
 import {
   handlePublicHomeSourceEvent,

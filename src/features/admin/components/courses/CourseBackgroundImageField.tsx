@@ -5,11 +5,7 @@ import { useNotifications } from '../../../../features/notifications';
 import { optimizeCourseImage } from './courseImage';
 import { uploadImage } from '../../../../infrastructure/firebase';
 import { formatMediaUploadLimit } from '../../../../lib/mediaUploadError';
-import {
-  liveCourseCoverStoragePath,
-  parseResourceStorageScope,
-  assertTestStorageClientReachable,
-} from '@ski-academy/shared-domain';
+import { assertLiveStorageOwner, courseCoverStoragePath } from '@ski-academy/shared-domain';
 import { logger } from '../../../../shared';
 
 interface CourseBackgroundImageFieldProps {
@@ -42,9 +38,8 @@ export const CourseBackgroundImageField: React.FC<CourseBackgroundImageFieldProp
     try {
       const optimizedBlob = await optimizeCourseImage(file);
       const targetCourseId = courseId || `course_${Date.now()}`;
-      const scope = parseResourceStorageScope({ dataScope, testSessionId });
-      assertTestStorageClientReachable(scope);
-      const imageUrl = await uploadImage(optimizedBlob, liveCourseCoverStoragePath(targetCourseId));
+      assertLiveStorageOwner({ dataScope, testSessionId });
+      const imageUrl = await uploadImage(optimizedBlob, courseCoverStoragePath(targetCourseId));
       onChange(imageUrl);
       addNotification('success', t('courseBgAttached'), t('courseBgAttachedDesc'));
     } catch (err) {

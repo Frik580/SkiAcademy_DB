@@ -6,26 +6,18 @@ import {
 } from '@ski-academy/shared-domain';
 import { queryAdminPlannerReadModels } from './adminPlannerReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryAdminPlannerReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryAdminPlannerReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
-      QueryAdminPlannerReadModelsInputSchema,
-      request.data
+    const input = parseReadModelCallableData(QueryAdminPlannerReadModelsInputSchema, request.data);
+    const { actor } = await resolveAdministratorCanonicalRead(
+      firestore,
+      request.auth?.uid,
+      request.auth?.token ?? null
     );
-    try {
-      const { actor, readScope, readContext } = await resolveAdministratorCanonicalRead(
-        firestore,
-        request.auth?.uid,
-        requestedTestSessionId,
-        request.auth?.token ?? null
-      );
-      return await queryAdminPlannerReadModels(firestore, actor, input, { readContext, readScope });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
-    }
+    return await queryAdminPlannerReadModels(firestore, actor, input);
   };
 }

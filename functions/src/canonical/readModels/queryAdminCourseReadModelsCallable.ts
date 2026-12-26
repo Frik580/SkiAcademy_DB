@@ -6,29 +6,25 @@ import {
 } from '@ski-academy/shared-domain';
 import { queryAdminCourseReadModels } from './adminCourseReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryAdminCourseReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryAdminCourseReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
-      QueryAdminCourseReadModelsInputSchema,
-      request.data
-    );
+    const input = parseReadModelCallableData(QueryAdminCourseReadModelsInputSchema, request.data);
     try {
-      const { actor, readScope, readContext } = await resolveAdministratorCanonicalRead(
+      const { actor, readContext } = await resolveAdministratorCanonicalRead(
         firestore,
         request.auth?.uid,
-        requestedTestSessionId,
         request.auth?.token ?? null
       );
-      return await queryAdminCourseReadModels(firestore, actor, input, { readContext, readScope });
+      return await queryAdminCourseReadModels(firestore, actor, input, { readContext });
     } catch (error) {
       if (error instanceof Error && error.message === 'invalid_cursor') {
         throw new HttpsError('invalid-argument', 'The cursor is invalid.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

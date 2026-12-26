@@ -2,11 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { FieldValue, type Firestore } from 'firebase-admin/firestore';
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { z } from 'zod';
-import {
-  identityDocumentMatchesReadScope,
-  LIVE_CANONICAL_EXECUTION_SCOPE,
-  selfParticipantIdFromAccountId,
-} from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord, selfParticipantIdFromAccountId } from '@ski-academy/shared-domain';
 import { getStorage } from 'firebase-admin/storage';
 import { getOrInitApp } from '../adminApp';
 import { isLiveChatImageType, isLiveChatVideoType } from '../security/mediaTypePolicy';
@@ -123,7 +119,7 @@ function validateContent(content: z.output<typeof messageContent>, threadId: str
       return;
   } else if (attachmentUrl?.startsWith('chat-media:')) {
     const media = parseChatMediaPath(attachmentUrl.slice('chat-media:'.length));
-    if (!media.sessionId && media.threadId === threadId) return media.path;
+    if (media.threadId === threadId) return media.path;
   }
   throw new HttpsError('invalid-argument', 'Invalid message attachment.');
 }
@@ -175,7 +171,7 @@ export function createMutateChatMessage(db: Firestore) {
         const verifiedInstructor =
           instructorId &&
           hasInstructorAccountLink(instructor, instructorId, account.accountId) &&
-          identityDocumentMatchesReadScope(LIVE_CANONICAL_EXECUTION_SCOPE, instructor)
+          isLiveCanonicalRecord(instructor)
             ? instructor
             : undefined;
         if (input.operation === 'create') {

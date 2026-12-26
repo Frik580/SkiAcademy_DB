@@ -63,24 +63,11 @@ describe('CA-SEC-06A chat media upload allowlist', () => {
     expect(() => assertSupportedChatMediaUploadType(type)).toThrow('Unsupported media format');
   });
 
-  it('applies the ordinary image policy to LIVE public paths and GIF only to TEST paths', () => {
-    for (const path of [
-      'participant-avatars/participant_1/avatar.jpg',
-      'courses/course_1.webp',
-      'instructors/instructor_1.jpg',
-    ]) {
-      for (const type of ['image/jpeg', 'image/png', 'image/webp'])
-        expect(isAllowedProtectedImageType(path, type)).toBe(true);
-      for (const type of ['image/gif', 'image/svg+xml', 'text/html'])
-        expect(isAllowedProtectedImageType(path, type)).toBe(false);
-    }
-    expect(isAllowedProtectedImageType('test-actors/actor_1/avatar.jpg', 'image/gif')).toBe(true);
-    expect(
-      isAllowedProtectedImageType('test-sessions/session_1/misc/private-image.jpg', 'image/gif')
-    ).toBe(true);
-    expect(
-      isAllowedProtectedImageType('test-sessions/session_1/misc/private-image.jpg', 'image/svg+xml')
-    ).toBe(false);
+  it('applies the ordinary image policy to protected images and refuses GIF', () => {
+    for (const type of ['image/jpeg', 'image/png', 'image/webp'])
+      expect(isAllowedProtectedImageType(type)).toBe(true);
+    for (const type of ['image/gif', 'image/svg+xml', 'text/html'])
+      expect(isAllowedProtectedImageType(type)).toBe(false);
   });
 
   it('bounds declared types with the documented limits', () => {
@@ -118,7 +105,7 @@ describe('CA-SEC-06A image content classification', () => {
     );
   });
 
-  it('classifies GIF for the protected TEST paths it is still allowed on', async () => {
+  it('never confuses GIF bytes with an allowed type', async () => {
     const gif = await sharp({
       create: { width: 4, height: 4, channels: 3, background: { r: 1, g: 2, b: 3 } },
     })

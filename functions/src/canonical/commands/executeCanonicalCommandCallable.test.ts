@@ -5,18 +5,11 @@ import { error as logError, warn } from 'firebase-functions/logger';
 import { requireCurrentAdministratorSession } from '../../security/administratorSession';
 import { createExecuteCanonicalCommandHandler } from './executeCanonicalCommandCallable';
 
-const { execute, readTestActor } = vi.hoisted(() => ({
-  execute: vi.fn(),
-  readTestActor: vi.fn(async (): Promise<Record<string, unknown> | undefined> => undefined),
-}));
+const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock('firebase-functions/logger', () => ({ error: vi.fn(), warn: vi.fn() }));
 vi.mock('./canonicalCommandRuntime', () => ({
   createCanonicalCommandRuntime: () => ({ createCommands: () => ({ execute }) }),
   readGuestActionTokenSecret: () => undefined,
-}));
-vi.mock('../testSessions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../testSessions')>()),
-  createFirestoreCanonicalExecutionScopeStore: () => ({ readTestActor }),
 }));
 
 describe('canonical callable unexpected exception diagnostics', () => {
@@ -204,16 +197,14 @@ describe('canonical callable authorization inputs', () => {
   );
 
   it.each([
-    ['TEST Account without a registry record', { dataScope: 'test' }, undefined, {}],
-    ['registered TestActor', { dataScope: 'live' }, { allowed: true }, {}],
+    ['former TestActor Account', { dataScope: 'test' }, {}],
+    ['malformed Account scope', { dataScope: 'live', testSessionId: 'test_old' }, {}],
     [
       'old tab with a requested session',
       { dataScope: 'live' },
-      undefined,
       { requestedTestSessionId: 'test_old_tab' },
     ],
-  ])('refuses a %s before dispatch and logs it', async (_, scope, actor, extra) => {
-    if (actor) readTestActor.mockResolvedValueOnce(actor);
+  ])('refuses a %s before dispatch and logs it', async (_, scope, extra) => {
     const { result } = call({ kind: 'block_participant', ...extra }, { role: 'user', ...scope });
     await expect(result).rejects.toMatchObject({
       code: 'permission-denied',

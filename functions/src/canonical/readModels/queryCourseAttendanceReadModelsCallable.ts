@@ -12,15 +12,14 @@ import {
 } from './resolveCallableInstructorId';
 import { ReadModelAccessDeniedError } from './readModelAccessDenied';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryCourseAttendanceReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryCourseAttendanceReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryCourseAttendanceReadModelsInputSchema,
       request.data
     );
@@ -34,16 +33,8 @@ export function createQueryCourseAttendanceReadModelsHandler(firestore: Firestor
     }
 
     try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: parsedAccountId.data,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      await requireLiveAccount(firestore, parsedAccountId.data);
+      const readContext = createReadModelRequestContext(firestore);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor_roster') {
@@ -60,13 +51,12 @@ export function createQueryCourseAttendanceReadModelsHandler(firestore: Firestor
         accountId: parsedAccountId.data,
         instructorId,
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof ReadModelAccessDeniedError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

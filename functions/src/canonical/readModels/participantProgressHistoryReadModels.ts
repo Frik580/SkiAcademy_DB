@@ -16,10 +16,9 @@ import {
   PARTICIPANT_PROGRESS_HISTORY_PAGE_SIZE,
   PARTICIPANT_PROGRESS_HISTORY_RESPONSE_BYTES_MAX,
   QueryParticipantProgressHistoryReadModelsResultSchema,
-  documentMatchesReadScope,
-  executionScopeFromReadScope,
+  isLiveCanonicalRecord,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
   timestampFromDate,
-  type CanonicalReadScope,
   type InstructorId,
   type ParticipantProgressHistoryItem,
   type QueryParticipantProgressHistoryReadModelsInput,
@@ -30,7 +29,7 @@ import {
   instructorHasProgressAccess,
   ParticipantProgressReadDeniedError,
 } from './participantProgressReadModels';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 export const PARTICIPANT_PROGRESS_HISTORY_SCAN_MAX = 100;
 const CursorSchema = z
@@ -128,13 +127,12 @@ const CURSOR_NAMESPACE = 'participant-progress-history:v1';
 function decodeCursor(
   value: string,
   input: QueryParticipantProgressHistoryReadModelsInput,
-  readScope: CanonicalReadScope,
   secret: string
 ): Cursor {
   const cursor = decodeHistoryCursor(CURSOR_NAMESPACE, value, secret, CursorSchema);
   if (
     cursor.participantId !== input.participantId ||
-    JSON.stringify(cursor.readScope) !== JSON.stringify(executionScopeFromReadScope(readScope))
+    JSON.stringify(cursor.readScope) !== JSON.stringify(LIVE_CANONICAL_EXECUTION_SCOPE)
   ) {
     throw new ParticipantProgressReadDeniedError();
   }
@@ -147,17 +145,14 @@ export async function queryParticipantProgressHistoryReadModels(
   input: QueryParticipantProgressHistoryReadModelsInput,
   options: {
     instructorId: InstructorId;
-    readScope: CanonicalReadScope;
     cursorSecret: string;
     now?: () => Date;
   }
 ): Promise<QueryParticipantProgressHistoryReadModelsResult> {
-  const { readScope, instructorId } = options;
-  const person = parseIfVisibleInReadScope(
+  const { instructorId } = options;
+  const person = parseIfLive(
     (await firestore.collection('participants').doc(input.participantId).get()).data(),
-    parseParticipant,
-    readScope,
-    'identity'
+    parseParticipant
   );
   if (
     !person ||
@@ -172,9 +167,7 @@ export async function queryParticipantProgressHistoryReadModels(
   ) {
     throw new ParticipantProgressReadDeniedError();
   }
-  let cursor = input.cursor
-    ? decodeCursor(input.cursor, input, readScope, options.cursorSecret)
-    : undefined;
+  let cursor = input.cursor ? decodeCursor(input.cursor, input, options.cursorSecret) : undefined;
   // Participant/revision query includes legacy LIVE documents without dataScope.
   // Scope is checked before projection; the total scan remains bounded.
   const base = firestore
@@ -202,7 +195,7 @@ export async function queryParticipantProgressHistoryReadModels(
       for (let i = 0; i < page.docs.length; i++) {
         const doc = page.docs[i]!;
         const data = doc.data();
-        const visible = documentMatchesReadScope(readScope, data);
+        const visible = isLiveCanonicalRecord(data);
         const item = visible ? projectParticipantProgressHistoryEvent(doc.id, data) : undefined;
         if (
           visible &&
@@ -221,7 +214,7 @@ export async function queryParticipantProgressHistoryReadModels(
         cursor = CursorSchema.parse({
           version: 1,
           participantId: input.participantId,
-          readScope: executionScopeFromReadScope(readScope),
+          readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
           revision: data.revision,
           id: doc.id,
         });

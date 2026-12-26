@@ -5,10 +5,7 @@ import {
   CourseDayIdSchema,
   CourseIdSchema,
   InstructorIdSchema,
-  TestSessionIdSchema,
-  testCanonicalReadScope,
   timestampFromDate,
-  type CanonicalReadScope,
   type CourseDayId,
   type CourseId,
   type InstructorId,
@@ -18,7 +15,7 @@ import { queryInstructorCourseAssignmentReadModels } from './instructorCourseAss
 const PROJECT_ID = 'demo-ski-school-e2e';
 const instructorId = InstructorIdSchema.parse('instructor_assignment_pagination');
 const otherInstructorId = InstructorIdSchema.parse('instructor_assignment_pagination_other');
-const testSessionId = TestSessionIdSchema.parse('test_session_assignment_pagination');
+const testSessionId = 'test_session_assignment_pagination';
 const decidedAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
 const dayEnd = timestampFromDate(new Date('2026-06-01T05:00:00.000Z'));
 
@@ -131,7 +128,6 @@ async function writePairs(
 
 async function readAllCourseIds(input: {
   readonly pageSize: number;
-  readonly readScope?: CanonicalReadScope;
   readonly actorId?: InstructorId;
   readonly maxPages?: number;
 }): Promise<string[]> {
@@ -148,7 +144,6 @@ async function readAllCourseIds(input: {
       },
       {
         instructorId: input.actorId ?? instructorId,
-        ...(input.readScope ? { readScope: input.readScope } : {}),
       }
     );
     if (cursor) {
@@ -402,7 +397,7 @@ describeEmulator('instructor course assignment pagination emulator', () => {
     expect(ids).toEqual(['course_active_a', 'course_active_c', 'course_active_e']);
   });
 
-  it('isolates LIVE and TEST assignments and rejects cross-scope cursors', async () => {
+  it('hides restored TEST assignments', async () => {
     const liveOneId = CourseIdSchema.parse('course_scope_live_one');
     const liveTwoId = CourseIdSchema.parse('course_scope_live_two');
     const testCourseId = CourseIdSchema.parse('course_scope_test_one');
@@ -435,25 +430,6 @@ describeEmulator('instructor course assignment pagination emulator', () => {
 
     const liveIds = await readAllCourseIds({ pageSize: 10 });
     expect(liveIds).toEqual(['course_scope_live_one', 'course_scope_live_two']);
-
-    const testIds = await readAllCourseIds({
-      pageSize: 10,
-      readScope: testCanonicalReadScope(testSessionId),
-    });
-    expect(testIds).toEqual(['course_scope_test_one']);
-
-    const livePage = await queryInstructorCourseAssignmentReadModels(
-      firestore,
-      { scope: 'instructor_assigned', pageSize: 1 },
-      { instructorId }
-    );
-    await expect(
-      queryInstructorCourseAssignmentReadModels(
-        firestore,
-        { scope: 'instructor_assigned', pageSize: 1, cursor: livePage.nextCursor },
-        { instructorId, readScope: testCanonicalReadScope(testSessionId) }
-      )
-    ).rejects.toThrow('invalid_cursor');
   });
 
   it('rejects malformed, cross-instructor, and non-course cursors', async () => {

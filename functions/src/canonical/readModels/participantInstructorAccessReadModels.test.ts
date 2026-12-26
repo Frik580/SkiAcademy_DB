@@ -4,10 +4,8 @@ import {
   InstructorIdSchema,
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
-  TestSessionIdSchema,
   instructorRelationshipIdFromPair,
   participantBlockIdFromDirection,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -425,13 +423,12 @@ function documentReadCount(reads: Map<string, number>): number {
 }
 
 describe('queryParticipantInstructorAccessReadModels account_manager bounded auth', () => {
-  it('does not expose a LIVE instructor relationship to a TEST participant', async () => {
-    const testSessionId = TestSessionIdSchema.parse('test_pia_session_01');
+  it('hides a restored TEST participant', async () => {
+    const testSessionId = 'test_pia_session_01';
     const { firestore } = createAccessFirestore({
       extraDocs: [
         [`users/${accountId}`, {
           accountId,
-          dataScope: 'test',
           lifecycle: { status: 'active' },
           ...metadata,
         }],
@@ -460,7 +457,7 @@ describe('queryParticipantInstructorAccessReadModels account_manager bounded aut
     const result = await queryParticipantInstructorAccessReadModels(
       firestore,
       { scope: 'account_manager', participantId, instructorId },
-      { accountId, now, readScope: testCanonicalReadScope(testSessionId) }
+      { accountId, now }
     );
     expect(result).toEqual({ scope: 'account_manager' });
   });

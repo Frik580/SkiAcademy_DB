@@ -19,9 +19,7 @@ import {
   type QueryParticipantProgressReadModelsInput,
   type QueryParticipantProgressReadModelsResult,
   ParticipantProgressReadModelSchema,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
 import { loadInstructorProgressReadBookingScopedEvidence } from '../progress/participantProgressAuthorization';
@@ -37,16 +35,15 @@ import {
 } from '../participantAccess/participantAccessStore';
 import { parseParticipantProgress } from '../progress/participantProgressStore';
 import { type ReadModelRequestContext } from './readModelRequestContext';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 const MANAGED_PARTICIPANTS_LIMIT = 50;
 
 function toReadModel(
   participantId: ParticipantId,
-  data: Record<string, unknown> | undefined,
-  readScope: CanonicalReadScope
+  data: Record<string, unknown> | undefined
 ): ParticipantProgressReadModel {
-  if (!documentMatchesReadScope(readScope, data ?? {})) {
+  if (!isLiveCanonicalRecord(data ?? {})) {
     return emptyParticipantProgressReadModel(participantId);
   }
   const progress = parseParticipantProgress(data);
@@ -176,19 +173,14 @@ export async function instructorHasProgressAccess(
   firestore: Firestore,
   instructorId: InstructorId,
   participant: Participant,
-  at: ReturnType<typeof timestampFromDate>,
-  readScope?: CanonicalReadScope
+  at: ReturnType<typeof timestampFromDate>
 ): Promise<boolean> {
   const relationshipId = instructorRelationshipIdFromPair({
     participantId: participant.participantId,
     instructorId,
   });
   const relationshipSnap = await firestore.doc(instructorRelationshipPath(relationshipId)).get();
-  const scoped = <T>(
-    data: Record<string, unknown> | undefined,
-    parse: (value: Record<string, unknown> | undefined) => T | undefined
-  ) => (readScope ? parseIfVisibleInReadScope(data, parse, readScope) : parse(data));
-  const instructorRelationship = scoped(relationshipSnap.data(), parseInstructorRelationship);
+  const instructorRelationship = parseIfLive(relationshipSnap.data(), parseInstructorRelationship);
   const managerBlockId = participantBlockIdFromDirection({
     participantId: participant.participantId,
     instructorId,
@@ -204,8 +196,8 @@ export async function instructorHasProgressAccess(
     firestore.doc(participantBlockPath(instructorBlockId)).get(),
   ]);
   const participantBlocks = [
-    scoped(managerBlockSnap.data(), parseParticipantBlock),
-    scoped(instructorBlockSnap.data(), parseParticipantBlock),
+    parseIfLive(managerBlockSnap.data(), parseParticipantBlock),
+    parseIfLive(instructorBlockSnap.data(), parseParticipantBlock),
   ].filter((block): block is ParticipantBlock => block !== undefined);
 
   let management;
@@ -214,14 +206,7 @@ export async function instructorHasProgressAccess(
       .collection('participant_management')
       .doc(participant.management.participantManagementId)
       .get();
-    management = readScope
-      ? parseIfVisibleInReadScope(
-          snapshot.data(),
-          parseParticipantManagement,
-          readScope,
-          'identity'
-        )
-      : parseParticipantManagement(snapshot.data());
+    management = parseIfLive(snapshot.data(), parseParticipantManagement);
   }
 
   const topology = buildParticipantAccessTopology({
@@ -242,7 +227,6 @@ export async function instructorHasProgressAccess(
     instructorId,
     participantId: participant.participantId,
     at,
-    readScope,
   });
   const access = evaluateInstructorParticipantAccess(topology, {
     instructorId,
@@ -269,11 +253,8 @@ export async function queryParticipantProgressReadModels(
     administratorActor?: ReadModelAdministratorActor;
     now?: () => Date;
     readContext?: ReadModelRequestContext;
-    readScope?: CanonicalReadScope;
   }>
 ): Promise<QueryParticipantProgressReadModelsResult> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   if (input.scope === 'admin') {
     if (
       options.administratorActor?.kind !== 'administrator' ||
@@ -286,11 +267,9 @@ export async function queryParticipantProgressReadModels(
     if (!ids) {
       let query = firestore
         .collection('participant_progress')
-        .where('dataScope', '==', readScope.dataScope)
-        .where('levelState.request.status', '==', 'pending');
-      if (readScope.dataScope === 'test')
-        query = query.where('testSessionId', '==', readScope.testSessionId);
-      query = query.orderBy(FieldPath.documentId());
+        .where('dataScope', '==', 'live')
+        .where('levelState.request.status', '==', 'pending')
+        .orderBy(FieldPath.documentId());
       if (input.cursor) query = query.startAfter(input.cursor);
       const page = await query.limit(21).get();
       ids = page.docs.slice(0, 20).map((doc) => doc.id as ParticipantId);
@@ -300,7 +279,7 @@ export async function queryParticipantProgressReadModels(
     const docs = pendingDocs ?? (await loadProgressDocs(firestore, ids));
     if (ids.length === 0) return { scope: 'admin', items: [] };
     const people = await firestore.getAll(...ids.map((id) => firestore.doc(`participants/${id}`)));
-    const models = ids.map((id) => toReadModel(id, docs.get(id), readScope));
+    const models = ids.map((id) => toReadModel(id, docs.get(id)));
     const instructorIds = [
       ...new Set(
         models.flatMap((item) =>
@@ -318,12 +297,7 @@ export async function queryParticipantProgressReadModels(
       ])
     );
     const items = models.flatMap((item, index) => {
-      const person = parseIfVisibleInReadScope(
-        people[index]?.data(),
-        parseParticipant,
-        readScope,
-        'identity'
-      );
+      const person = parseIfLive(people[index]?.data(), parseParticipant);
       if (!person) return [];
       const instructorName = item.levelState?.request
         ? coachNames.get(item.levelState.request.instructorId)
@@ -352,7 +326,7 @@ export async function queryParticipantProgressReadModels(
     return {
       scope: 'managed',
       items: uniqueRequested.map((participantId) =>
-        toReadModel(participantId, docs.get(participantId), readScope)
+        toReadModel(participantId, docs.get(participantId))
       ),
     };
   }
@@ -370,12 +344,7 @@ export async function queryParticipantProgressReadModels(
   const at = timestampFromDate(options.now?.() ?? new Date());
   const authorized: ParticipantId[] = [];
   for (let index = 0; index < uniqueRequested.length; index += 1) {
-    const participant = parseIfVisibleInReadScope(
-      participantSnaps[index]?.data(),
-      parseParticipant,
-      readScope,
-      'identity'
-    );
+    const participant = parseIfLive(participantSnaps[index]?.data(), parseParticipant);
     if (!participant || participant.lifecycle.status !== 'active') continue;
     if (await instructorHasProgressAccess(firestore, instructorId, participant, at)) {
       authorized.push(participant.participantId);
@@ -387,9 +356,7 @@ export async function queryParticipantProgressReadModels(
   const docs = await loadProgressDocs(firestore, authorized);
   return {
     scope: 'instructor',
-    items: authorized.map((participantId) =>
-      toReadModel(participantId, docs.get(participantId), readScope)
-    ),
+    items: authorized.map((participantId) => toReadModel(participantId, docs.get(participantId))),
   };
 }
 

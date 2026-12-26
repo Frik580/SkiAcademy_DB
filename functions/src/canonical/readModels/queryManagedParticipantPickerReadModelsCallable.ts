@@ -10,9 +10,8 @@ import { queryManagedParticipantPickerReadModels } from './managedParticipantPic
 import { requireAdministratorAccountSessionPolicy } from '../../security/administratorSession';
 import { resolveCallableAdministratorActor } from './resolveCallableAdministrator';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryManagedParticipantPickerReadModelsHandler(firestore: Firestore) {
   return async (
@@ -20,7 +19,7 @@ export function createQueryManagedParticipantPickerReadModelsHandler(firestore: 
   ): Promise<QueryManagedParticipantPickerReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedManagedParticipantPickerInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryManagedParticipantPickerReadModelsInputSchema,
       raw
     );
@@ -29,42 +28,29 @@ export function createQueryManagedParticipantPickerReadModelsHandler(firestore: 
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    try {
-      const liveContext = createReadModelRequestContext(firestore);
-      const isAdministrator = input.accountId !== undefined;
-      const actor = isAdministrator
-        ? await resolveCallableAdministratorActor(firestore, request.auth.uid, liveContext)
+    const liveContext = createReadModelRequestContext(firestore);
+    const isAdministrator = input.accountId !== undefined;
+    const actor = isAdministrator
+      ? await resolveCallableAdministratorActor(firestore, request.auth.uid, liveContext)
+      : undefined;
+    const targetAccountId = input.accountId
+      ? input.accountId
+      : parseManagedParticipantPickerAccountId(request.auth.uid).success
+        ? parseManagedParticipantPickerAccountId(request.auth.uid).data
         : undefined;
-      const targetAccountId = input.accountId
-        ? input.accountId
-        : parseManagedParticipantPickerAccountId(request.auth.uid).success
-          ? parseManagedParticipantPickerAccountId(request.auth.uid).data
-          : undefined;
-      if (!targetAccountId) {
-        throw new HttpsError('unauthenticated', 'Authentication is required.');
-      }
-      const resolverAccountId = actor?.accountId ?? targetAccountId;
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: resolverAccountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator,
-          requestedTestSessionId,
-        }
-      );
-      if (actor && readScope.dataScope === 'live') {
-        requireAdministratorAccountSessionPolicy(
-          (await liveContext.account(actor.accountId)).data(), request.auth?.token
-        );
-      }
-      const readContext = createReadModelRequestContext(firestore, { readScope });
-      return await queryManagedParticipantPickerReadModels(firestore, targetAccountId, {
-        readContext,
-        readScope,
-      });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
+    if (!targetAccountId) {
+      throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
+    const resolverAccountId = actor?.accountId ?? targetAccountId;
+    await requireLiveAccount(firestore, resolverAccountId);
+    if (actor) {
+      requireAdministratorAccountSessionPolicy(
+        (await liveContext.account(actor.accountId)).data(), request.auth?.token
+      );
+    }
+    const readContext = createReadModelRequestContext(firestore);
+    return await queryManagedParticipantPickerReadModels(firestore, targetAccountId, {
+      readContext,
+    });
   };
 }

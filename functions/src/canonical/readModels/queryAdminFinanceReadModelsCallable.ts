@@ -9,30 +9,26 @@ import {
   queryAdminFinanceReadModels,
 } from './adminFinanceReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryAdminFinanceReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryAdminFinanceReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
-      QueryAdminFinanceReadModelsInputSchema,
-      request.data
-    );
+    const input = parseReadModelCallableData(QueryAdminFinanceReadModelsInputSchema, request.data);
 
     try {
-      const { actor, readScope, readContext } = await resolveAdministratorCanonicalRead(
+      const { actor, readContext } = await resolveAdministratorCanonicalRead(
         firestore,
         request.auth?.uid,
-        requestedTestSessionId,
         request.auth?.token ?? null
       );
-      return await queryAdminFinanceReadModels(firestore, actor, input, { readContext, readScope });
+      return await queryAdminFinanceReadModels(firestore, actor, input, { readContext });
     } catch (error) {
       if (error instanceof InvalidAdminFinanceReadCursorError) {
         throw new HttpsError('invalid-argument', 'The cursor is invalid.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

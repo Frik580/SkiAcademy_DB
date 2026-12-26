@@ -6,8 +6,6 @@ import {
   type Participant,
   type ParticipantManagement,
   type QueryManagedParticipantPickerReadModelsResult,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
 import { buildParticipantAccessTopology } from '../participantAccess/participantAccessAuthorization';
@@ -65,11 +63,9 @@ export async function queryManagedParticipantPickerReadModels(
   accountId: AccountId,
   options: {
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryManagedParticipantPickerReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const accountSnap = await readContext.account(accountId);
   const account = parseAccount(accountSnap.data() as Record<string, unknown> | undefined);
   if (!account || account.lifecycle.status !== 'active') {

@@ -57,9 +57,7 @@ import {
   type Attendance,
   type CanonicalTimestamp,
   type ParticipantId,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import type { Firestore, Query, QueryDocumentSnapshot } from 'firebase-admin/firestore';
 import { parseAdminIssue } from '../adminIssues';
@@ -80,7 +78,7 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 export interface LessonBookingReadAuthorizationContext {
   readonly account?: Account;
@@ -426,8 +424,7 @@ function safeAdminAccountIdentity(
 
 async function loadRelatedBookingAdminIssues(
   firestore: Firestore,
-  booking: Booking,
-  readScope: CanonicalReadScope
+  booking: Booking
 ): Promise<AdminIssue[]> {
   const snapshot = await firestore
     .collection('admin_issues')
@@ -435,7 +432,7 @@ async function loadRelatedBookingAdminIssues(
     .limit(50)
     .get();
   const issues = snapshot.docs.flatMap((document) => {
-    const issue = parseIfVisibleInReadScope(document.data(), parseAdminIssue, readScope);
+    const issue = parseIfLive(document.data(), parseAdminIssue);
     if (!issue) return [];
     if (
       !issue ||
@@ -593,7 +590,7 @@ export async function buildAdminLessonBookingReadModel(
     readContext.instructor(booking.occurrence.instructorId),
     readContext.payment(booking.paymentId),
     readContext.account(actor.accountId),
-    loadRelatedBookingAdminIssues(firestore, booking, readContext.readScope),
+    loadRelatedBookingAdminIssues(firestore, booking),
     loadOpenChangeRequestsForBooking(firestore, booking.bookingId),
     Promise.all(
       booking.party.participantIds.map((participantId) => readContext.participant(participantId))
@@ -837,7 +834,7 @@ export async function buildAdminLessonBookingReadModel(
         updatedAt: issue.updatedAt,
       })),
       relatedOpenChangeRequests: relatedOpenChangeRequests
-        .filter((changeRequest) => documentMatchesReadScope(readContext.readScope, changeRequest))
+        .filter((changeRequest) => isLiveCanonicalRecord(changeRequest))
         .map((changeRequest) => ({
           requestId: changeRequest.requestId,
           revision: changeRequest.revision,
@@ -1259,13 +1256,9 @@ export async function loadAuthorizedAccountBookings(
   options: {
     readonly authContext?: LessonBookingReadAuthorizationContext;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<Booking[]> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const authContext =
     options.authContext ??
     (await loadLessonBookingReadAuthorizationContext(firestore, accountId, readContext));
@@ -1288,7 +1281,7 @@ export async function loadAuthorizedAccountBookings(
       .get();
 
     for (const doc of snapshot.docs) {
-      const parsed = parseIfVisibleInReadScope(doc.data(), parseBooking, readScope);
+      const parsed = parseIfLive(doc.data(), parseBooking);
       if (!parsed || parsed.archival?.isDeleted) {
         continue;
       }
@@ -1326,13 +1319,9 @@ export async function loadAuthorizedAccountBookingsForCalendarRange(
   options: {
     readonly authContext?: LessonBookingReadAuthorizationContext;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<Booking[]> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const authContext =
     options.authContext ??
     (await loadLessonBookingReadAuthorizationContext(firestore, accountId, readContext));
@@ -1358,7 +1347,7 @@ export async function loadAuthorizedAccountBookingsForCalendarRange(
       .get();
 
     for (const doc of snapshot.docs) {
-      const parsed = parseIfVisibleInReadScope(doc.data(), parseBooking, readScope);
+      const parsed = parseIfLive(doc.data(), parseBooking);
       if (!parsed || parsed.archival?.isDeleted) {
         continue;
       }
@@ -1384,14 +1373,8 @@ export async function loadAuthorizedAccountBookingsForCalendarRange(
 
 export async function loadInstructorHotBookings(
   firestore: Firestore,
-  instructorId: InstructorId,
-  options: {
-    readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
-  } = {}
+  instructorId: InstructorId
 ): Promise<Booking[]> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   const snapshot = await firestore
     .collection('bookings')
     .where('occurrence.instructorId', '==', instructorId)
@@ -1400,7 +1383,7 @@ export async function loadInstructorHotBookings(
 
   const bookings: Booking[] = [];
   for (const doc of snapshot.docs) {
-    const parsed = parseIfVisibleInReadScope(doc.data(), parseBooking, readScope);
+    const parsed = parseIfLive(doc.data(), parseBooking);
     if (!parsed || parsed.archival?.isDeleted) {
       continue;
     }
@@ -1419,13 +1402,9 @@ export async function queryLessonBookingReadModels(
     readonly guestActionSecret?: string;
     readonly now?: Date;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryLessonBookingReadModelsResult> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const pageSize = Math.min(
     input.pageSize ?? LESSON_BOOKING_READ_MODEL_PAGE_SIZE_DEFAULT,
     LESSON_BOOKING_READ_MODEL_PAGE_SIZE_MAX
@@ -1478,7 +1457,7 @@ export async function queryLessonBookingReadModels(
       .get();
     const scannedDocuments = snapshot.docs.slice(0, pageSize);
     const bookings = scannedDocuments
-      .map((document) => parseIfVisibleInReadScope(document.data(), parseBooking, readScope))
+      .map((document) => parseIfLive(document.data(), parseBooking))
       .filter(
         (booking): booking is Booking =>
           booking !== undefined && booking.archival?.isDeleted !== true
@@ -1529,7 +1508,7 @@ export async function queryLessonBookingReadModels(
       .get();
     const scannedDocuments = snapshot.docs.slice(0, pageSize);
     const bookings = scannedDocuments
-      .map((document) => parseIfVisibleInReadScope(document.data(), parseBooking, readScope))
+      .map((document) => parseIfLive(document.data(), parseBooking))
       .filter(
         (booking): booking is Booking =>
           booking !== undefined &&
@@ -1632,7 +1611,7 @@ export async function queryLessonBookingReadModels(
         .get();
       exhausted = snapshot.docs.length < pageSize;
       for (const document of snapshot.docs) {
-        const booking = parseIfVisibleInReadScope(document.data(), parseBooking, readScope);
+        const booking = parseIfLive(document.data(), parseBooking);
         if (!booking || booking.archival?.isDeleted) continue;
         const hot = isInstructorLessonBookingHot({
           lifecycleStatus: booking.lifecycle.status,

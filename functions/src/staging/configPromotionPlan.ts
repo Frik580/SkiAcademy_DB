@@ -1,6 +1,6 @@
 import { DEFAULT_LESSON_LEVELS, LessonLevelsPayloadSchema, assertLessonLevelsRetained } from '@ski-academy/shared-domain';
 import { parseLessonLevels } from '../canonical/pricing/lessonLevelsStore';
-import { parsePersistedCanonicalScope } from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain';
 import { parseLessonPricingSettings } from '../canonical/pricing/lessonPricingSettingsStore';
 import {
   buildOperation,
@@ -188,12 +188,7 @@ function pick(raw: Record<string, unknown>, keys: readonly string[]): Record<str
 }
 
 function isTestOrMalformedScope(raw: Record<string, unknown>): boolean {
-  if (raw.testSessionId !== undefined) return true;
-  try {
-    return parsePersistedCanonicalScope(raw, { allowLegacyLive: true }).dataScope !== 'live';
-  } catch {
-    return true;
-  }
+  return !isLiveCanonicalRecord(raw);
 }
 
 export function destinationMediaPath(media: PromotionMediaReference): string {

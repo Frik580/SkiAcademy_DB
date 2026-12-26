@@ -3,7 +3,7 @@ import {
   BookingIdSchema,
   CourseEnrollmentIdSchema,
   OutboxDeliveryPolicyError,
-  TEST_EXTERNAL_CHANNEL_SUPPRESSION_REASON,
+  TEST_OUTBOX_SUPPRESSION_REASON,
   applyOutboxDeliveryResult,
   assertOutboxDeliveryMayProceed,
   canonicalDeterministicHash,
@@ -36,8 +36,7 @@ export interface InAppNotificationWrite {
   readonly type: 'info' | 'success' | 'warning';
   readonly timestamp: string;
   readonly isRead: false;
-  readonly dataScope: 'live' | 'test';
-  readonly testSessionId?: string;
+  readonly dataScope: 'live';
   readonly templateId: string;
   readonly outboxId: string;
 }
@@ -288,8 +287,7 @@ async function dispatchSend(
       type: outboxMessageType(obligation.templateId),
       timestamp: new Date(now.seconds * 1000).toISOString(),
       isRead: false,
-      dataScope: obligation.dataScope === 'test' ? 'test' : 'live',
-      ...(obligation.testSessionId === undefined ? {} : { testSessionId: obligation.testSessionId }),
+      dataScope: 'live',
       templateId: obligation.templateId,
       outboxId: obligation.outboxId,
     });
@@ -357,7 +355,7 @@ export async function deliverOutboxObligation(input: {
           obligation,
           leaseToken,
           now,
-          suppressionReason: TEST_EXTERNAL_CHANNEL_SUPPRESSION_REASON,
+          suppressionReason: TEST_OUTBOX_SUPPRESSION_REASON,
         })
       );
     }

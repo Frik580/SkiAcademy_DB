@@ -11,11 +11,9 @@ import { useCourseEnrollmentStore } from '../../src/features/course-enrollments/
 import { useCourseCatalogReadSync } from '../../src/features/course-enrollments/useCourseEnrollmentReadSync';
 
 const queryCourseCatalogReadModels = vi.hoisted(() => vi.fn());
-const observeTestActorAssignment = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/lib/canonical/scopedClientDocuments', () => ({
   subscribeScopedDocuments: vi.fn(),
-  observeTestActorAssignment,
 }));
 
 vi.mock('../../src/infrastructure/firebase', async (importOriginal) => ({
@@ -29,9 +27,9 @@ vi.mock('../../src/lib/canonical/canonicalReadModelClient', () => ({
 }));
 
 const productItem = {
-  courseId: 'course_test_clone',
+  courseId: 'course_signed_in',
   revision: 1,
-  title: 'TEST BASE',
+  title: 'SIGNED-IN BASE',
   price: 250000,
   capacity: {
     totalSeats: 8,
@@ -62,7 +60,7 @@ const productItem = {
   updatedAt: { seconds: 1, nanoseconds: 0 },
   presentation: {
     duration: '5 days',
-    description: 'TEST clone',
+    description: 'Signed-in course',
     dates: 'January',
     bgImageUrl: 'https://example.com/test-base.jpg',
   },
@@ -103,16 +101,12 @@ describe('product course catalogue client', () => {
   );
 
   beforeEach(() => {
-    observeTestActorAssignment.mockReset();
     queryCourseCatalogReadModels.mockReset();
     useAuthStore.setState({ firebaseUser: null, authLoading: false, authGeneration: 0 });
     useCoursesStore.setState({ courses: [] });
     useCourseEnrollmentStore.getState().reset();
     queryCourseCatalogReadModels.mockImplementation(async (input: { scope: string }) =>
-      response(
-        input.scope === 'product' ? [productItem] : [liveItem],
-        input.scope === 'product' ? 'test/sessions/session_a' : 'live'
-      )
+      response(input.scope === 'product' ? [productItem] : [liveItem])
     );
   });
 
@@ -178,37 +172,7 @@ describe('product course catalogue client', () => {
     );
   });
 
-  it('clears an old TEST catalog on assignment change and ignores its pending page', async () => {
-    let assign!: (value: string | null) => void;
-    observeTestActorAssignment.mockImplementation((_uid, receive) => {
-      assign = receive;
-      return () => undefined;
-    });
-    useAuthStore.getState().setFirebaseUser({ uid: 'account_test_actor' } as never);
-    renderHook(() => useCourses(), { wrapper });
-    await waitFor(() => expect(useCoursesStore.getState().courses).toHaveLength(1));
-    await act(async () => assign('session_a'));
-    let finish!: (value: unknown) => void;
-    queryCourseCatalogReadModels.mockReturnValueOnce(
-      new Promise((resolve) => {
-        finish = resolve;
-      })
-    );
-    act(() => useCoursesStore.getState().retryPublicCourses());
-    const replacement = { ...productItem, courseId: 'course_session_b' };
-    queryCourseCatalogReadModels.mockResolvedValueOnce(
-      response([replacement], 'test/sessions/session_b')
-    );
-    act(() => assign('session_b'));
-    expect(useCoursesStore.getState().courses).toEqual([]);
-    await waitFor(() =>
-      expect(useCoursesStore.getState().courses.map(({ id }) => id)).toEqual([replacement.courseId])
-    );
-    await act(async () => finish(response([productItem], 'test/sessions/session_a')));
-    expect(useCoursesStore.getState().courses.map(({ id }) => id)).toEqual([replacement.courseId]);
-  });
-
-  it('shows only the server TEST course after sign-in and restores LIVE on logout', async () => {
+  it('switches to the signed-in catalogue and back on logout', async () => {
     renderHook(
       () => {
         useCourses(true);
@@ -218,21 +182,21 @@ describe('product course catalogue client', () => {
     );
 
     await act(async () => {
-      useAuthStore.getState().setFirebaseUser({ uid: 'account_test_actor' } as never);
+      useAuthStore.getState().setFirebaseUser({ uid: 'account_signed_in' } as never);
     });
 
     await waitFor(() => {
       expect(useCoursesStore.getState().courses.map((course) => course.title)).toEqual([
-        'TEST BASE',
+        'SIGNED-IN BASE',
       ]);
     });
     expect(useCoursesStore.getState().courses.map((course) => course.id)).toEqual([
-      'course_test_clone',
+      'course_signed_in',
     ]);
     expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_live_base')).toBe(
       false
     );
-    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_test_clone')).toBe(
+    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_signed_in')).toBe(
       true
     );
 
@@ -249,7 +213,7 @@ describe('product course catalogue client', () => {
 
   it('restores the authenticated course list and availability together after a failed initial read', async () => {
     useAuthStore.setState({
-      firebaseUser: { uid: 'account_test_actor' } as never,
+      firebaseUser: { uid: 'account_signed_in' } as never,
       authGeneration: 1,
     });
     queryCourseCatalogReadModels.mockRejectedValueOnce(new Error('catalog unavailable'));
@@ -269,21 +233,21 @@ describe('product course catalogue client', () => {
     expect(queryCourseCatalogReadModels).toHaveBeenCalledTimes(2);
     expect(useCourseEnrollmentStore.getState().catalogStatus).toBe('ready');
     expect(useCoursesStore.getState().courses.map((course) => course.id)).toEqual([
-      'course_test_clone',
+      'course_signed_in',
     ]);
-    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_test_clone')).toBe(
+    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_signed_in')).toBe(
       true
     );
   });
 
   it('maps the enroll target to the catalogue course id', () => {
     const course = courseFromProductCatalogItem(productItem as never);
-    expect(course?.id).toBe('course_test_clone');
+    expect(course?.id).toBe('course_signed_in');
     expect(course?.id).not.toBe('course_1784217360616');
-    expect(course?.description).toBe('TEST clone');
+    expect(course?.description).toBe('Signed-in course');
   });
 
-  it('ignores a pending TEST catalogue response after switching accounts', async () => {
+  it('ignores a pending catalogue response after switching accounts', async () => {
     let finish!: (value: unknown) => void;
     useAuthStore.getState().setFirebaseUser({ uid: 'account_old_actor' } as never);
     queryCourseCatalogReadModels.mockImplementationOnce(
@@ -307,7 +271,7 @@ describe('product course catalogue client', () => {
     expect(useCoursesStore.getState().courses.map((course) => course.id)).toEqual([
       'course_next_account',
     ]);
-    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_test_clone')).toBe(
+    expect(useCourseEnrollmentStore.getState().catalogByCourseId.has('course_signed_in')).toBe(
       false
     );
   });

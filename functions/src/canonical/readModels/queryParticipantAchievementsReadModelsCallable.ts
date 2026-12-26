@@ -12,9 +12,8 @@ import {
 } from './participantAchievementsReadModels';
 import { parseAccount } from '../participantAccess/participantAccessStore';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryParticipantAchievementsReadModelsHandler(firestore: Firestore) {
   return async (
@@ -22,7 +21,7 @@ export function createQueryParticipantAchievementsReadModelsHandler(firestore: F
   ): Promise<QueryParticipantAchievementsReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedParticipantAchievementsReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryParticipantAchievementsReadModelsInputSchema,
       raw
     );
@@ -39,26 +38,17 @@ export function createQueryParticipantAchievementsReadModelsHandler(firestore: F
     }
 
     try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      await requireLiveAccount(firestore, accountId);
+      const readContext = createReadModelRequestContext(firestore);
       return await queryParticipantAchievementsReadModels(firestore, input, {
         accountId,
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof ParticipantAchievementsReadDeniedError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

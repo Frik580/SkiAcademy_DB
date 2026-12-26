@@ -18,7 +18,6 @@ import {
   onSnapshot,
   OperationType,
 } from '../../infrastructure/firebase';
-import { observeTestActorAssignment } from '../../lib/canonical/scopedClientDocuments';
 import {
   queryCourseCatalogReadModels,
   queryCourseEnrollmentReadModels,
@@ -427,41 +426,6 @@ export function useCourseCatalogReadSync(enabled: boolean) {
   useEffect(() => {
     if (!enabled || authLoading) return;
     void loadCatalog();
-  }, [authGeneration, authLoading, enabled, firebaseUserId, loadCatalog, retryNonce]);
-
-  useEffect(() => {
-    if (!enabled || authLoading || !firebaseUserId) return;
-    let active = true;
-    let assignment: string | null | undefined;
-    const stop = observeTestActorAssignment(
-      firebaseUserId,
-      (sessionId) => {
-        if (!active || assignment === sessionId) return;
-        const previous = assignment;
-        assignment = sessionId;
-        const currentScope = useCourseEnrollmentStore.getState().catalogPage?.scopeKey;
-        const assignedScope = sessionId ? `test/sessions/${sessionId}` : 'live';
-        if (previous === undefined && (currentScope === assignedScope || (!sessionId && !currentScope)))
-          return;
-        invalidateCourseCatalog();
-        void loadCatalog();
-      },
-      (error) => {
-        const currentScope = useCourseEnrollmentStore.getState().catalogPage?.scopeKey;
-        // LIVE accounts cannot read TestActor assignments.
-        if (!active || !currentScope?.startsWith('test/')) return;
-        if (isCatalogScopeError(error)) {
-          invalidateCourseCatalog();
-          void loadCatalog();
-        } else {
-          useCourseEnrollmentStore.setState({ catalogStatus: 'error' });
-        }
-      }
-    );
-    return () => {
-      active = false;
-      stop?.();
-    };
   }, [authGeneration, authLoading, enabled, firebaseUserId, loadCatalog, retryNonce]);
 
   useEffect(() => {

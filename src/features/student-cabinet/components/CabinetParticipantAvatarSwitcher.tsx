@@ -1,4 +1,3 @@
-import { ProtectedImage } from '../../media/ProtectedImage';
 import React from 'react';
 import {
   firstNameOf,
@@ -18,7 +17,7 @@ export function ParticipantAvatarFace({
 }) {
   if (url) {
     return (
-      <ProtectedImage
+      <img
         src={url}
         alt=""
         draggable={false}

@@ -1,24 +1,6 @@
 import { auth, db, doc, onSnapshot } from '../../infrastructure/firebase';
 import { callFunction } from '../functions/functionsClient';
 
-// Firestore confirms the current assignment. Cached snapshots cannot move UI scope.
-export function observeTestActorAssignment(
-  uid: string,
-  onAssignment: (sessionId: string | null) => void,
-  onError?: (error: unknown) => void
-) {
-  return onSnapshot(
-    doc(db, `test_actor_assignments/${uid}`),
-    { includeMetadataChanges: true },
-    (snapshot) => {
-      if (snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) return;
-      const sessionId: unknown = snapshot.data()?.activeTestSessionId;
-      onAssignment(typeof sessionId === 'string' ? sessionId : null);
-    },
-    onError ?? (() => onAssignment(null))
-  );
-}
-
 export interface ScopedDocumentQuery {
   collection:
     | 'users'
@@ -108,8 +90,6 @@ export function subscribeScopedDocuments(
   let loading = false;
   let pending = false;
   let stop: (() => void) | undefined;
-  let stopAssignment: (() => void) | undefined;
-  let assignment: string | null | undefined;
   let generation = 0;
   let signalGeneration = 0;
   let path = '';
@@ -155,13 +135,6 @@ export function subscribeScopedDocuments(
       const result = await getScopedDocuments(input);
       if (!isCurrentPrincipal() || currentGeneration !== generation) return;
       if (!result.runtimePath) throw new Error('This query has no realtime signal.');
-      const testSession = /^client_read_runtime\/test\/sessions\/([^/]+)\//.exec(
-        result.runtimePath
-      )?.[1];
-      if (testSession) {
-        watchAssignment();
-        if (assignment !== testSession) return;
-      }
       revision = result.revision;
       const docs = result.docs.map((item) => ({ id: item.id, data: () => item.data }));
       const changes = docs.flatMap((item) => {
@@ -205,7 +178,6 @@ export function subscribeScopedDocuments(
       if (isCurrentPrincipal() && currentGeneration === generation) {
         const denied = scopeDenied(error);
         if (!invalidateScope || denied) clear(!denied);
-        if (denied) watchAssignment();
         fail(error);
       }
     } finally {
@@ -216,19 +188,9 @@ export function subscribeScopedDocuments(
       }
     }
   };
-  const watchAssignment = () => {
-    if (!uid || stopAssignment) return;
-    stopAssignment = observeTestActorAssignment(uid, (sessionId) => {
-      if (!isCurrentPrincipal() || assignment === sessionId) return;
-      assignment = sessionId;
-      clear();
-      if (sessionId) void refresh();
-    });
-  };
   void refresh();
   return () => {
     active = false;
     stopSignal();
-    stopAssignment?.();
   };
 }

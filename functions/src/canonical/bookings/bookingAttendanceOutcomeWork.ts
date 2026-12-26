@@ -18,7 +18,7 @@ import {
   DataScopeSchema,
   TestSessionIdSchema,
   canonicalScopeFields,
-  parsePersistedCanonicalScope,
+  assertLiveCanonicalScope,
 } from '@ski-academy/shared-domain';
 
 export const BOOKING_ATTENDANCE_OUTCOME_WORK_COLLECTION = 'booking_attendance_outcome_work';
@@ -119,7 +119,7 @@ function workBase(
   input: { readonly workRevision: number; readonly updatedAt: CanonicalTimestamp }
 ) {
   return {
-    ...canonicalScopeFields(parsePersistedCanonicalScope(booking)),
+    ...canonicalScopeFields(assertLiveCanonicalScope(booking)),
     bookingId: booking.bookingId,
     occurrenceId: booking.occurrence.occurrenceId,
     sourceScheduleRevision: booking.occurrence.scheduleRevision,
@@ -173,7 +173,7 @@ export function completePendingBookingAttendanceOutcomeWork(
   }
 ): BookingAttendanceOutcomeWork {
   return BookingAttendanceOutcomeWorkSchema.parse({
-    ...canonicalScopeFields(parsePersistedCanonicalScope(work)),
+    ...canonicalScopeFields(assertLiveCanonicalScope(work)),
     bookingId: work.bookingId,
     occurrenceId: work.occurrenceId,
     sourceScheduleRevision: work.sourceScheduleRevision,
@@ -192,7 +192,7 @@ export function blockPendingBookingAttendanceOutcomeWork(
   input: { readonly updatedAt: CanonicalTimestamp }
 ): BookingAttendanceOutcomeWork {
   return BookingAttendanceOutcomeWorkSchema.parse({
-    ...canonicalScopeFields(parsePersistedCanonicalScope(work)),
+    ...canonicalScopeFields(assertLiveCanonicalScope(work)),
     bookingId: work.bookingId,
     occurrenceId: work.occurrenceId,
     sourceScheduleRevision: work.sourceScheduleRevision,

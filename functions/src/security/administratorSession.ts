@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
 import type { Firestore, Transaction } from 'firebase-admin/firestore';
-import { documentMatchesReadScope, LIVE_CANONICAL_READ_SCOPE } from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain';
 import { info } from 'firebase-functions/logger';
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { requireActiveAccount } from './activeAccount';
@@ -19,8 +19,7 @@ export async function requireLiveAdministrator(
   requireActiveAccount(uid, profile);
   if (
     profile?.role !== 'admin' ||
-    !documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile) ||
-    (!transaction && (await firestore.doc(`test_actors/${uid}`).get()).exists)
+    !isLiveCanonicalRecord(profile)
   ) {
     throw new HttpsError('permission-denied', 'This action is not permitted.');
   }
@@ -119,7 +118,7 @@ export function createRevokeOwnAdministratorSessionsHandler(
       const cutoff = await firestore.runTransaction(async (tx) => {
         const profile = (await tx.get(account)).data();
         requireActiveAccount(uid, profile);
-        if (profile?.role !== 'admin' || !documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile)) {
+        if (profile?.role !== 'admin' || !isLiveCanonicalRecord(profile)) {
           throw new HttpsError('permission-denied', 'This action is not permitted.');
         }
         requireAdministratorAccountSessionPolicy(profile, token);

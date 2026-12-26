@@ -8,7 +8,7 @@ import {
   type ProgressionConfig,
   LIVE_CANONICAL_EXECUTION_SCOPE,
   type Participant,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import type { CanonicalAtomicTransactionSession } from '../transactions/firestoreTransactionExecutor';
 import {
@@ -142,11 +142,9 @@ export async function prepareLevelActivity(
   const recipientPath = accountPath(management.accountId);
   const recipientDoc = await session.tx.get({ path: recipientPath });
   session.plan.planRead({ path: recipientPath, category: 'authorization_check' });
-  const scope = session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE;
   if (
     parseAccount(recipientDoc.data)?.lifecycle.status !== 'active' ||
-    !identityDocumentMatchesReadScope(scope, recipientDoc.data ?? {}) ||
-    (scope.dataScope === 'test' && recipientDoc.data?.dataScope !== 'test')
+    !isLiveCanonicalRecord(recipientDoc.data ?? {})
   )
     return () => undefined;
   const path = `activity_logs/act_level_${next.audit.lastChangedByCommandId}`;
@@ -160,7 +158,7 @@ export async function prepareLevelActivity(
     session.tx.create(
       { path },
       {
-        ...canonicalScopeFields(scope),
+        ...canonicalScopeFields(session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE),
         userId: management.accountId,
         actorId: envelope.context.actor.kind === 'account' ? envelope.context.actor.accountId : '',
         type: next.level > (previous?.level ?? 1) ? 'level_up' : 'level_changed',

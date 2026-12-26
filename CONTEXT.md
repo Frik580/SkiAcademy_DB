@@ -591,7 +591,7 @@ The canonical rewrite's architecture ADRs are accepted:
 10. [ADR-0010: Canonical Test Sessions and Live/Test Data Isolation](docs/adr/0010-canonical-test-sessions-and-live-test-data-isolation.md) — superseded by ADR-0012
 11. [ADR-0012: Separate Production and Staging Environments](docs/adr/0012-separate-production-and-staging-environments.md)
 
-ADR-0007 supersedes the earlier guest rule that an Administrator confirms pending guest requests independently of payment. Compatibility/Cutover and legacy Participant migration are not separate ADRs under the completed canonical rewrite. ADR-0010 is **superseded by ADR-0012**: Test Sessions are being retired, see [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md). Production still holds one TEST session and two Test Actors until step A3.
+ADR-0007 supersedes the earlier guest rule that an Administrator confirms pending guest requests independently of payment. Compatibility/Cutover and legacy Participant migration are not separate ADRs under the completed canonical rewrite. ADR-0010 is **superseded by ADR-0012**: Test Sessions are being retired, see [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md). The TEST data and both Test Actors were deleted from Production on 2026-12-26 (A3).
 
 Explicitly deferred by ADR-0007 and not current supported policy:
 
@@ -702,7 +702,7 @@ Canonical Booking owns lifecycle, not progress/presentation/feedback/reviews dat
 
 ## Canonical Test Sessions (retired by ADR-0012)
 
-**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED`, and the Admin UI has no Testing section (in Production since 2026-12-26; tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). `dataScope: "live"` stays in documents and keys. The rest of this section is history.
+**Test Sessions are being removed.** Production holds real operations only; test work runs in `ski-school-staging` or emulators. The server refuses TEST Accounts and `requestedTestSessionId` with `TEST_SESSIONS_RETIRED`, and the Admin UI has no Testing section (in Production since 2026-12-26; tracked in [CA-ARCH-01](docs/architecture/ca-arch-01-test-sessions-retirement.md)). Since step A5 working code has one LIVE scope: it no longer reads the `test_actors` registry, and TEST or malformed records are only recognised in order to be refused. Rules and indexes keep TEST branches until A6. `dataScope: "live"` stays in documents and keys. The rest of this section is history.
 
 T42 keeps one Firebase project (`ski-school-8f3ca`) and isolates test work with a server-authoritative `dataScope` of `live` or `test`. TEST transactional records also require `testSessionId`. There is no global `TEST_MODE`. Live users continue to create LIVE data while a Test Session is active. Test identity uses persistent dedicated Auth accounts and canonical test Accounts/Participants, not disposable Auth users and not real customers.
 

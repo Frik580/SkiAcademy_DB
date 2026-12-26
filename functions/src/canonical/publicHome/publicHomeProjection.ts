@@ -1,5 +1,5 @@
 import {
-  LIVE_CANONICAL_READ_SCOPE,
+  isLiveCanonicalRecord,
   PUBLIC_HOME_COURSE_LIMIT,
   PUBLIC_HOME_INSTRUCTOR_LIMIT,
   PUBLIC_HOME_PATH,
@@ -28,11 +28,8 @@ import {
   visibleCatalogContent,
   visibleCatalogCourse,
 } from '../readModels/courseCatalogReadModels';
-import {
-  bookingInstructorMatchesCatalogueScope,
-  toBookingInstructorCatalogueItem,
-} from '../readModels/bookingInstructorCatalogueReadModels';
-import { parseIfVisibleInReadScope } from '../readModels/readModelScope';
+import { toBookingInstructorCatalogueItem } from '../readModels/bookingInstructorCatalogueReadModels';
+import { parseIfLive } from '../readModels/readModelScope';
 import { parseInstructorRatingSummary } from '../reviews/instructorReviewStore';
 import {
   PUBLIC_HOME_DETAILS_LIMIT_BYTES,
@@ -227,7 +224,6 @@ function projectInstructor(
  * locks, so canonical commands are never blocked by a rebuild.
  */
 export async function buildPublicHomeCandidate(firestore: Firestore): Promise<PublicHomeCandidate> {
-  const scope = LIVE_CANONICAL_READ_SCOPE;
   return firestore.runTransaction(
     async (tx) => {
       const excluded: { path: string; reason: PublicHomeExclusion }[] = [];
@@ -243,14 +239,14 @@ export async function buildPublicHomeCandidate(firestore: Firestore): Promise<Pu
           : undefined;
 
       const visibleCourses = courseDocs.docs.flatMap((doc) => {
-        const course = visibleCatalogCourse(doc, scope);
+        const course = visibleCatalogCourse(doc);
         if (!course) excluded.push({ path: doc.ref.path, reason: 'not_public' });
         return course ? [course] : [];
       });
       const visibleInstructors = instructorDocs.docs.flatMap((doc) => {
         const data = doc.data();
         const item =
-          doc.id !== 'school_global_stats' && bookingInstructorMatchesCatalogueScope(scope, data)
+          doc.id !== 'school_global_stats' && isLiveCanonicalRecord(data)
             ? toBookingInstructorCatalogueItem(doc.id, data)
             : undefined;
         if (!item) excluded.push({ path: doc.ref.path, reason: 'not_public' });
@@ -263,7 +259,7 @@ export async function buildPublicHomeCandidate(firestore: Firestore): Promise<Pu
         ),
       ]);
       const withContent = visibleCourses.flatMap((course, index) => {
-        const content = visibleCatalogContent(contentDocs[index]?.data(), course.courseId, scope);
+        const content = visibleCatalogContent(contentDocs[index]?.data(), course.courseId);
         if (!content) {
           excluded.push({ path: `courses/${course.courseId}`, reason: 'no_public_content' });
         }
@@ -284,7 +280,7 @@ export async function buildPublicHomeCandidate(firestore: Firestore): Promise<Pu
       let maxDetailsBytes = 0;
       withContent.forEach(({ course, content }, index) => {
         const path = `courses/${course.courseId}`;
-        const days = operationalCatalogDays(course, dayDocs[index]!.docs, scope);
+        const days = operationalCatalogDays(course, dayDocs[index]!.docs);
         if (!days?.length) {
           excluded.push({ path, reason: 'incomplete_schedule' });
           return;
@@ -311,11 +307,7 @@ export async function buildPublicHomeCandidate(firestore: Firestore): Promise<Pu
 
       const instructors = visibleInstructors.flatMap((item, index) => {
         const path = `instructors/${item.instructorId}`;
-        const rating = parseIfVisibleInReadScope(
-          ratingDocs[index]?.data(),
-          parseInstructorRatingSummary,
-          scope
-        );
+        const rating = parseIfLive(ratingDocs[index]?.data(), parseInstructorRatingSummary);
         const projected = projectInstructor(
           item,
           rating?.instructorId === item.instructorId ? rating : undefined

@@ -18,7 +18,6 @@ export function isCanonicalAccountReadyForReads(
   return (
     raw.accountId === authenticatedUid &&
     (raw.dataScope === 'live' ||
-      raw.dataScope === 'test' ||
       // Rules and canonical readers treat an unscoped Account as LIVE.
       (!('dataScope' in raw) && !('testSessionId' in raw))) &&
     lifecycle !== null &&

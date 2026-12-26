@@ -59,7 +59,7 @@ export const useBookingsSync = (publicHomeOwnsCatalogue = false) => {
   }, [firebaseUser?.uid, userProfile?.instructorId, userProfile?.role]);
 
   // Guest booking keeps the LIVE-compatible scoped subscription. Authenticated booking
-  // uses the scoped catalogue callable so a TestActor is not stuck on that filter.
+  // uses the catalogue callable.
   // The instructor workspace still reads only its own linked profile.
   useEffect(() => {
     if (authLoading) return;

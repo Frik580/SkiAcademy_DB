@@ -12,13 +12,11 @@ import {
   resolveInstructorCourseAssignmentProjection,
   type InstructorCourseAssignmentReadModel,
   type InstructorCourseAssignmentReadModelCursor,
-  type InstructorCourseAssignmentReadModelCursorReadScope,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
   type InstructorId,
   type CourseId,
   type QueryInstructorCourseAssignmentReadModelsInput,
   type QueryInstructorCourseAssignmentReadModelsResult,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import {
   FieldPath,
@@ -37,7 +35,10 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope, queryDocsMatchingReadScope } from './readModelScope';
+import {
+  parseIfLive,
+  liveDocs,
+} from './readModelScope';
 
 type AssignmentSortKey = Readonly<{ title: string; courseId: CourseId }>;
 
@@ -46,35 +47,12 @@ type StreamCandidate = Readonly<{
   sortKey: AssignmentSortKey;
 }>;
 
-function readScopeToCursorScope(
-  readScope: CanonicalReadScope
-): InstructorCourseAssignmentReadModelCursorReadScope {
-  if (readScope.dataScope === 'test') {
-    return { dataScope: 'test', testSessionId: readScope.testSessionId };
-  }
-  return { dataScope: 'live' };
-}
-
-function cursorScopeMatchesReadScope(
-  cursorScope: InstructorCourseAssignmentReadModelCursorReadScope,
-  readScope: CanonicalReadScope
-): boolean {
-  if (cursorScope.dataScope !== readScope.dataScope) {
-    return false;
-  }
-  if (cursorScope.dataScope === 'test') {
-    return readScope.dataScope === 'test' && cursorScope.testSessionId === readScope.testSessionId;
-  }
-  return readScope.dataScope === 'live';
-}
-
 function createInitialDiscoveryCursor(
-  instructorId: InstructorId,
-  readScope: CanonicalReadScope
+  instructorId: InstructorId
 ): InstructorCourseAssignmentReadModelCursor {
   return {
     instructorId,
-    readScope: readScopeToCursorScope(readScope),
+    readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
     roster: { exhausted: false },
     days: { exhausted: false },
   };
@@ -94,8 +72,7 @@ async function buildInstructorCourseAssignmentReadModel(
   firestore: Firestore,
   instructorId: InstructorId,
   courseId: CourseId,
-  readContext: ReadModelRequestContext,
-  readScope: CanonicalReadScope
+  readContext: ReadModelRequestContext
 ): Promise<InstructorCourseAssignmentReadModel | undefined> {
   const courseSnap = await readContext.course(courseId);
   if (
@@ -109,10 +86,7 @@ async function buildInstructorCourseAssignmentReadModel(
   }
 
   const courseDays = parseCourseDays(
-    queryDocsMatchingReadScope(
-      (await firestore.collection(courseDaysCollectionPath(course.courseId)).get()).docs,
-      readScope
-    ).map((doc) => ({
+    liveDocs((await firestore.collection(courseDaysCollectionPath(course.courseId)).get()).docs).map((doc) => ({
       data: doc.data() as Record<string, unknown>,
     }))
   );
@@ -190,7 +164,6 @@ class RosterDiscoveryStream {
   constructor(
     private readonly firestore: Firestore,
     private readonly instructorId: InstructorId,
-    private readonly readScope: CanonicalReadScope,
     private committed: InstructorCourseAssignmentReadModelCursor['roster']
   ) {}
 
@@ -252,7 +225,7 @@ class RosterDiscoveryStream {
         this.committed = boundary;
         continue;
       }
-      const course = parseIfVisibleInReadScope(document.data(), parseCourse, this.readScope);
+      const course = parseIfLive(document.data(), parseCourse);
       if (!course || course.lifecycle !== 'active') {
         this.committed = boundary;
         continue;
@@ -275,7 +248,6 @@ class DayDiscoveryStream {
   constructor(
     private readonly firestore: Firestore,
     private readonly instructorId: InstructorId,
-    private readonly readScope: CanonicalReadScope,
     private readonly readContext: ReadModelRequestContext,
     private committed: InstructorCourseAssignmentReadModelCursor['days']
   ) {}
@@ -348,11 +320,7 @@ class DayDiscoveryStream {
         this.committed = { exhausted: true };
         return undefined;
       }
-      const courseDay = parseIfVisibleInReadScope(
-        document.data() as Record<string, unknown>,
-        parseCourseDay,
-        this.readScope
-      );
+      const courseDay = parseIfLive(document.data() as Record<string, unknown>, parseCourseDay);
       if (!courseDay || this.seenCourseIds.has(courseDay.courseId)) {
         this.committed = boundary;
         continue;
@@ -442,7 +410,6 @@ export async function queryInstructorCourseAssignmentReadModels(
   options: {
     readonly instructorId?: InstructorId;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryInstructorCourseAssignmentReadModelsResult> {
   const instructorId = options.instructorId;
@@ -453,22 +420,17 @@ export async function queryInstructorCourseAssignmentReadModels(
       hasMore: false,
     });
   }
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
 
   const pageSize = Math.min(
     input.pageSize ?? INSTRUCTOR_COURSE_ASSIGNMENT_READ_MODEL_PAGE_SIZE_DEFAULT,
     INSTRUCTOR_COURSE_ASSIGNMENT_READ_MODEL_PAGE_SIZE_MAX
   );
 
-  let discoveryCursor = createInitialDiscoveryCursor(instructorId, readScope);
+  let discoveryCursor = createInitialDiscoveryCursor(instructorId);
   if (input.cursor) {
     const decoded = decodeInstructorCourseAssignmentReadModelCursor(input.cursor);
-    if (
-      !decoded ||
-      decoded.instructorId !== instructorId ||
-      !cursorScopeMatchesReadScope(decoded.readScope, readScope)
-    ) {
+    if (!decoded || decoded.instructorId !== instructorId) {
       throw new Error('invalid_cursor');
     }
     discoveryCursor = decoded;
@@ -477,13 +439,11 @@ export async function queryInstructorCourseAssignmentReadModels(
   const rosterStream = new RosterDiscoveryStream(
     firestore,
     instructorId,
-    readScope,
     discoveryCursor.roster
   );
   const dayStream = new DayDiscoveryStream(
     firestore,
     instructorId,
-    readScope,
     readContext,
     discoveryCursor.days
   );
@@ -509,8 +469,7 @@ export async function queryInstructorCourseAssignmentReadModels(
       firestore,
       instructorId,
       candidate.sortKey.courseId,
-      readContext,
-      readScope
+      readContext
     );
     if (item) {
       processedCourseIds.add(candidate.sortKey.courseId);
@@ -526,7 +485,7 @@ export async function queryInstructorCourseAssignmentReadModels(
 
   const nextCursorState: InstructorCourseAssignmentReadModelCursor = {
     instructorId,
-    readScope: readScopeToCursorScope(readScope),
+    readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
     roster: rosterStream.snapshotState(),
     days: dayStream.snapshotState(),
     ...(lastEmitted ? { lastEmitted } : {}),
@@ -551,8 +510,7 @@ export async function queryInstructorCourseAssignmentReadModels(
 /** @deprecated Use paginated queryInstructorCourseAssignmentReadModels instead. */
 export async function discoverInstructorAssignedCourseIds(
   firestore: Firestore,
-  instructorId: InstructorId,
-  readScope: CanonicalReadScope = LIVE_CANONICAL_READ_SCOPE
+  instructorId: InstructorId
 ): Promise<Set<CourseId>> {
   const courseIds = new Set<CourseId>();
   let cursor: string | undefined;
@@ -564,7 +522,7 @@ export async function discoverInstructorAssignedCourseIds(
         pageSize: INSTRUCTOR_COURSE_ASSIGNMENT_READ_MODEL_PAGE_SIZE_MAX,
         ...(cursor ? { cursor } : {}),
       },
-      { instructorId, readScope }
+      { instructorId }
     );
     for (const item of page.items) {
       courseIds.add(item.courseId);

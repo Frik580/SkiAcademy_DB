@@ -18,7 +18,6 @@ const SECURITY_DENIAL_CODES = new Set([
   'blocked_relationship',
   'cross_scope_forbidden',
   'ADMIN_TOTP_REQUIRED',
-  'TEST_ACTOR_REQUEST_FORBIDDEN',
   'TEST_SESSIONS_RETIRED',
 ]);
 let windowMinute = -1;

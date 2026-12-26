@@ -1,4 +1,3 @@
-import { ProtectedImage } from '../../media/ProtectedImage';
 import {
   INSTRUCTOR_SPOKEN_LANGUAGE_CODES,
   normalizeInstructorSpokenLanguage,
@@ -225,7 +224,7 @@ export function AdminInstructorProfileEditor({
           </label>
         ) : null}
         {draft.avatarUrl ? (
-          <ProtectedImage src={draft.avatarUrl} alt="" className="mt-2 h-16 w-16 object-cover" />
+          <img src={draft.avatarUrl} alt="" className="mt-2 h-16 w-16 object-cover" />
         ) : null}
       </div>
       <div className="flex gap-2">

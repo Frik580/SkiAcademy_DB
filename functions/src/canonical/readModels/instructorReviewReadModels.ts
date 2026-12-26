@@ -18,9 +18,7 @@ import {
   type InstructorReviewReadModel,
   type QueryInstructorReviewReadModelsInput,
   type QueryInstructorReviewReadModelsResult,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import { FieldPath, type Firestore, type Query } from 'firebase-admin/firestore';
 import { attendancePath, parseAttendance } from '../bookings/attendanceStore';
@@ -35,7 +33,9 @@ import {
   canAccountViewLessonBookingService,
 } from './lessonBookingReadModels';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import {
+  parseIfLive,
+} from './readModelScope';
 import type { ReadModelRequestContext } from './readModelRequestContext';
 
 export class InvalidInstructorReviewReadCursorError extends Error {
@@ -58,10 +58,9 @@ export class InvalidInstructorReviewDocumentError extends Error {
  */
 function parseVisibleInstructorReview(
   persisted: unknown,
-  readScope: CanonicalReadScope,
   reviewId: string
 ): InstructorReview | undefined {
-  if (!documentMatchesReadScope(readScope, persisted)) return undefined;
+  if (!isLiveCanonicalRecord(persisted)) return undefined;
   const review = parseInstructorReview(persisted as Record<string, unknown> | undefined);
   if (!review) throw new InvalidInstructorReviewDocumentError(reviewId);
   return review;
@@ -114,29 +113,22 @@ function toReviewReadModel(
 
 async function instructorCatalogIsActive(
   firestore: Firestore,
-  instructorId: ReturnType<typeof InstructorIdSchema.parse>,
-  readScope: CanonicalReadScope
+  instructorId: ReturnType<typeof InstructorIdSchema.parse>
 ): Promise<boolean> {
   const snapshot = await firestore.doc(instructorCatalogPath(instructorId)).get();
   return Boolean(
-    parseIfVisibleInReadScope(
-      snapshot.data(),
-      (data) => parseInstructorCatalog(instructorId, data),
-      readScope,
-      'identity'
-    )
+    parseIfLive(snapshot.data(), (data) => parseInstructorCatalog(instructorId, data))
   );
 }
 
 async function publicSummaries(
   firestore: Firestore,
-  instructorIds: readonly ReturnType<typeof InstructorIdSchema.parse>[],
-  readScope: CanonicalReadScope
+  instructorIds: readonly ReturnType<typeof InstructorIdSchema.parse>[]
 ): Promise<QueryInstructorReviewReadModelsResult> {
   const catalogStates = await Promise.all(
     instructorIds.map(async (instructorId) => ({
       instructorId,
-      active: await instructorCatalogIsActive(firestore, instructorId, readScope),
+      active: await instructorCatalogIsActive(firestore, instructorId),
     }))
   );
   const activeIds = catalogStates
@@ -149,11 +141,7 @@ async function publicSummaries(
   );
   const summaries = snapshots
     .map((document) =>
-      parseIfVisibleInReadScope(
-        document.data(),
-        (data) => toSummaryReadModel(document.id, data),
-        readScope
-      )
+      parseIfLive(document.data(), (data) => toSummaryReadModel(document.id, data))
     )
     .filter((summary): summary is InstructorRatingSummaryReadModel => summary !== undefined);
   return QueryInstructorReviewReadModelsResultSchema.parse({
@@ -164,10 +152,9 @@ async function publicSummaries(
 
 async function instructorReviews(
   firestore: Firestore,
-  input: Extract<QueryInstructorReviewReadModelsInput, { scope: 'instructor_reviews' }>,
-  readScope: CanonicalReadScope
+  input: Extract<QueryInstructorReviewReadModelsInput, { scope: 'instructor_reviews' }>
 ): Promise<QueryInstructorReviewReadModelsResult> {
-  if (!(await instructorCatalogIsActive(firestore, input.instructorId, readScope))) {
+  if (!(await instructorCatalogIsActive(firestore, input.instructorId))) {
     return QueryInstructorReviewReadModelsResultSchema.parse({
       scope: 'instructor_reviews',
       summary: zeroSummary(input.instructorId),
@@ -192,7 +179,7 @@ async function instructorReviews(
   const snapshot = await query.limit(pageSize + 1).get();
   const pageDocuments = snapshot.docs.slice(0, pageSize);
   const reviews = pageDocuments.flatMap((document) => {
-    const review = parseVisibleInstructorReview(document.data(), readScope, document.id);
+    const review = parseVisibleInstructorReview(document.data(), document.id);
     if (!review) return [];
     if (review.reviewId !== document.id || review.instructorId !== input.instructorId) {
       throw new InvalidInstructorReviewDocumentError(document.id);
@@ -207,11 +194,7 @@ async function instructorReviews(
     .doc(input.instructorId)
     .get();
   const summary =
-    parseIfVisibleInReadScope(
-      summarySnapshot.data(),
-      (data) => toSummaryReadModel(input.instructorId, data),
-      readScope
-    ) ?? zeroSummary(input.instructorId);
+    parseIfLive(summarySnapshot.data(), (data) => toSummaryReadModel(input.instructorId, data)) ?? zeroSummary(input.instructorId);
 
   return QueryInstructorReviewReadModelsResultSchema.parse({
     scope: 'instructor_reviews',
@@ -234,8 +217,7 @@ async function accountReviews(
   firestore: Firestore,
   accountId: AccountId,
   bookingIds: readonly BookingId[],
-  readContext: ReadModelRequestContext,
-  readScope: CanonicalReadScope
+  readContext: ReadModelRequestContext
 ): Promise<QueryInstructorReviewReadModelsResult> {
   const authContext = await loadLessonBookingReadAuthorizationContext(
     firestore,
@@ -271,7 +253,6 @@ async function accountReviews(
         const reviewSnapshot = await firestore.doc(instructorReviewPath(reviewId)).get();
         const candidate = parseVisibleInstructorReview(
           reviewSnapshot.data(),
-          readScope,
           reviewId
         );
         if (candidate?.managingAccountId === accountId) {
@@ -298,11 +279,7 @@ async function accountReviews(
           : [];
       const present = attendanceSnapshots.some((snapshot, index) => {
         const participantId = booking.occurrence.serviceParty.participantIds[index];
-        const attendance = parseIfVisibleInReadScope(
-          snapshot.data(),
-          parseAttendance,
-          readScope
-        );
+        const attendance = parseIfLive(snapshot.data(), parseAttendance);
         return (
           participantId !== undefined &&
           attendance?.attendanceId === snapshot.id &&
@@ -337,18 +314,16 @@ export async function queryInstructorReviewReadModels(
   options: {
     readonly accountId?: AccountId;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryInstructorReviewReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   if (input.scope === 'public_summaries') {
-    return publicSummaries(firestore, input.instructorIds, readScope);
+    return publicSummaries(firestore, input.instructorIds);
   }
-  if (input.scope === 'instructor_reviews') return instructorReviews(firestore, input, readScope);
+  if (input.scope === 'instructor_reviews') return instructorReviews(firestore, input);
   const accountId = options.accountId ? AccountIdSchema.parse(options.accountId) : undefined;
   if (!accountId) {
     throw new Error('accountId is required for account review read models');
   }
-  return accountReviews(firestore, accountId, input.bookingIds, readContext, readScope);
+  return accountReviews(firestore, accountId, input.bookingIds, readContext);
 }

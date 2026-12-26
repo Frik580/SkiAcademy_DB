@@ -33,17 +33,8 @@ export async function resolveCallableAdministratorActor(
   if (!isAdministratorProfile(profile)) {
     throw new HttpsError('permission-denied', 'This action is not permitted.');
   }
-  if (liveToken !== undefined && readContext.readScope.dataScope === 'live') {
+  if (liveToken !== undefined) {
     requireAdministratorAccountSessionPolicy(profileData, liveToken ?? undefined);
-  }
-  // LIVE administrative surfaces must not ignore a registered TEST identity.
-  if (
-    readContext.readScope.dataScope === 'live' &&
-    (await firestore.collection('test_actors').doc(accountId.data).get()).exists
-  ) {
-    throw new HttpsError('permission-denied', 'TEST actors cannot enter LIVE administration.', {
-      code: 'TEST_ACTOR_REQUEST_FORBIDDEN',
-    });
   }
 
   return {

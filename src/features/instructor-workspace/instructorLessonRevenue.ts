@@ -34,7 +34,7 @@ function accessFailure(error: unknown): InstructorRevenueRead {
     case 'unauthenticated':
     case 'functions/permission-denied':
     case 'functions/unauthenticated':
-    case 'functions/failed-precondition': // The server-resolved test session is unavailable.
+    case 'functions/failed-precondition':
       return { status: 'denied' };
     default:
       return { status: 'error' };
@@ -87,15 +87,11 @@ function subscribeToProjection(
 export function observeInstructorLessonRevenue({
   key,
   instructorId,
-  dataScope,
-  testSessionId,
   isCurrent,
   onState,
 }: {
   key: string;
   instructorId: string;
-  dataScope: 'live' | 'test';
-  testSessionId?: string;
   isCurrent: () => boolean;
   onState: (state: InstructorRevenueRead) => void;
 }) {
@@ -133,15 +129,9 @@ export function observeInstructorLessonRevenue({
     if (!current() || generation !== requestGeneration) return;
     const [collection, scope, instructors, resolvedId, extra] =
       typeof paths?.summaryPath === 'string' ? paths.summaryPath.split('/') : [];
-    const matchingScope =
-      dataScope === 'live'
-        ? scope === 'live' && testSessionId === undefined
-        : testSessionId === undefined
-          ? scope?.startsWith('test_')
-          : scope === `test_${testSessionId}`;
     if (
       collection !== 'instructor_lesson_revenue' ||
-      !matchingScope ||
+      scope !== 'live' ||
       instructors !== 'instructors' ||
       resolvedId !== instructorId ||
       extra !== undefined ||

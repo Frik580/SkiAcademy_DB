@@ -16,9 +16,8 @@ import {
 } from './resolveCallableInstructorId';
 import { parseAccount } from '../participantAccess/participantAccessStore';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryParticipantLessonFeedbackReadModelsHandler(
   firestore: Firestore,
@@ -29,7 +28,7 @@ export function createQueryParticipantLessonFeedbackReadModelsHandler(
   ): Promise<QueryParticipantLessonFeedbackReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedParticipantLessonFeedbackReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryParticipantLessonFeedbackReadModelsInputSchema,
       raw
     );
@@ -46,16 +45,8 @@ export function createQueryParticipantLessonFeedbackReadModelsHandler(
     }
 
     try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      await requireLiveAccount(firestore, accountId);
+      const readContext = createReadModelRequestContext(firestore);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor_lesson') {
@@ -71,14 +62,13 @@ export function createQueryParticipantLessonFeedbackReadModelsHandler(
         accountId,
         instructorId,
         readContext,
-        readScope,
         cursorSecret: input.scope === 'managed_recommendations' ? cursorSecret?.() : undefined,
       });
     } catch (error) {
       if (error instanceof ParticipantLessonFeedbackReadDeniedError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

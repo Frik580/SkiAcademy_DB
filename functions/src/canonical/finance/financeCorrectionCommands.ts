@@ -1003,9 +1003,6 @@ export async function reconcileGuestConfirmationLifecycleMismatchAfterCommand(in
   >[0]['executor'];
   readonly eventLoader?: MonetaryEventLoader;
 }): Promise<GuestConfirmationLifecycleMismatchReconciliationOutcome> {
-  // Guest confirmation is LIVE-only, including the preliminary payment read.
-  if (input.environment.scope?.dataScope === 'test') return 'aligned';
-
   const mismatch = await input.executor.runAtomic({
     correlationId: input.correlationId,
     run: async (session) => {
@@ -1074,11 +1071,7 @@ export async function reconcileGuestConfirmationLifecycleMismatchAfterCommand(in
     },
     intent: { operation: 'reconcile_payment', paymentId: input.paymentId },
   };
-  const policyError = getCommandPolicyError(
-    reconciliationEnvelope,
-    input.environment.scope,
-    'server'
-  );
+  const policyError = getCommandPolicyError(reconciliationEnvelope, 'server');
   if (policyError) throw policyError;
 
   const runReconciliation = () =>

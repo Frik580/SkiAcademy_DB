@@ -2,8 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   CorrelationIdSchema,
   LIVE_CANONICAL_EXECUTION_SCOPE,
-  TestSessionIdSchema,
-  testCanonicalExecutionScope,
   timestampFromDate,
   type AdminIssue,
   type AdminIssueInboxRevisionReason,
@@ -23,9 +21,6 @@ import { scopeCanonicalTransactionSession } from '../transactions/scopedCanonica
 
 const correlationId = CorrelationIdSchema.parse('correlation_admin_issue_inbox_revision_01');
 const now = timestampFromDate(new Date('2026-01-16T10:00:00.000Z'));
-const testScope = testCanonicalExecutionScope(
-  TestSessionIdSchema.parse('test_session_admin_issue_inbox_01')
-);
 
 function issueStub(input: {
   readonly issueId: string;
@@ -143,56 +138,6 @@ describe('admin issue inbox revision bump', () => {
       );
       expect(result?.inboxRevision).toBe(5);
       expect(executor.snapshot().docs.get(adminIssueInboxRevisionPath())?.data.revision).toBe(5);
-    }
-  );
-
-  it.each(['created', 'resolved', 'reopened'] as const)(
-    'TEST scope %s does not bump live admin_issue_inbox',
-    async (reason: AdminIssueInboxRevisionReason) => {
-      const { result, executor } = await runWithScope(
-        testScope,
-        { revision: 7, updatedAt: now },
-        async (session) => {
-          await planAdminIssueInboxRevisionBump(session, reason);
-          await session.transitionToWrites();
-          return commitAdminIssueInboxRevisionBump(session, now);
-        }
-      );
-      expect(result).toBeUndefined();
-      expect(executor.snapshot().docs.get(adminIssueInboxRevisionPath())?.data.revision).toBe(7);
-    }
-  );
-
-  it.each([
-    ['created', undefined, 'open'],
-    ['resolved', 'open', 'resolved'],
-    ['reopened', 'resolved', 'open'],
-  ] as const)(
-    'TEST lifecycle %s does not schedule or commit live inbox bump',
-    async (_reason, previousStatus, nextStatus) => {
-      const { result, executor } = await runWithScope(
-        testScope,
-        { revision: 9, updatedAt: now },
-        async (session) => {
-          await planAdminIssueLifecycleMutation(session, {
-            previous:
-              previousStatus === undefined
-                ? undefined
-                : issueStub({ issueId: 'issue_test_inbox_01', status: previousStatus }),
-            issue: issueStub({
-              issueId: 'issue_test_inbox_01',
-              status: nextStatus,
-              revision: 2,
-            }),
-            mutationKind: previousStatus === undefined ? 'create' : 'update',
-            documentPath: 'admin_issues/issue_test_inbox_01',
-          });
-          await session.transitionToWrites();
-          return commitAdminIssueInboxRevisionBump(session, now);
-        }
-      );
-      expect(result).toBeUndefined();
-      expect(executor.snapshot().docs.get(adminIssueInboxRevisionPath())?.data.revision).toBe(9);
     }
   );
 });

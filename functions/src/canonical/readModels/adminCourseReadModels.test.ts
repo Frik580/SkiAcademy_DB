@@ -12,13 +12,10 @@ import {
   CourseSchema,
   InstructorIdSchema,
   PaymentIdSchema,
-  TestSessionIdSchema,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { canonicalCourseDeliveryFixtures } from '@ski-academy/shared-domain/testing';
 import { createQueryAdminCourseReadModelsHandler } from './queryAdminCourseReadModelsCallable';
-import { queryAdminCourseReadModels } from './adminCourseReadModels';
 
 const adminId = AccountIdSchema.parse('account_admin_course_read_01');
 const userId = AccountIdSchema.parse('account_user_course_read_01');
@@ -415,7 +412,7 @@ describe('Admin Course read-model callable', () => {
       });
       data[`course_enrollments/${enrollmentId}`] = enrollment as unknown as Record<string, unknown>;
     }
-    const testSessionId = TestSessionIdSchema.parse('test_admin_count_hidden_session_01');
+    const testSessionId = 'test_admin_count_hidden_session_01';
     data['course_enrollments/course_enrollment_admin_count_hidden_test_active'] = {
       courseId,
       dataScope: 'test',
@@ -444,48 +441,6 @@ describe('Admin Course read-model callable', () => {
     expect(reads).not.toContain('course_enrollments:query');
     expect(reads.filter((read) => read === 'course_enrollments:count')).toHaveLength(4);
     expect(reads.filter((read) => read === 'attendance:count')).toHaveLength(2);
-  });
-
-  it('keeps aggregate counts inside the requested Test Session scope', async () => {
-    const data = seed();
-    const testSessionId = TestSessionIdSchema.parse('test_admin_course_count_scope_01');
-    const otherSessionId = TestSessionIdSchema.parse('test_admin_course_count_scope_02');
-    data[`courses/${courseId}`] = {
-      ...data[`courses/${courseId}`],
-      dataScope: 'test',
-      testSessionId,
-    };
-    data[`courses/${courseId}/days/${dayId}`] = {
-      ...data[`courses/${courseId}/days/${dayId}`],
-      dataScope: 'test',
-      testSessionId,
-    };
-    const records = [
-      { id: 'enrollment_scope_active', scope: testSessionId, status: 'confirmed' },
-      { id: 'enrollment_scope_history', scope: testSessionId, status: 'cancelled' },
-      { id: 'enrollment_scope_other', scope: otherSessionId, status: 'confirmed' },
-      { id: 'enrollment_scope_live', scope: undefined, status: 'confirmed' },
-    ];
-    for (const record of records) {
-      data[`course_enrollments/${record.id}`] = {
-        courseId,
-        lifecycle: { status: record.status },
-        ...(record.scope
-          ? { dataScope: 'test', testSessionId: record.scope }
-          : { dataScope: 'live' }),
-      };
-    }
-
-    const result = await queryAdminCourseReadModels(
-      fakeFirestore(data),
-      { kind: 'administrator', accountId: adminId },
-      { scope: 'admin_course_detail', courseId },
-      { readScope: testCanonicalReadScope(testSessionId) }
-    );
-
-    expect(result.scope).toBe('admin_course_detail');
-    if (result.scope !== 'admin_course_detail') return;
-    expect(result.item).toMatchObject({ activeEnrollmentCount: 1, totalEnrollmentCount: 2 });
   });
 
   it('keeps the list projection free of detail-grade joins', async () => {

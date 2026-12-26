@@ -6,7 +6,6 @@ import {
   BookingIdSchema,
   BookingSchema,
   CorrelationIdSchema,
-  CommandIdSchema,
   CourseDayIdSchema,
   CourseDaySchema,
   CourseIdSchema,
@@ -15,13 +14,10 @@ import {
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
   ParticipantSchema,
-  TestActorAssignmentSchema,
-  TestActorSchema,
   TestSessionIdSchema,
   accountCommandActor,
   participantManagementIdFromGuestLink,
   paymentIdFromBookingId,
-  testCanonicalExecutionScope,
   timestampFromDate,
   type CanonicalExecutionScope,
   type CommandEnvelope,
@@ -74,38 +70,6 @@ function seedAccount(accountId: typeof adminAccountId, extras: Record<string, un
     displayName: 'Seed',
     role: 'admin',
     ...extras,
-  };
-}
-
-function persistentTestParentDocs(
-  accountId: typeof targetAccountId,
-  activeTestSessionId: typeof instructorTestSessionId
-) {
-  const actorCommandId = CommandIdSchema.parse('command_identity_admin_test_actor');
-  const actorAudit = {
-    createdByCommandId: actorCommandId,
-    lastChangedByCommandId: actorCommandId,
-    correlationId,
-  };
-  return {
-    [`test_actors/${accountId}`]: TestActorSchema.parse({
-      accountId,
-      participantIds: [participantId],
-      kind: 'test_parent',
-      allowed: true,
-      dataScope: 'test',
-      revision: 1,
-      createdAt: decidedAt,
-      updatedAt: decidedAt,
-      audit: actorAudit,
-    }),
-    [`test_actor_assignments/${accountId}`]: TestActorAssignmentSchema.parse({
-      accountId,
-      activeTestSessionId,
-      revision: 1,
-      updatedAt: decidedAt,
-      audit: actorAudit,
-    }),
   };
 }
 
@@ -1261,7 +1225,7 @@ describe('canonical identity administration commands', () => {
     });
   });
 
-  it('refuses to link a persistent TestActor Account to a LIVE Instructor', async () => {
+  it('refuses to link a restored TEST Account to a LIVE Instructor', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor({
       [`users/${adminAccountId}`]: seedAccount(adminAccountId, { systemRole: 'owner' }),
       [`users/${targetAccountId}`]: seedAccount(targetAccountId, { role: 'user', dataScope: 'test' }),
@@ -1273,7 +1237,6 @@ describe('canonical identity administration commands', () => {
         revision: 1,
         dataScope: 'live',
       },
-      ...persistentTestParentDocs(targetAccountId, instructorTestSessionId),
     });
     const result = await run(executor, {
       kind: 'link_account_instructor_catalog',
@@ -1318,81 +1281,6 @@ describe('canonical identity administration commands', () => {
     expect(result).toMatchObject({
       status: 'error',
       error: { code: 'cross_scope_forbidden', details: { reason: 'conflict' } },
-    });
-    expect(executor.snapshot().docs.get(`users/${targetAccountId}`)?.data?.instructorId).toBeUndefined();
-    expect(executor.snapshot().docs.get(`instructors/${instructorId}`)?.data?.linkedAccountId).toBeUndefined();
-  });
-
-  it('keeps a same-session TEST Account and Instructor link unsupported without writes', async () => {
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${adminAccountId}`]: seedAccount(adminAccountId, { systemRole: 'owner' }),
-      [`users/${targetAccountId}`]: seedAccount(targetAccountId, {
-        role: 'user',
-        dataScope: 'test',
-        testSessionId: instructorTestSessionId,
-      }),
-      [`instructors/${instructorId}`]: {
-        instructorId,
-        name: 'Session Coach',
-        pricePerHourKZT: 15_000,
-        isAvailable: true,
-        revision: 1,
-        dataScope: 'test',
-        testSessionId: instructorTestSessionId,
-      },
-    });
-    const result = await createProductionCanonicalCommands(
-      environment(testCanonicalExecutionScope(instructorTestSessionId)),
-      executor
-    ).execute({
-      kind: 'link_account_instructor_catalog',
-      context: adminContext('link-test-same-session'),
-      intent: {
-        accountId: targetAccountId,
-        instructorId,
-        reasonExplanation: 'TEST identity linking remains deferred',
-      },
-    });
-
-    expect(result).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden', details: { reason: 'unsupported' } },
-    });
-    expect(executor.snapshot().docs.get(`users/${targetAccountId}`)?.data?.instructorId).toBeUndefined();
-    expect(executor.snapshot().docs.get(`instructors/${instructorId}`)?.data?.linkedAccountId).toBeUndefined();
-  });
-
-  it('keeps a persistent TestActor Account unchanged when TEST defers instructor linking', async () => {
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${adminAccountId}`]: seedAccount(adminAccountId, { systemRole: 'owner' }),
-      [`users/${targetAccountId}`]: seedAccount(targetAccountId, { role: 'user', dataScope: 'test' }),
-      [`instructors/${instructorId}`]: {
-        instructorId,
-        name: 'Session Coach',
-        pricePerHourKZT: 15_000,
-        isAvailable: true,
-        revision: 1,
-        dataScope: 'test',
-        testSessionId: instructorTestSessionId,
-      },
-      ...persistentTestParentDocs(targetAccountId, instructorTestSessionId),
-    });
-    const result = await createProductionCanonicalCommands(
-      environment(testCanonicalExecutionScope(instructorTestSessionId)),
-      executor
-    ).execute({
-      kind: 'link_account_instructor_catalog',
-      context: adminContext('link-persistent-test-actor'),
-      intent: {
-        accountId: targetAccountId,
-        instructorId,
-        reasonExplanation: 'Persistent TestActor identity is not session-bound link state',
-      },
-    });
-
-    expect(result).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden', details: { reason: 'unsupported' } },
     });
     expect(executor.snapshot().docs.get(`users/${targetAccountId}`)?.data?.instructorId).toBeUndefined();
     expect(executor.snapshot().docs.get(`instructors/${instructorId}`)?.data?.linkedAccountId).toBeUndefined();

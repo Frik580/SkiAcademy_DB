@@ -13,8 +13,7 @@ import {
   type BookingId,
   type ParticipantId,
   type CanonicalExecutionScope,
-  parsePersistedCanonicalScope,
-  assertSameCanonicalScope,
+  assertLiveCanonicalScope,
   normalizeFirestoreDocument,
   parseCommandIdempotencyRecord,
 } from '@ski-academy/shared-domain';
@@ -124,8 +123,8 @@ export function bookingWriteRequiresAttendanceOutcomeWorkReconciliation(input: {
   }
 
   try {
-    const beforeScope = parsePersistedCanonicalScope(before);
-    assertSameCanonicalScope(beforeScope, after);
+    assertLiveCanonicalScope(before);
+    assertLiveCanonicalScope(after);
   } catch {
     return true;
   }
@@ -168,7 +167,8 @@ async function missingFrozenAttendanceParticipantIdsForWork(
       snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined
     );
     if (attendance) {
-      assertSameCanonicalScope(parsePersistedCanonicalScope(booking), attendance);
+      assertLiveCanonicalScope(booking);
+      assertLiveCanonicalScope(attendance);
       if (
         attendance.subject.subjectKind !== 'booking' ||
         attendance.subject.bookingId !== booking.bookingId ||
@@ -205,7 +205,7 @@ async function chooseInitialWork(
   nowDate: Date,
   minimumEndsAt?: Booking['occurrence']['interval']['endsAt']
 ): Promise<BookingAttendanceOutcomeWork> {
-  const scope = parsePersistedCanonicalScope(booking);
+  const scope = assertLiveCanonicalScope(booking);
   const now = timestampFromDate(nowDate);
   const workRevision = nextWorkRevision(existing);
   const endsAt = booking.occurrence.interval.endsAt;
@@ -313,10 +313,9 @@ export async function reconcileLessonBookingAttendanceOutcomeWork(
       if (workSnapshot.exists) transaction.delete(workRef);
       return 'blocked';
     }
-    let bookingScope: CanonicalExecutionScope;
     try {
-      bookingScope = parsePersistedCanonicalScope(booking);
-      if (existing) assertSameCanonicalScope(bookingScope, existing);
+      assertLiveCanonicalScope(booking);
+      if (existing) assertLiveCanonicalScope(existing);
     } catch {
       return 'blocked';
     }
@@ -538,7 +537,7 @@ export async function markLessonBookingAttendanceOutcomeWorkMigrationReady(
           occurrenceId: booking.occurrence.occurrenceId,
           deadlineId,
         }),
-        parsePersistedCanonicalScope(booking)
+        assertLiveCanonicalScope(booking)
       );
       const result = await transaction.get(firestore.doc(identity.recordPath.replace(/^\//, '')));
       const parsed = parseCommandIdempotencyRecord(normalizeFirestoreDocument(result.data()));
@@ -563,7 +562,8 @@ export async function markLessonBookingAttendanceOutcomeWorkMigrationReady(
       }
       // Explicit narrowing keeps the guard fail-closed on malformed persisted records.
       if (!booking || !work) throw new Error('Unreachable invalid migration record');
-      assertSameCanonicalScope(parsePersistedCanonicalScope(booking), work);
+      assertLiveCanonicalScope(booking);
+      assertLiveCanonicalScope(work);
       if (
         !sameOccurrenceSchedule(work, booking) ||
         work.sourceLifecycleStatus !== booking.lifecycle.status ||

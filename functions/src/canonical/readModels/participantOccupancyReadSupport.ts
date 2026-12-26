@@ -3,15 +3,15 @@ import {
   AdminPlannerOccupancyItemSchema,
   intervalsOverlap,
   type AdminPlannerOccupancyItem,
-  type CanonicalReadScope,
   type ParticipantId,
   type TimeInterval,
-  LIVE_CANONICAL_READ_SCOPE,
 } from '@ski-academy/shared-domain';
 import { parseBooking } from '../bookings/bookingStore';
 import { parseCourseDay } from '../courses/courseStore';
 import { parseCourseEnrollment } from '../courses/courseEnrollmentStore';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import {
+  parseIfLive,
+} from './readModelScope';
 import {
   instructorOccupancyWindow,
   isBookingVisibleForOccupancyScope,
@@ -56,7 +56,6 @@ function durationMinutes(interval: TimeInterval): number {
 export interface LoadParticipantOccupancyInput {
   readonly participantId: ParticipantId;
   readonly window: TimeInterval;
-  readonly readScope?: CanonicalReadScope;
 }
 
 export interface LoadParticipantOccupancyResult {
@@ -68,7 +67,6 @@ export async function loadParticipantOccupancyItems(
   firestore: Firestore,
   input: LoadParticipantOccupancyInput
 ): Promise<LoadParticipantOccupancyResult> {
-  const readScope = input.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   const rangeStart = Math.max(0, input.window.startsAt.seconds - PLANNER_OCCUPANCY_LOOKBACK_SECONDS);
   const rangeEnd = input.window.endsAt.seconds;
 
@@ -84,7 +82,7 @@ export async function loadParticipantOccupancyItems(
   const occupancy: AdminPlannerOccupancyItem[] = [];
 
   const bookings = bookingPage.docs
-    .map((document) => parseIfVisibleInReadScope(document.data(), parseBooking, readScope))
+    .map((document) => parseIfLive(document.data(), parseBooking))
     .filter((booking): booking is NonNullable<typeof booking> => Boolean(booking))
     .filter(
       (booking) =>
@@ -124,11 +122,7 @@ export async function loadParticipantOccupancyItems(
 
   const courseIds = new Set<string>();
   for (const document of enrollmentSnapshot.docs) {
-    const enrollment = parseIfVisibleInReadScope(
-      document.data(),
-      parseCourseEnrollment,
-      readScope
-    );
+    const enrollment = parseIfLive(document.data(), parseCourseEnrollment);
     if (!enrollment) continue;
     if (!ACTIVE_ENROLLMENT_STATUSES.has(enrollment.lifecycle.status)) continue;
     courseIds.add(enrollment.courseId);
@@ -143,7 +137,7 @@ export async function loadParticipantOccupancyItems(
     const dayPage = await paginateWindowQuery(dayQuery);
     truncated = truncated || dayPage.truncated;
     for (const document of dayPage.docs) {
-      const day = parseIfVisibleInReadScope(document.data(), parseCourseDay, readScope);
+      const day = parseIfLive(document.data(), parseCourseDay);
       if (!day || !intervalsOverlap(day.interval, input.window)) continue;
       const instructorId = day.actualInstructorIds[0];
       if (!instructorId) continue;

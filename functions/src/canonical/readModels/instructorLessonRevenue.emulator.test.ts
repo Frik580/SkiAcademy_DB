@@ -2,12 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { initializeApp, deleteApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
-  TestActorSchema,
-} from '@ski-academy/shared-domain';
-import {
   revenueAccount,
   revenueAt,
-  revenueAudit,
   revenueBooking,
   revenuePayment,
 } from '../../../../tests/helpers/instructorRevenueFixtures';
@@ -200,7 +196,7 @@ describeEmulator('instructor revenue transactions and callable authorization', (
     await expect(handler(request)).rejects.toMatchObject({ code: 'permission-denied' });
   });
 
-  it('isolates live and product_test, each session, and scope-mismatched Payments', async () => {
+  it('ignores restored TEST bookings and refuses a former TestActor', async () => {
     const scope = { dataScope: 'test', testSessionId: 'test_revenue' };
     await seed();
     await syncInstructorLessonRevenue(db, 'revenue_booking');
@@ -208,40 +204,14 @@ describeEmulator('instructor revenue transactions and callable authorization', (
     await db.doc('payments/payment_test_booking').set(revenuePayment('test_booking', scope));
     await syncInstructorLessonRevenue(db, 'test_booking');
     expect(await summary()).toMatchObject({ retainedAmount: 10000 });
-    const testSummary = db.doc(
-      'instructor_lesson_revenue/test_test_revenue/instructors/revenue_instructor'
-    );
-    expect((await testSummary.get()).data()).toMatchObject({
-      retainedAmount: 10000,
-      unavailableCount: 0,
-    });
-    await db.doc('payments/payment_test_booking').update({ testSessionId: 'test_another' });
-    await syncInstructorLessonRevenue(db, 'test_booking');
-    expect((await testSummary.get()).data()).toMatchObject({
-      retainedAmount: 0,
-      unavailableCount: 1,
-    });
+    expect(
+      (await db.doc('instructor_lesson_revenue_contributions/test_booking').get()).exists
+    ).toBe(false);
+    expect((await db.doc('instructor_lesson_revenue/test_test_revenue').get()).exists).toBe(false);
     await db.doc('users/revenue_coach').set({ ...revenueAccount(), dataScope: 'test' });
-    await db.doc('test_actors/revenue_coach').set(
-      TestActorSchema.parse({
-        accountId: 'revenue_coach',
-        participantIds: ['revenue_participant'],
-        instructorId: 'revenue_instructor',
-        kind: 'test_instructor',
-        allowed: true,
-        dataScope: 'test',
-        revision: 1,
-        createdAt: revenueAt,
-        updatedAt: revenueAt,
-        audit: revenueAudit,
-      })
-    );
-    // ADR-0012: the projection stays isolated, but nobody can open the TEST scope.
     const handler = createResolveInstructorLessonRevenueHandler(db);
     const read = () => handler({ auth: { uid: 'revenue_coach' }, data: {} } as never);
     const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
-    await expect(read()).rejects.toMatchObject(retired);
-    await db.doc('test_actors/revenue_coach').delete();
     await expect(read()).rejects.toMatchObject(retired);
   });
 });

@@ -20,9 +20,7 @@ import {
   type ParticipantLessonFeedbackReadModel,
   type QueryParticipantLessonFeedbackReadModelsInput,
   type QueryParticipantLessonFeedbackReadModelsResult,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import { FieldPath, type Firestore, type Query } from 'firebase-admin/firestore';
 import { loadAuthorizedInstructorLessonFeedbackBooking } from '../lessonFeedback/participantLessonFeedbackAuthorization';
@@ -40,7 +38,7 @@ import {
 } from '../participantAccess/participantAccessStore';
 import { type ReadModelRequestContext } from './readModelRequestContext';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 const MANAGED_FEEDBACK_HISTORY_LIMIT = PARTICIPANT_LESSON_FEEDBACK_READ_MODEL_LESSON_IDS_MAX;
 
@@ -110,8 +108,7 @@ function emptyInstructorLessonReadModel(input: {
 async function assertManagedAccess(
   firestore: Firestore,
   accountId: AccountId,
-  participantIds: readonly ParticipantId[],
-  readScope?: CanonicalReadScope
+  participantIds: readonly ParticipantId[]
 ): Promise<void> {
   if (participantIds.length === 0) return;
   const accountSnap = await firestore.collection('users').doc(accountId).get();
@@ -128,9 +125,7 @@ async function assertManagedAccess(
 
   for (let index = 0; index < participantIds.length; index += 1) {
     const participantData = participantSnaps[index]?.data() as Record<string, unknown> | undefined;
-    const participant = readScope
-      ? parseIfVisibleInReadScope(participantData, parseParticipant, readScope, 'identity')
-      : parseParticipant(participantData);
+    const participant = parseIfLive(participantData, parseParticipant);
     if (
       !participant ||
       participant.participantId !== participantIds[index] ||
@@ -143,9 +138,7 @@ async function assertManagedAccess(
       .doc(participant.management.participantManagementId)
       .get();
     const managementData = managementSnap.data() as Record<string, unknown> | undefined;
-    const management = readScope
-      ? parseIfVisibleInReadScope(managementData, parseParticipantManagement, readScope, 'identity')
-      : parseParticipantManagement(managementData);
+    const management = parseIfLive(managementData, parseParticipantManagement);
     if (!management || management.status !== 'active') {
       throw new ParticipantLessonFeedbackReadDeniedError();
     }
@@ -165,17 +158,15 @@ async function assertManagedAccess(
 }
 
 function toScopedReadModel(
-  data: Record<string, unknown> | undefined,
-  readScope: CanonicalReadScope
+  data: Record<string, unknown> | undefined
 ): ParticipantLessonFeedbackReadModel | undefined {
-  if (!documentMatchesReadScope(readScope, data ?? {})) return undefined;
+  if (!isLiveCanonicalRecord(data ?? {})) return undefined;
   return toReadModel(parseParticipantLessonFeedbackRecord(data));
 }
 
 async function loadFeedbackByIds(
   firestore: Firestore,
-  feedbackIds: readonly string[],
-  readScope: CanonicalReadScope
+  feedbackIds: readonly string[]
 ): Promise<ParticipantLessonFeedbackReadModel[]> {
   if (feedbackIds.length === 0) return [];
   const snapshots = await firestore.getAll(
@@ -185,10 +176,7 @@ async function loadFeedbackByIds(
   );
   return snapshots
     .map((snapshot) =>
-      toScopedReadModel(
-        snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined,
-        readScope
-      )
+      toScopedReadModel(snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined)
     )
     .filter((model): model is ParticipantLessonFeedbackReadModel => model !== undefined);
 }
@@ -208,14 +196,13 @@ export function participantLessonFeedbackHistoryQuery(
 async function loadParticipantHistory(
   firestore: Firestore,
   participantId: ParticipantId,
-  lessonBookingIds: readonly BookingId[] | undefined,
-  readScope: CanonicalReadScope
+  lessonBookingIds: readonly BookingId[] | undefined
 ): Promise<ParticipantLessonFeedbackReadModel[]> {
   if (lessonBookingIds && lessonBookingIds.length > 0) {
     const feedbackIds = lessonBookingIds.map((lessonBookingId) =>
       participantLessonFeedbackIdFromLessonParticipant({ participantId, lessonBookingId })
     );
-    const items = await loadFeedbackByIds(firestore, feedbackIds, readScope);
+    const items = await loadFeedbackByIds(firestore, feedbackIds);
     return items.filter(
       (item) =>
         item.participantId === participantId && lessonBookingIds.includes(item.lessonBookingId)
@@ -226,7 +213,7 @@ async function loadParticipantHistory(
     .limit(MANAGED_FEEDBACK_HISTORY_LIMIT)
     .get();
   return snapshot.docs
-    .map((document) => toScopedReadModel(document.data() as Record<string, unknown>, readScope))
+    .map((document) => toScopedReadModel(document.data() as Record<string, unknown>))
     .filter(
       (model): model is ParticipantLessonFeedbackReadModel =>
         model !== undefined && model.participantId === participantId
@@ -236,8 +223,7 @@ async function loadParticipantHistory(
 async function queryInstructorLesson(
   firestore: Firestore,
   input: Extract<QueryParticipantLessonFeedbackReadModelsInput, { scope: 'instructor_lesson' }>,
-  instructorId: InstructorId,
-  readScope: CanonicalReadScope
+  instructorId: InstructorId
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
   const at = timestampFromDate(new Date());
   const booking = await loadAuthorizedInstructorLessonFeedbackBooking(firestore, {
@@ -246,7 +232,7 @@ async function queryInstructorLesson(
     lessonBookingId: input.lessonBookingId,
     at,
   });
-  if (!booking || !documentMatchesReadScope(readScope, booking)) {
+  if (!booking || !isLiveCanonicalRecord(booking)) {
     throw new ParticipantLessonFeedbackReadDeniedError();
   }
 
@@ -256,8 +242,7 @@ async function queryInstructorLesson(
   });
   const snapshot = await firestore.doc(participantLessonFeedbackPath(feedbackId)).get();
   const model = toScopedReadModel(
-    snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined,
-    readScope
+    snapshot.exists ? (snapshot.data() as Record<string, unknown>) : undefined
   );
   if (model && model.participantId !== input.participantId) {
     throw new ParticipantLessonFeedbackReadDeniedError();
@@ -281,19 +266,13 @@ async function queryInstructorLesson(
 async function queryManagedParticipant(
   firestore: Firestore,
   input: Extract<QueryParticipantLessonFeedbackReadModelsInput, { scope: 'managed_participant' }>,
-  accountId: AccountId,
-  readScope: CanonicalReadScope
+  accountId: AccountId
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
   const uniqueParticipantIds = [...new Set(input.participantIds)];
   await assertManagedAccess(firestore, accountId, uniqueParticipantIds);
   const items: ParticipantLessonFeedbackReadModel[] = [];
   for (const participantId of uniqueParticipantIds) {
-    const history = await loadParticipantHistory(
-      firestore,
-      participantId,
-      input.lessonBookingIds,
-      readScope
-    );
+    const history = await loadParticipantHistory(firestore, participantId, input.lessonBookingIds);
     items.push(...history.filter((item) => item.participantId === participantId));
   }
   return { scope: 'managed_participant', items };
@@ -302,15 +281,14 @@ async function queryManagedParticipant(
 async function queryManagedLatest(
   firestore: Firestore,
   input: Extract<QueryParticipantLessonFeedbackReadModelsInput, { scope: 'managed_latest' }>,
-  accountId: AccountId,
-  readScope: CanonicalReadScope
+  accountId: AccountId
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
   await assertManagedAccess(firestore, accountId, [input.participantId]);
   const snapshot = await participantLessonFeedbackHistoryQuery(firestore, input.participantId)
     .limit(1)
     .get();
   const model = snapshot.docs[0]
-    ? toScopedReadModel(snapshot.docs[0].data() as Record<string, unknown>, readScope)
+    ? toScopedReadModel(snapshot.docs[0].data() as Record<string, unknown>)
     : undefined;
   return {
     scope: 'managed_latest',
@@ -339,10 +317,9 @@ async function queryManagedRecommendations(
     { scope: 'managed_recommendations' }
   >,
   accountId: AccountId,
-  readScope: CanonicalReadScope,
   cursorSecret: string | undefined
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
-  await assertManagedAccess(firestore, accountId, [input.participantId], readScope);
+  await assertManagedAccess(firestore, accountId, [input.participantId]);
   if (!cursorSecret) {
     throw new HttpsError('failed-precondition', 'Recommendation pagination is unavailable.');
   }
@@ -351,9 +328,10 @@ async function queryManagedRecommendations(
     'managed-recommendations:v1',
     accountId,
     input.participantId,
-    readScope.dataScope,
-    readScope.dataScope === 'test' ? readScope.testSessionId : null,
-    readScope.purpose,
+    // Signed bytes of the former read scope. A change would reject issued cursors.
+    'live',
+    null,
+    'live_product',
   ]);
   const encodeCursor = (value: z.output<typeof RecommendationCursorSchema>) =>
     encodeHistoryCursor(cursorContext, value, cursorSecret);
@@ -390,7 +368,7 @@ async function queryManagedRecommendations(
     const available = new Map(
       bookings.flatMap((snapshot) => {
         const data = snapshot.data() as Record<string, unknown> | undefined;
-        const booking = documentMatchesReadScope(readScope, data) ? parseBooking(data) : undefined;
+        const booking = isLiveCanonicalRecord(data) ? parseBooking(data) : undefined;
         return booking &&
           booking.bookingId === snapshot.id &&
           !booking.archival?.isDeleted &&
@@ -420,7 +398,7 @@ async function queryManagedRecommendations(
   for (let batch = 0; batch < maxBatches; batch += 1) {
     const snapshot = await query.get();
     for (const doc of snapshot.docs) {
-      const model = toScopedReadModel(doc.data() as Record<string, unknown>, readScope);
+      const model = toScopedReadModel(doc.data() as Record<string, unknown>);
       if (
         !model?.lessonStartsAt ||
         model.participantId !== input.participantId ||
@@ -479,31 +457,22 @@ export async function queryParticipantLessonFeedbackReadModels(
     accountId: AccountId;
     instructorId?: InstructorId;
     readContext?: ReadModelRequestContext;
-    readScope?: CanonicalReadScope;
     cursorSecret?: string;
   }>
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   if (input.scope === 'instructor_lesson') {
     if (!options.instructorId) {
       throw new ParticipantLessonFeedbackReadDeniedError();
     }
-    return queryInstructorLesson(firestore, input, options.instructorId, readScope);
+    return queryInstructorLesson(firestore, input, options.instructorId);
   }
   if (input.scope === 'managed_participant') {
-    return queryManagedParticipant(firestore, input, options.accountId, readScope);
+    return queryManagedParticipant(firestore, input, options.accountId);
   }
   if (input.scope === 'managed_recommendations') {
-    return queryManagedRecommendations(
-      firestore,
-      input,
-      options.accountId,
-      readScope,
-      options.cursorSecret
-    );
+    return queryManagedRecommendations(firestore, input, options.accountId, options.cursorSecret);
   }
-  return queryManagedLatest(firestore, input, options.accountId, readScope);
+  return queryManagedLatest(firestore, input, options.accountId);
 }
 
 export function parseFeedbackReadAccountId(authUid: string | undefined): AccountId | undefined {

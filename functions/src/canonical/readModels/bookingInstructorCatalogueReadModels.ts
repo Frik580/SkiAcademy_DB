@@ -3,35 +3,12 @@ import {
   BOOKING_INSTRUCTOR_CATALOGUE_READ_LIMIT,
   BookingInstructorCatalogueItemSchema,
   InstructorIdSchema,
-  LIVE_CANONICAL_READ_SCOPE,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   type BookingInstructorCatalogueItem,
-  type CanonicalReadScope,
   type QueryBookingInstructorCatalogueReadModelsResult,
 } from '@ski-academy/shared-domain';
 
 const SPECIALTIES = new Set(['ski', 'snowboard', 'both']);
-
-/**
- * Lesson-booking catalogue visibility.
- *
- * LIVE uses the identity compatibility rule: explicit LIVE and legacy
- * missing-scope instructors stay visible, explicit TEST stays hidden.
- * TEST is stricter than identityDocumentMatchesReadScope. Unstamped LIVE
- * identities are visible to other TEST product reads, but a booking picker
- * may offer only instructors stamped to the resolved TestSession.
- */
-export function bookingInstructorMatchesCatalogueScope(
-  readScope: CanonicalReadScope,
-  persisted: unknown
-): boolean {
-  if (readScope.dataScope === 'live') {
-    return identityDocumentMatchesReadScope(readScope, persisted);
-  }
-  if (!persisted || typeof persisted !== 'object') return false;
-  const record = persisted as Record<string, unknown>;
-  return record.dataScope === 'test' && record.testSessionId === readScope.testSessionId;
-}
 
 function optionalString(value: unknown, max: number): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -104,10 +81,8 @@ export function toBookingInstructorCatalogueItem(
 }
 
 export async function queryBookingInstructorCatalogueReadModels(
-  firestore: Firestore,
-  options: { readonly readScope?: CanonicalReadScope } = {}
+  firestore: Firestore
 ): Promise<QueryBookingInstructorCatalogueReadModelsResult> {
-  const readScope = options.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   const snapshot = await firestore
     .collection('instructors')
     .limit(BOOKING_INSTRUCTOR_CATALOGUE_READ_LIMIT)
@@ -116,7 +91,7 @@ export async function queryBookingInstructorCatalogueReadModels(
   const items: BookingInstructorCatalogueItem[] = [];
   for (const document of snapshot.docs) {
     const data = document.data() as Record<string, unknown>;
-    if (!bookingInstructorMatchesCatalogueScope(readScope, data)) continue;
+    if (!isLiveCanonicalRecord(data)) continue;
     const item = toBookingInstructorCatalogueItem(document.id, data);
     if (item) items.push(item);
   }

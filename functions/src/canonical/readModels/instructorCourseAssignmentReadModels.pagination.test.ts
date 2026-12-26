@@ -6,16 +6,10 @@ import {
   InstructorIdSchema,
   INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING,
   INSTRUCTOR_COURSE_ASSIGNMENT_READ_MODEL_PAGE_SIZE_MAX,
-  TestSessionIdSchema,
   encodeInstructorCourseAssignmentReadModelCursor,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { queryInstructorCourseAssignmentReadModels } from './instructorCourseAssignmentReadModels';
-import {
-  isTestScopeCollection,
-  missingTestScopeCollection,
-} from '../testSessions/missingTestScopeCollection';
 
 const instructorId = InstructorIdSchema.parse('instructor_pagination_roster');
 const otherInstructorId = InstructorIdSchema.parse('instructor_pagination_other');
@@ -138,7 +132,6 @@ function createRosterPaginationFirestore(courseCount: number): Firestore {
           }),
         };
       }
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     },
     collectionGroup: () => ({
@@ -266,7 +259,6 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
       if (name === `courses/${archived.courseId}/days`) {
         return { get: async () => ({ docs: [{ data: () => archived.courseDay }] }) };
       }
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     };
 
@@ -336,14 +328,19 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
       ...base,
       days: { exhausted: false },
     });
+    const retiredCursor = Buffer.from(
+      Buffer.from(liveCursor, 'base64url')
+        .toString('utf8')
+        .replace(
+          '"dataScope":"live"',
+          '"dataScope":"test","testSessionId":"test_session_pagination_cursor"'
+        )
+    ).toString('base64url');
     await expect(
       queryInstructorCourseAssignmentReadModels(
         firestore,
-        { scope: 'instructor_assigned', cursor: liveCursor },
-        {
-          instructorId,
-          readScope: testCanonicalReadScope(TestSessionIdSchema.parse('test_session_pagination_cursor')),
-        }
+        { scope: 'instructor_assigned', cursor: retiredCursor },
+        { instructorId }
       )
     ).rejects.toThrow('invalid_cursor');
   });
@@ -442,7 +439,6 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
         if (name === `courses/${activeCourseId}/days`) {
           return { get: async () => ({ docs: [{ data: () => activeDay.data() }] }) };
         }
-        if (isTestScopeCollection(name)) return missingTestScopeCollection();
         throw new Error(`Unexpected collection: ${name}`);
       },
       collectionGroup: () => ({

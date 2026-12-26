@@ -3,8 +3,6 @@ import {
   InstructorOccupancyReadModelSchema,
   QueryInstructorOccupancyReadModelsInput,
   QueryInstructorOccupancyReadModelsResultSchema,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
   type QueryInstructorOccupancyReadModelsResult,
 } from '@ski-academy/shared-domain';
 import { parseInstructorCatalog } from '../bookings/bookingStore';
@@ -23,11 +21,9 @@ export async function queryInstructorOccupancyReadModels(
   input: QueryInstructorOccupancyReadModelsInput,
   options: {
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryInstructorOccupancyReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const window = instructorOccupancyWindow(input.localDate, input.timeZone, 1);
 
   const instructorSnap = await readContext.instructor(input.instructorId);
@@ -53,7 +49,6 @@ export async function queryInstructorOccupancyReadModels(
   const loaded = await loadInstructorOccupancyItems(firestore, {
     window,
     instructorId: input.instructorId,
-    readScope,
   });
 
   const item = InstructorOccupancyReadModelSchema.parse({

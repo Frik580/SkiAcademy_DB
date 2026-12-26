@@ -1,11 +1,11 @@
 import { toInstructor } from '../../../infrastructure/firebase';
-import { isLiveCompatibleIdentity } from '../../../lib/canonical/liveCompatibleClientRead';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain/canonical/canonicalScope';
 import type { Instructor } from '../../../types';
 
 export function liveCatalogueInstructors(
   documents: readonly { readonly id: string; readonly data: unknown }[]
 ): Instructor[] {
   return documents.flatMap((document) =>
-    isLiveCompatibleIdentity(document.data) ? [toInstructor(document.id, document.data)] : []
+    isLiveCanonicalRecord(document.data) ? [toInstructor(document.id, document.data)] : []
   );
 }

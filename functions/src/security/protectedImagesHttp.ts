@@ -6,7 +6,7 @@ import { getAdminFirestore } from '../adminFirestore';
 import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitRequest } from './requestAdmission';
 import { mediaDigest, withLiveMediaUpload } from './liveMediaUploadQuota';
-import { authorizeProtectedImage } from './protectedImageAccess';
+import { authorizeProtectedImageUpload } from './protectedImageAccess';
 import { assertImageContentMatchesType, isAllowedProtectedImageType } from './mediaTypePolicy';
 
 const MAX_BYTES = 5 * 1024 * 1024;
@@ -14,7 +14,8 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
   res.set('Cache-Control', 'private, no-store');
   res.set('X-Content-Type-Options', 'nosniff');
   try {
-    if (!['GET', 'POST'].includes(req.method)) {
+    // Images are read through their public Storage URL.
+    if (req.method !== 'POST') {
       res.status(405).end();
       return;
     }
@@ -28,105 +29,46 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
       });
     const db = getAdminFirestore();
     await admitRequest(db, `protected_image_${identity.uid}`, 120);
-    const writable = req.method === 'POST';
-    const access = await authorizeProtectedImage(
-      db,
-      identity.uid,
-      req.query.path,
-      writable,
-      req.query.testSessionId,
-      identity
-    );
-    const file = getStorage(app).bucket().file(access.path);
-    if (!writable) {
-      const [metadata] = await file.getMetadata();
-      if (
-        access.path.includes('/misc/') &&
-        !access.administrator &&
-        metadata.metadata?.uploaderUid !== identity.uid
-      ) {
-        throw new HttpsError('permission-denied', 'Not the file owner.');
-      }
-      const length = Number(metadata.size);
-      if (
-        !isAllowedProtectedImageType(access.path, metadata.contentType ?? '') ||
-        !Number.isSafeInteger(length) ||
-        length < 1 ||
-        length >= MAX_BYTES
-      ) {
-        throw new HttpsError('failed-precondition', 'Invalid image.');
-      }
-      const [bytes] = await getStorage(app)
-        .bucket()
-        .file(access.path, { generation: metadata.generation })
-        .download({ validation: true });
-      const latest = await authorizeProtectedImage(
+    const authorize = () =>
+      authorizeProtectedImageUpload(
         db,
         identity.uid,
-        access.path,
-        false,
+        req.query.path,
         req.query.testSessionId,
-      identity
+        identity
       );
-      if (latest.path !== access.path || latest.sessionId !== access.sessionId) {
-        throw new HttpsError('permission-denied', 'Image scope changed.');
-      }
-      res.set('Content-Type', metadata.contentType!);
-      res.status(200).send(bytes);
-      return;
-    }
+    const path = await authorize();
+    const file = getStorage(app).bucket().file(path);
     const type = req.get('Content-Type')?.split(';')[0];
     if (
       !type ||
-      !isAllowedProtectedImageType(access.path, type) ||
+      !isAllowedProtectedImageType(type) ||
       !req.rawBody.length ||
       req.rawBody.length >= MAX_BYTES
     ) {
       throw new HttpsError('invalid-argument', 'Invalid image.');
     }
-    const save = async (charge?: (uploads: number, bytes: number) => Promise<void>) => {
-      const digest = charge ? mediaDigest(req.rawBody) : undefined;
-      const immutable = access.path.startsWith('kaspi-qr/');
-      // Keep the existing TEST validation order and behavior.
-      if (!charge) await assertImageContentMatchesType(req.rawBody, type);
+    const save = async (charge: (uploads: number, bytes: number) => Promise<void>) => {
+      const digest = mediaDigest(req.rawBody);
+      const immutable = path.startsWith('kaspi-qr/');
       let generation = 0;
       try {
         const [old] = await file.getMetadata();
         generation = Number(old.generation);
         if (
-          digest &&
           old.metadata?.digest === digest &&
           old.metadata?.uploaderUid === identity.uid &&
           old.contentType === type
         )
           return;
         if (immutable) throw new HttpsError('already-exists', 'QR upload already exists.');
-        // Session misc uploads cannot overwrite a different actor's file.
-        if (
-          access.path.includes('/misc/') &&
-          !access.administrator &&
-          old.metadata?.uploaderUid !== identity.uid
-        ) {
-          throw new HttpsError('permission-denied', 'Not the file owner.');
-        }
       } catch (error) {
         if ((error as { code?: unknown }).code !== 404) throw error;
       }
-      if (charge) {
-        await charge(1, req.rawBody.length);
-        await assertImageContentMatchesType(req.rawBody, type);
-      }
-      const latest = await authorizeProtectedImage(
-        db,
-        identity.uid,
-        access.path,
-        true,
-        req.query.testSessionId,
-      identity
-      );
-      if (latest.path !== access.path || latest.sessionId !== access.sessionId) {
-        throw new HttpsError('permission-denied', 'Image scope changed.');
-      }
+      await charge(1, req.rawBody.length);
+      await assertImageContentMatchesType(req.rawBody, type);
+      // Decoding takes time: the authority is checked again before publishing.
+      await authorize();
       try {
         await file.save(req.rawBody, {
           resumable: false,
@@ -134,7 +76,7 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
           metadata: {
             contentType: type,
             cacheControl: 'private, no-store',
-            metadata: { uploaderUid: identity.uid, ...(digest ? { digest } : {}) },
+            metadata: { uploaderUid: identity.uid, digest },
           },
         });
       } catch (error) {
@@ -144,12 +86,9 @@ export const handleProtectedImages: Parameters<typeof onRequest>[0] = async (req
         throw error;
       }
     };
-    if (access.sessionId) await save();
-    else {
-      const category = access.path.startsWith('participant-avatars/') ? 'avatar' : 'catalog';
-      await withLiveMediaUpload(db, identity.uid, category, save);
-    }
-    res.status(201).json({ path: access.path });
+    const category = path.startsWith('participant-avatars/') ? 'avatar' : 'catalog';
+    await withLiveMediaUpload(db, identity.uid, category, save);
+    res.status(201).json({ path });
   } catch (error) {
     const code = error instanceof HttpsError ? error.code : '';
     const status =

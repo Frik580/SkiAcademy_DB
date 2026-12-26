@@ -65,7 +65,7 @@ import {
 } from './bookingStore';
 import { CANONICAL_FIELD_DELETE, type CanonicalAtomicTransactionSession } from '../transactions';
 import { participantPath } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import { resolveCourseEnrollmentAttendanceOutcomeHandler } from '../courses/courseEnrollmentAttendanceCommands';
 import {
   bookingAttendanceOutcomeWorkPath,
@@ -247,20 +247,8 @@ function recordBookingAttendanceHandler(
         path: attendanceParticipantPath,
         category: 'authorization_check',
       });
-      if (session.scope?.dataScope === 'test') {
-        if (!attendanceParticipantRead.exists || !attendanceParticipantRead.data) {
-          throw new CanonicalCommandError('validation', {
-            correlationId: envelope.context.correlationId,
-            details: { resourceKind: 'participant', reason: 'conflict' },
-          });
-        }
-        assertTestMutableSubjectScope({
-          correlationId: envelope.context.correlationId,
-          scope: session.scope,
-          persisted: attendanceParticipantRead.data,
-        });
-      } else if (attendanceParticipantRead.exists && attendanceParticipantRead.data) {
-        assertTestMutableSubjectScope({
+      if (attendanceParticipantRead.exists && attendanceParticipantRead.data) {
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: attendanceParticipantRead.data,

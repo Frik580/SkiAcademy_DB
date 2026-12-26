@@ -21,9 +21,8 @@ import {
   type CourseEnrollment,
   DataScopeSchema,
   TestSessionIdSchema,
-  assertSameCanonicalScope,
   canonicalScopeFields,
-  parsePersistedCanonicalScope,
+  assertLiveCanonicalScope,
 } from '@ski-academy/shared-domain';
 
 export const COURSE_ENROLLMENT_OUTCOME_WORK_COLLECTION = 'course_enrollment_outcome_work';
@@ -92,9 +91,9 @@ function workBase(input: {
   readonly workRevision: number;
   readonly updatedAt: CanonicalTimestamp;
 }) {
-  const scope = parsePersistedCanonicalScope(input.enrollment);
-  assertSameCanonicalScope(scope, input.course);
-  assertSameCanonicalScope(scope, input.finalCourseDay);
+  const scope = assertLiveCanonicalScope(input.enrollment);
+  assertLiveCanonicalScope(input.course);
+  assertLiveCanonicalScope(input.finalCourseDay);
   return {
     ...canonicalScopeFields(scope),
     enrollmentId: input.enrollment.enrollmentId,
@@ -151,7 +150,7 @@ export function completePendingCourseEnrollmentOutcomeWork(
   const base = CourseEnrollmentOutcomeWorkBaseSchema.parse(work);
   return CourseEnrollmentOutcomeWorkSchema.parse({
     ...base,
-    ...canonicalScopeFields(parsePersistedCanonicalScope(work)),
+    ...canonicalScopeFields(assertLiveCanonicalScope(work)),
     status: 'complete',
     completedReason: input.completedReason,
     workRevision: work.workRevision + 1,
@@ -169,7 +168,7 @@ export function blockPendingCourseEnrollmentOutcomeWork(
   const base = CourseEnrollmentOutcomeWorkBaseSchema.parse(work);
   return CourseEnrollmentOutcomeWorkSchema.parse({
     ...base,
-    ...canonicalScopeFields(parsePersistedCanonicalScope(work)),
+    ...canonicalScopeFields(assertLiveCanonicalScope(work)),
     status: 'blocked',
     blockedReason: input.blockedReason,
     workRevision: work.workRevision + 1,

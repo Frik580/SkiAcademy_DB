@@ -11,7 +11,6 @@ import {
   instructorRelationshipIdFromPair,
   instructorRelationshipExpiresAt,
   participantBlockIdFromDirection,
-  TestActorSchema,
 } from '@ski-academy/shared-domain';
 import {
   revenueAccount,
@@ -342,17 +341,6 @@ describeEmulator('progress history canonical Firestore integration', () => {
       testSessionId: 'test_history',
     });
     expect((await call()).items[0]?.revision).toBe(25);
-    await db.doc('test_actors/revenue_coach').set(
-      TestActorSchema.parse({
-        accountId: 'revenue_coach',
-        participantIds: [participantId],
-        instructorId,
-        kind: 'test_instructor',
-        allowed: true,
-        dataScope: 'test',
-        ...metadata,
-      })
-    );
     await db.doc('users/revenue_coach').update({ dataScope: 'test' });
     await db
       .doc(`participants/${participantId}`)
@@ -362,7 +350,5 @@ describeEmulator('progress history canonical Firestore integration', () => {
     await expect(
       call({ ...input, requestedTestSessionId: 'test_unrelated' })
     ).rejects.toMatchObject(retired);
-    await db.doc('test_actors/revenue_coach').delete();
-    await expect(call()).rejects.toMatchObject(retired);
   });
 });

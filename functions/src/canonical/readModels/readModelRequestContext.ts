@@ -6,11 +6,9 @@ import type {
   QuerySnapshot,
 } from 'firebase-admin/firestore';
 import {
-  LIVE_CANONICAL_READ_SCOPE,
   type AccountId,
   type AttendanceId,
   type BookingId,
-  type CanonicalReadScope,
   type CourseEnrollmentId,
   type CourseId,
   type GuestContactSubject,
@@ -23,11 +21,7 @@ import {
 } from '@ski-academy/shared-domain';
 import { courseDaysCollectionPath } from '../courses/courseStore';
 import { participantBlockPath } from '../participantAccess/participantAccessStore';
-import {
-  hideSnapshotIfOutsideReadScope,
-  scopeQuerySnapshot,
-  type ReadScopeMatchKind,
-} from './readModelScope';
+import { hideSnapshotUnlessLive, liveQuerySnapshot } from './readModelScope';
 
 /** Firestore `in` operator maximum; enforced here so callers cannot exceed it. */
 const ATTENDANCES_FOR_ENROLLMENTS_MAX_IDS = 30;
@@ -81,24 +75,7 @@ export class ReadModelRequestContext {
   private readonly activeManagementByParticipantId = new Map<string, Promise<QuerySnapshot>>();
   private readonly linkedAccountByInstructorId = new Map<string, Promise<QuerySnapshot>>();
 
-  constructor(
-    private readonly firestore: Firestore,
-    readonly readScope: CanonicalReadScope = LIVE_CANONICAL_READ_SCOPE
-  ) {}
-
-  private scopedDoc(
-    snapshot: DocumentSnapshot,
-    kind: ReadScopeMatchKind = 'resource'
-  ): DocumentSnapshot {
-    return hideSnapshotIfOutsideReadScope(snapshot, this.readScope, kind);
-  }
-
-  private scopedQuery(
-    snapshot: QuerySnapshot,
-    kind: ReadScopeMatchKind = 'resource'
-  ): QuerySnapshot {
-    return scopeQuerySnapshot(snapshot, this.readScope, kind);
-  }
+  constructor(private readonly firestore: Firestore) {}
 
   private memoize<T>(
     memo: Map<string, Promise<T>>,
@@ -114,15 +91,14 @@ export class ReadModelRequestContext {
 
   account(accountId: AccountId): Promise<DocumentSnapshot> {
     return this.memoize(this.accountById, accountId, async () =>
-      this.scopedDoc(await this.firestore.collection('users').doc(accountId).get(), 'identity')
+      hideSnapshotUnlessLive(await this.firestore.collection('users').doc(accountId).get())
     );
   }
 
   participant(participantId: Participant['participantId']): Promise<DocumentSnapshot> {
     return this.memoize(this.participantById, participantId, async () =>
-      this.scopedDoc(
-        await this.firestore.collection('participants').doc(participantId).get(),
-        'identity'
+      hideSnapshotUnlessLive(
+        await this.firestore.collection('participants').doc(participantId).get()
       )
     );
   }
@@ -154,7 +130,7 @@ export class ReadModelRequestContext {
           ...chunk.map((id) => this.firestore.collection('participants').doc(id))
         );
         pending.forEach((item, index) => {
-          item.resolve(this.scopedDoc(snapshots[index]!, 'identity'));
+          item.resolve(hideSnapshotUnlessLive(snapshots[index]!));
         });
       } catch (error) {
         pending.forEach((item) => item.reject(error));
@@ -174,53 +150,52 @@ export class ReadModelRequestContext {
 
   instructor(instructorId: InstructorId): Promise<DocumentSnapshot> {
     return this.memoize(this.instructorById, instructorId, async () =>
-      this.scopedDoc(
-        await this.firestore.collection('instructors').doc(instructorId).get(),
-        'identity'
-      )
+      hideSnapshotUnlessLive(await this.firestore.collection('instructors').doc(instructorId).get())
     );
   }
 
   course(courseId: CourseId): Promise<DocumentSnapshot> {
     return this.memoize(this.courseById, courseId, async () =>
-      this.scopedDoc(await this.firestore.collection('courses').doc(courseId).get())
+      hideSnapshotUnlessLive(await this.firestore.collection('courses').doc(courseId).get())
     );
   }
 
   payment(paymentId: PaymentId): Promise<DocumentSnapshot> {
     return this.memoize(this.paymentById, paymentId, async () =>
-      this.scopedDoc(await this.firestore.collection('payments').doc(paymentId).get())
+      hideSnapshotUnlessLive(await this.firestore.collection('payments').doc(paymentId).get())
     );
   }
 
   wallet(accountId: AccountId): Promise<DocumentSnapshot> {
     return this.memoize(this.walletByAccountId, accountId, async () =>
-      this.scopedDoc(await this.firestore.doc(`users/${accountId}/wallet/state`).get())
+      hideSnapshotUnlessLive(await this.firestore.doc(`users/${accountId}/wallet/state`).get())
     );
   }
 
   booking(bookingId: BookingId): Promise<DocumentSnapshot> {
     return this.memoize(this.bookingById, bookingId, async () =>
-      this.scopedDoc(await this.firestore.collection('bookings').doc(bookingId).get())
+      hideSnapshotUnlessLive(await this.firestore.collection('bookings').doc(bookingId).get())
     );
   }
 
   enrollment(enrollmentId: CourseEnrollmentId): Promise<DocumentSnapshot> {
     return this.memoize(this.enrollmentById, enrollmentId, async () =>
-      this.scopedDoc(await this.firestore.collection('course_enrollments').doc(enrollmentId).get())
+      hideSnapshotUnlessLive(
+        await this.firestore.collection('course_enrollments').doc(enrollmentId).get()
+      )
     );
   }
 
   adminGuestContact(subject: GuestContactSubject): Promise<DocumentSnapshot> {
     const id = guestContactDocumentId(subject);
     return this.memoize(this.guestContactById, id, async () =>
-      this.scopedDoc(await this.firestore.collection('guest_contacts').doc(id).get())
+      hideSnapshotUnlessLive(await this.firestore.collection('guest_contacts').doc(id).get())
     );
   }
 
   attendance(attendanceId: AttendanceId): Promise<DocumentSnapshot> {
     return this.memoize(this.attendanceById, attendanceId, async () =>
-      this.scopedDoc(await this.firestore.collection('attendance').doc(attendanceId).get())
+      hideSnapshotUnlessLive(await this.firestore.collection('attendance').doc(attendanceId).get())
     );
   }
 
@@ -234,7 +209,7 @@ export class ReadModelRequestContext {
 
   courseDays(courseId: CourseId): Promise<QuerySnapshot> {
     return this.memoize(this.courseDaysByCourseId, courseId, async () =>
-      this.scopedQuery(await this.firestore.collection(courseDaysCollectionPath(courseId)).get())
+      liveQuerySnapshot(await this.firestore.collection(courseDaysCollectionPath(courseId)).get())
     );
   }
 
@@ -242,14 +217,6 @@ export class ReadModelRequestContext {
     return this.memoize(this.courseAttendanceExistsByCourseId, courseId, async () => {
       const courseAttendanceQuery = () =>
         this.firestore.collection('attendance').where('subject.courseId', '==', courseId);
-      if (this.readScope.dataScope === 'test') {
-        const snapshot = await courseAttendanceQuery()
-          .where('dataScope', '==', 'test')
-          .where('testSessionId', '==', this.readScope.testSessionId)
-          .limit(1)
-          .get();
-        return !snapshot.empty;
-      }
       const [allAttendance, testAttendance] = await Promise.all([
         courseAttendanceQuery().count().get(),
         courseAttendanceQuery().where('dataScope', '==', 'test').count().get(),
@@ -264,7 +231,7 @@ export class ReadModelRequestContext {
     }
     const key = attendancesForEnrollmentsMemoKey(enrollmentIds);
     return this.memoize(this.attendancesByEnrollmentIds, key, async () =>
-      this.scopedQuery(
+      liveQuerySnapshot(
         await this.firestore
           .collection('attendance')
           .where('subject.enrollmentId', 'in', [...enrollmentIds])
@@ -275,7 +242,7 @@ export class ReadModelRequestContext {
 
   enrollmentAttendances(enrollmentId: CourseEnrollmentId): Promise<QuerySnapshot> {
     return this.memoize(this.enrollmentAttendancesByEnrollmentId, enrollmentId, async () =>
-      this.scopedQuery(
+      liveQuerySnapshot(
         await this.firestore
           .collection('attendance')
           .where('subject.enrollmentId', '==', enrollmentId)
@@ -351,21 +318,17 @@ export class ReadModelRequestContext {
 
   linkedAccountForInstructor(instructorId: InstructorId): Promise<QuerySnapshot> {
     return this.memoize(this.linkedAccountByInstructorId, instructorId, async () =>
-      this.scopedQuery(
+      liveQuerySnapshot(
         await this.firestore
           .collection('users')
           .where('instructorId', '==', instructorId)
           .limit(2)
-          .get(),
-        'identity'
+          .get()
       )
     );
   }
 }
 
-export function createReadModelRequestContext(
-  firestore: Firestore,
-  options: { readonly readScope?: CanonicalReadScope } = {}
-): ReadModelRequestContext {
-  return new ReadModelRequestContext(firestore, options.readScope ?? LIVE_CANONICAL_READ_SCOPE);
+export function createReadModelRequestContext(firestore: Firestore): ReadModelRequestContext {
+  return new ReadModelRequestContext(firestore);
 }

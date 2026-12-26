@@ -84,6 +84,7 @@ function harness(
   const approvals: any[] = [];
   const writes: string[] = [];
   let failAt: string | null = null;
+  let refused: string[] = [];
   let publication: boolean | null = false;
   let logEntries: any[] = [];
   let logCalls = 0;
@@ -164,10 +165,16 @@ function harness(
   };
   const applyRelease = (approval: any) => {
     for (const id of approval.functionTargets) {
+      // Cloud Run refused the revision: only the label of the Function has changed.
+      if (refused.includes(id)) {
+        prod.functions[id].labelSha = approval.sha;
+        continue;
+      }
       prod.functions[id] = {
         ...(prod.functions[id] ?? snapshotOf().functions[id]),
         revision: id.toLowerCase().slice(0, 50) + '-00002-new',
         sha: approval.sha,
+        labelSha: approval.sha,
       };
     }
   };
@@ -180,6 +187,7 @@ function harness(
     for (const phase of approval.phases) {
       if (phase === failAt) {
         options.onEvent({ type: 'phase-start', phase });
+        if (refused.length) applyRelease(approval);
         return {
           exitCode: 1,
           verified: false,
@@ -279,6 +287,7 @@ function harness(
     confirm,
     spawn,
     failAt: (phase: string | null) => (failAt = phase),
+    refuseUpdates: (list: string[]) => (refused = list),
     setPublication: (value: boolean | null) => (publication = value),
     setAnalysis: (a: any) => (analysis = a),
     setLogs: (entries: any[]) => (logEntries = entries),
@@ -429,6 +438,27 @@ describe('CA-OPS-01 runner', () => {
     expect(h.approvals[1].phases).toEqual(['hosting']);
     expect(h.approvals[1].confirmation.reusedFrom).toBeTruthy();
     expect(h.approvals[1].expiresAt).toBe(h.approvals[0].expiresAt);
+    h.cleanup();
+  });
+
+  it('completes the Functions whose update Cloud Run refused, though their label is new', async () => {
+    // Production, 26.12.2026: 10 of 67 updates hit the write quota and complete skipped them.
+    const left = ['deliverDomainOutboxOnCreate', 'syncClientActivitySignal'];
+    const changed = [...left, 'protectedImages'];
+    const h = harness({ changed, paths: ['src/App.tsx'] });
+    h.failAt('functions');
+    h.refuseUpdates(left);
+    expect((await h.run('release')).status).toBe('PARTIAL_DEPLOYMENT');
+    expect(h.prod.functions.protectedImages.sha).toBe(NEW);
+    for (const id of left) expect(h.prod.functions[id]).toMatchObject({ sha: OLD, labelSha: NEW });
+    h.failAt(null);
+    h.refuseUpdates([]);
+    const second = await h.run('complete', '--observe', '1');
+    expect(second.status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.approvals[1].phases).toEqual(['functions', 'hosting']);
+    expect(h.approvals[1].functionTargets.sort()).toEqual(left);
+    expect(h.approvals[1].baseline.functions[left[0]]).toMatchObject({ sha: OLD, labelSha: NEW });
+    for (const id of changed) expect(h.prod.functions[id].sha).toBe(NEW);
     h.cleanup();
   });
 

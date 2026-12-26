@@ -412,6 +412,8 @@ export function validatePlan(a, now = Date.now()) {
           : typeof old?.revision === 'string' &&
             revisionLabel.test(old.revision) &&
             COMMIT_SHA_PATTERN.test(old.sha) &&
+            (old.labelSha === undefined ||
+              (planned && COMMIT_SHA_PATTERN.test(old.labelSha) && old.labelSha !== old.sha)) &&
             (op !== 'SKIP' || old.sha === a.sha || planned)),
       'operation/rollback ' + id
     );
@@ -899,7 +901,7 @@ export async function liveGate(a, reader, phase, report) {
     policy.baseline(current);
     for (const fn of current.values()) {
       const id = fn.name.split('/').at(-1);
-      guard.checkConfig(fn, id, a.baseline.functions[id].sha, {
+      guard.checkConfig(fn, id, a.baseline.functions[id].labelSha ?? a.baseline.functions[id].sha, {
         identity: a.mode === 'initial' ? initial.oldRuntime : runtime,
         live: true,
       });

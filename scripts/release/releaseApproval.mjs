@@ -77,7 +77,12 @@ export async function confirmOwner({
 export function buildBaseline(snapshot, plan) {
   const functions = {};
   for (const [id, live] of Object.entries(snapshot.functions))
-    functions[id] = { revision: live.revision, sha: live.sha };
+    functions[id] = {
+      revision: live.revision,
+      sha: live.sha,
+      // Only after a refused update: the label of the Function names a commit it does not run.
+      ...(live.labelSha && live.labelSha !== live.sha ? { labelSha: live.labelSha } : {}),
+    };
   return {
     serviceAgentUniqueIds: {},
     projectIamEtag: snapshot.projectIamEtag,

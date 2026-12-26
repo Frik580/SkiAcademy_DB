@@ -10,6 +10,7 @@ const {
   runtimeMember,
 } = require('./productionInitial.cjs');
 const transitions = require('./productionTransition.cjs');
+const { createBatches } = require('./productionBatches.cjs');
 const { project, number, runtime, builder, region, functions } = manifest;
 const parent = `projects/${project}/locations/${region}`;
 const nameOf = (id) => `${parent}/functions/${id}`;
@@ -142,10 +143,13 @@ function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
   );
 }
 
-function makePolicy(approval, readRevision, revalidate = () => {}) {
+function makePolicy(approval, readRevision, revalidate = () => {}, { pause } = {}) {
   const { operations, baseline, sha } = approval;
   // CA-OPS-01: a skipped Function keeps its own deployed commit. Every other target gets sha.
   const expected = (id) => (operations[id] === 'SKIP' ? baseline.functions[id].sha : sha);
+  // After a refused update the Function keeps the label of the commit it does not run.
+  const labelled = (id) =>
+    operations[id] === 'SKIP' ? (baseline.functions[id].labelSha ?? expected(id)) : sha;
   // A planned release passes only its targets to Firebase. Skipped Functions are not in the plan.
   const selective = approval.scope === 'release';
   const required = ids.filter((id) => operations[id] !== 'SKIP');
@@ -281,7 +285,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
     },
     async revision(fn, run, build) {
       const id = fn.name.split('/').at(-1);
-      checkConfig(fn, id, expected(id), { live: true });
+      checkConfig(fn, id, labelled(id), { live: true });
       const revision = fn.serviceConfig.revision;
       check(
         (operations[id] === 'SKIP') === (baseline.functions[id]?.revision === revision),
@@ -474,6 +478,15 @@ function makePolicy(approval, readRevision, revalidate = () => {}) {
           );
           // Acknowledge only the manifest's new retry triggers, never force the release.
           return failurePolicies({ ...options, force: true }, want, have);
+        };
+      }
+      const { Fabricator } = require('firebase-tools/lib/deploy/functions/release/fabricator');
+      const inBatch = createBatches({ total: required.length, pause, log: console.log });
+      for (const method of ['createEndpoint', 'updateEndpoint']) {
+        const original = Fabricator.prototype[method];
+        check(typeof original === 'function', 'Firebase release hooks have changed');
+        Fabricator.prototype[method] = function (...args) {
+          return inBatch(() => original.apply(this, args));
         };
       }
       const resolve = build.resolveBackend;

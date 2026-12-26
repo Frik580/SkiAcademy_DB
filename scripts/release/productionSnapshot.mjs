@@ -28,6 +28,30 @@ export async function fetchBuildInfo(origin, fetchImpl = fetch) {
   }
 }
 
+// The commit a Function really runs is on its Cloud Run revision. The labels of the Function
+// itself change as soon as an update is accepted, even when Cloud Run then refuses the revision.
+async function servedCommits(get, functions) {
+  const queue = Object.entries(functions);
+  const worker = async () => {
+    for (let next = queue.shift(); next; next = queue.shift()) {
+      const [id, fn] = next;
+      if (!fn.service || !fn.revision) {
+        // No revision, no provenance: the planner deploys such a Function again.
+        fn.sha = null;
+        fn.dirty = true;
+        continue;
+      }
+      const name = fn.service + '/revisions/' + fn.revision;
+      const revision = await get('run', 'v2/' + name);
+      if (revision.name?.split('/').at(-1) !== fn.revision)
+        throw new Error('unexpected revision of ' + id);
+      fn.sha = revision.labels?.commit_sha ?? null;
+      fn.dirty = fn.dirty || revision.labels?.commit_dirty !== 'false';
+    }
+  };
+  await Promise.all(Array.from({ length: 8 }, worker));
+}
+
 export async function collectSnapshot(reader, { fetchImpl = fetch } = {}) {
   const { get } = reader;
   const inventory = await get(
@@ -43,11 +67,12 @@ export async function collectSnapshot(reader, { fetchImpl = fetch } = {}) {
       state: fn.state,
       revision: fn.serviceConfig?.revision ?? null,
       service: fn.serviceConfig?.service ?? null,
-      sha: fn.labels?.commit_sha ?? null,
+      labelSha: fn.labels?.commit_sha ?? null,
       dirty: fn.labels?.commit_dirty === 'false' ? false : true,
       allTrafficOnLatestRevision: fn.serviceConfig?.allTrafficOnLatestRevision !== false,
     };
   }
+  await servedCommits(get, functions);
   const versions = await hostingVersions(get);
   const builds = {};
   for (const site of SITES) builds[site] = await fetchBuildInfo(ORIGINS[site], fetchImpl);

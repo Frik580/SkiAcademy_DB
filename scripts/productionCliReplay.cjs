@@ -114,7 +114,9 @@ const policy = makePolicy(
     serviceIdentityOperations: scope.operations,
     expiresAt: new Date(Date.now() + 60000).toISOString(),
   },
-  (name) => get('run', 'v2', name)
+  (name) => get('run', 'v2', name),
+  undefined,
+  { pause: async () => {} }
 );
 const cli = (p) => require('firebase-tools/lib/' + p);
 const fn = (p) => cli('deploy/functions/' + p);

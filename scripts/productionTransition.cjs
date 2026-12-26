@@ -17,14 +17,12 @@ const pending = null;
 
 // The opposite: Functions already removed from the manifest and still to be deleted in Production
 // by `deploy:functions:prod:retire -- --transition <id>`, the only command that deletes one.
+// None is pending: ca-arch-01 (69 -> 67) was completed on 26.12.2026. Until the next one is pinned
+// here by its own reviewed change, nothing can delete a Function. A retirement is a frozen object:
+//   id       the --transition argument and part of the typed phrase
 //   deletes  the exact callable Functions; none of them has a job or a trigger
-//   sha      the commit both must run: it only answers TEST_SESSIONS_RETIRED
-// Set back to null by a reviewed change once they are gone.
-const retiring = Object.freeze({
-  id: 'ca-arch-01',
-  deletes: Object.freeze(['executeTestSessionLifecycle', 'queryTestSessionReadModels']),
-  sha: 'db62652562c8d1054e8c91c37bd0bc1adf7d7e0b',
-});
+//   sha      the reviewed commit all of them must run
+const retiring = null;
 
 const phraseOf = (transition) =>
   'CREATE ' + transition.creates.length + ' FUNCTIONS ' + transition.id;

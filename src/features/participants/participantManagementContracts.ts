@@ -1,5 +1,3 @@
-import { LIVE_CANONICAL_EXECUTION_SCOPE } from '@ski-academy/shared-domain/canonical/canonicalScope';
-import { participantAvatarStoragePath as scopedParticipantAvatarStoragePath } from '@ski-academy/shared-domain/canonical/testStoragePaths';
 import { type ManagedParticipantPickerAgeProjection } from '@ski-academy/shared-domain';
 import type { ManagedParticipantOption } from '../lesson-bookings/lessonBookingContracts';
 
@@ -151,9 +149,6 @@ export function hasManagedParticipantProfileChanges(
   );
 }
 
-/** Storage object path for a LIVE participant-scoped avatar upload. */
-export function participantAvatarStoragePath(participantId: string): string {
-  return scopedParticipantAvatarStoragePath(LIVE_CANONICAL_EXECUTION_SCOPE, participantId);
-}
+export { participantAvatarStoragePath } from '@ski-academy/shared-domain/canonical/storagePaths';
 
 export { resolveParticipantAvatarUrl } from './participantAvatarUrl';

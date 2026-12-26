@@ -1,4 +1,3 @@
-import { ProtectedImage } from '../../media/ProtectedImage';
 import { calculateParticipantStage } from '@ski-academy/shared-domain/canonical/participantLevelProgression';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -440,7 +439,7 @@ export const YourJourneySection: React.FC<YourJourneySectionProps> = ({
           draggable={false}
           aria-hidden="true"
           fallback={
-            <ProtectedImage
+            <img
               src={optimizedImageUrl(bgOriginUrl, 1920)}
               alt=""
               loading="lazy"

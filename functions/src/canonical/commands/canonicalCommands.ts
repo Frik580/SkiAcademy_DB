@@ -141,7 +141,7 @@ export function createCanonicalCommands(
       }
 
       const normalized = parsed.data as CommandEnvelope<Kind>;
-      const policyError = getCommandPolicyError(normalized, scopedEnvironment.scope, invocation);
+      const policyError = getCommandPolicyError(normalized, invocation);
       if (policyError) {
         return commandErrorResult(
           normalized.kind,

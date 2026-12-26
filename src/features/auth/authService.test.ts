@@ -23,7 +23,7 @@ describe('LIVE Account signup write', () => {
       avatarUrl: '',
       dataScope: 'test',
       testSessionId: 'untrusted_client_session',
-    } as UserProfile & { testSessionId: string };
+    } as unknown as UserProfile;
 
     await saveUserProfileService(profile);
 

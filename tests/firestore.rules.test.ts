@@ -34,7 +34,6 @@ import {
   CourseSchema,
   paymentIdFromBookingId,
   timestampFromDate,
-  TestSessionSchema,
 } from '@ski-academy/shared-domain';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -350,19 +349,16 @@ describe('CA-SEC-05B direct wallet and chat scope boundaries', () => {
         activeTestSessionId: sessionId,
       });
       for (const id of [sessionId, otherSessionId]) {
-        await setDoc(
-          doc(db, `test_sessions/${id}`),
-          TestSessionSchema.parse({
-            ...metadata,
-            testSessionId: id,
-            schemaVersion: 1,
-            status: 'active',
-            label: 'Security fixture',
-            createdByAccountId: OWNER_ID,
-            config: { startingBalanceKzt: 100, clonedCourseIds: [] },
-            inventoryRevision: 0,
-          })
-        );
+        await setDoc(doc(db, `test_sessions/${id}`), {
+          ...metadata,
+          testSessionId: id,
+          schemaVersion: 1,
+          status: 'active',
+          label: 'Security fixture',
+          createdByAccountId: OWNER_ID,
+          config: { startingBalanceKzt: 100, clonedCourseIds: [] },
+          inventoryRevision: 0,
+        });
       }
       await setDoc(doc(db, walletPath), wallet('test', sessionId));
     });

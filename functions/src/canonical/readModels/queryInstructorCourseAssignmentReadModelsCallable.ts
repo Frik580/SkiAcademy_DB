@@ -11,15 +11,14 @@ import {
   resolveCallableInstructorId,
 } from './resolveCallableInstructorId';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryInstructorCourseAssignmentReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryInstructorCourseAssignmentReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryInstructorCourseAssignmentReadModelsInputSchema,
       request.data
     );
@@ -33,16 +32,8 @@ export function createQueryInstructorCourseAssignmentReadModelsHandler(firestore
     }
 
     try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: parsedAccountId.data,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      await requireLiveAccount(firestore, parsedAccountId.data);
+      const readContext = createReadModelRequestContext(firestore);
       const userSnap = await readContext.account(parsedAccountId.data);
       const instructorId = resolveCallableInstructorId(
         readCallableAccountProfile(userSnap.data() as Record<string, unknown> | undefined)
@@ -54,13 +45,12 @@ export function createQueryInstructorCourseAssignmentReadModelsHandler(firestore
       return await queryInstructorCourseAssignmentReadModels(firestore, input, {
         instructorId,
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof Error && error.message === 'invalid_cursor') {
         throw new HttpsError('invalid-argument', 'The cursor is invalid.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

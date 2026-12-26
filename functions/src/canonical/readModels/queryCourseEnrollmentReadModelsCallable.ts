@@ -16,20 +16,18 @@ import {
 } from './resolveCallableInstructorId';
 import { ReadModelAccessDeniedError } from './readModelAccessDenied';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryCourseEnrollmentReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryCourseEnrollmentReadModelsInputSchema,
       request.data
     );
 
-    const isGuestScope = input.scope === 'guest_single';
     const isAuthenticatedScope =
       input.scope === 'account_hot' ||
       input.scope === 'account_history' ||
@@ -50,15 +48,8 @@ export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestor
         accountId = parsedAccountId.data;
       }
 
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          ...(isGuestScope ? {} : { accountId, accountLifecycleStatus: 'active' as const }),
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      if (accountId) await requireLiveAccount(firestore, accountId);
+      const readContext = createReadModelRequestContext(firestore);
 
       if (input.scope === 'instructor_roster' && accountId) {
         const userSnap = await readContext.account(accountId);
@@ -75,7 +66,6 @@ export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestor
         instructorId,
         guestActionSecret: readGuestActionTokenSecret(),
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof InvalidCourseEnrollmentReadCursorError) {
@@ -84,7 +74,7 @@ export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestor
       if (error instanceof ReadModelAccessDeniedError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

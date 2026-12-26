@@ -16,10 +16,9 @@ import {
   InstructorIdSchema,
   CorrelationIdSchema,
   TestSessionIdSchema,
-  TestSessionSchema,
-  testCanonicalExecutionScope,
   canonicalTimestampToEpochMs,
 } from '@ski-academy/shared-domain';
+import { FieldValue } from 'firebase-admin/firestore';
 import { createProductionCanonicalCommands } from '../canonical/commands/canonicalCommands';
 import { createAuthoritativeCommandClock } from '../canonical/commands/commandClock';
 import { createFirestoreCanonicalTransactionExecutor } from '../canonical/transactions/firestoreTransactionExecutor';
@@ -28,7 +27,6 @@ import { sweepLessonBookingAttendanceOutcomes } from '../canonical/bookings/book
 import { seedLessonPricingSettingsFixture } from '../../testSupport/lessonPricingSettingsFixture';
 import { canonicalCourseDeliveryFixtures } from '@ski-academy/shared-domain/testing';
 import { queryLessonBookingReadModels } from '../canonical/readModels/lessonBookingReadModels';
-import { syncInstructorLessonRevenue } from '../canonical/readModels/instructorLessonRevenueProjection';
 import { revenueBooking, revenuePayment } from '../../../tests/helpers/instructorRevenueFixtures';
 
 const require = createRequire(import.meta.url);
@@ -45,8 +43,9 @@ const enabled = Boolean(
   process.env.FIRESTORE_EMULATOR_HOST && process.env.FIREBASE_AUTH_EMULATOR_HOST
 );
 const target = { projectId: 'demo-ski-school-e2e', databaseId: '(default)', entrypoint: 'staging' };
+// TEST records restored from an old backup: the reset tool still removes them.
 const sessionId = TestSessionIdSchema.parse('test_session_reset');
-const scope = testCanonicalExecutionScope(sessionId);
+const scope = { dataScope: 'test' as const, testSessionId: sessionId };
 const accountId = AccountIdSchema.parse('account_reset_one');
 const otherId = AccountIdSchema.parse('account_reset_two');
 const participantId = ParticipantIdSchema.parse('participant_reset_one');
@@ -176,21 +175,19 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
       capacity: { totalSeats: 10, availableSeats: 10 },
     });
     await ports.db.doc('courses/course_config/days/day_one').set({ instructorId, startsAt: at });
-    await ports.db.doc(`test_sessions/${sessionId}`).set(
-      TestSessionSchema.parse({
-        testSessionId: sessionId,
-        schemaVersion: 1,
-        status: 'closed',
-        label: 'Reset emulator rehearsal',
-        createdByAccountId: accountId,
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 0,
-        revision: 1,
-        createdAt: at,
-        updatedAt: at,
-        audit,
-      })
-    );
+    await ports.db.doc(`test_sessions/${sessionId}`).set({
+      testSessionId: sessionId,
+      schemaVersion: 1,
+      status: 'closed',
+      label: 'Reset emulator rehearsal',
+      createdByAccountId: accountId,
+      config: { startingBalanceKzt: 0, clonedCourseIds: [] },
+      inventoryRevision: 0,
+      revision: 1,
+      createdAt: at,
+      updatedAt: at,
+      audit,
+    });
     await seedLessonPricingSettingsFixture(ports.db, { decidedAt: at, correlationId });
     const data: Record<string, object> = {
       'bookings/booking_old': {
@@ -371,9 +368,17 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
     await ports.db
       .doc(`payments/payment_${id}`)
       .set(revenuePayment(id, { ...scope, payerAccountId: accountId }));
-    await syncInstructorLessonRevenue(ports.db, id);
     const path = `instructor_lesson_revenue/test_${sessionId}/instructors/revenue_instructor`;
-    expect((await ports.db.doc(path).get()).get('retainedAmount')).toBe(10000);
+    // Written by the retired Test Sessions projection.
+    await ports.db.doc(`instructor_lesson_revenue/test_${sessionId}`).set(scope);
+    await ports.db.doc(path).set({ retainedAmount: 10000, unavailableCount: 0, revision: 1 });
+    await ports.db.doc(`instructor_lesson_revenue_contributions/${id}`).set({
+      summaryPath: path,
+      retainedAmount: 10000,
+      unavailableCount: 0,
+      bookingRevision: 1,
+      paymentRevision: 1,
+    });
     const manifest = await preview();
     expect(manifest.blockers).toEqual([]);
     await expect(
@@ -394,7 +399,6 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
           accountId,
           instructorId,
           administratorActor: { accountId, role: 'administrator' } as never,
-          readScope: scope,
         }
       );
       expect(response.items).toEqual([]);
@@ -749,13 +753,18 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
     });
     expect((await ports.db.doc(MARKER).get()).get('status')).toBe('ready');
     await bootstrapEmptyAttendance(ports, manifest, manifest.sha256);
-    // Reopen only the test fixture AFTER the empty bootstrap, as the operator
-    // would do before smoke traffic. Production workers require an active session.
-    await ports.db.doc(`test_sessions/${sessionId}`).update({ status: 'active' });
+    // New traffic is LIVE only, so restamp the retained identity of this fixture.
+    for (const path of [
+      `users/${accountId}`,
+      `users/${accountId}/wallet/state`,
+      `participants/${participantId}`,
+      `instructors/${instructorId}`,
+    ])
+      await ports.db.doc(path).update({ dataScope: 'live', testSessionId: FieldValue.delete() });
     const executor = createFirestoreCanonicalTransactionExecutor(ports.db);
     const commands = (date: string) =>
       createProductionCanonicalCommands(
-        { scope, clock: createAuthoritativeCommandClock(new Date(date)) },
+        { clock: createAuthoritativeCommandClock(new Date(date)) },
         executor
       );
     const context = (key: string) => ({

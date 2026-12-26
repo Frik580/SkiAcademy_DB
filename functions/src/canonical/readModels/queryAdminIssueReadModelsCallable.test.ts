@@ -8,10 +8,6 @@ import {
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { createQueryAdminIssueReadModelsHandler } from './queryAdminIssueReadModelsCallable';
-import {
-  isTestScopeCollection,
-  missingTestScopeCollection,
-} from '../testSessions/missingTestScopeCollection';
 
 const accountId = AccountIdSchema.parse('account_admin_issue_callable_01');
 const timestamp = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
@@ -38,8 +34,6 @@ function createFirestore(role: 'admin' | 'user'): Firestore {
   };
   return {
     collection: (name: string) => {
-      if (name === 'test_actors')
-        return { doc: () => ({ get: async () => ({ exists: false, data: () => undefined }) }) };
       if (name === 'users') {
         return {
           doc: () => ({
@@ -51,7 +45,6 @@ function createFirestore(role: 'admin' | 'user'): Firestore {
         };
       }
       if (name === 'admin_issues') return query;
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     },
   } as unknown as Firestore;

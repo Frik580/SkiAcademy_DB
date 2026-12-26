@@ -86,7 +86,7 @@ import {
   participantPath,
 } from '../participantAccess/participantAccessStore';
 import { sanitizeInstructorPresentationAvatarUrl } from '../readModels/instructorPresentationAvatar';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 
 type IdentityAdminKind = Extract<
   CommandKind,
@@ -1981,11 +1981,9 @@ function linkInstructorCatalogHandler(
         targetAccount = parsed!;
         targetProfile = targetRead.data;
         // users/{accountId} is outside the transaction scope stamp. Linking is a
-        // LIVE identity binding, so a non-LIVE Account — including a persistent
-        // TestActor — must not become the linked Instructor. This check is
-        // independent of staging promotion. TEST execution of this command stays
-        // deferred at the command router (T42B-8_DEFERRED).
-        assertTestMutableSubjectScope({
+        // LIVE identity binding, so a non-LIVE Account restored from a backup
+        // must not become the linked Instructor.
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: targetProfile,

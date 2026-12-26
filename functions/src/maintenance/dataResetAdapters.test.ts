@@ -94,6 +94,33 @@ describe('reset derived-state adapters', () => {
     projectionActions({ rows: [rows[0]] }, [{ path: 'bookings/remove', kind: 'delete' }], now, bad);
     expect(bad.join()).toContain('Revenue rebuild blocked');
   });
+  it('compares the scope of restored TEST records and blocks a mixed Course', () => {
+    const scope = { dataScope: 'test', testSessionId: 'test_reset_scope' };
+    const run = (course: object, enrollment: object) => {
+      const blockers: string[] = [];
+      projectionActions(
+        {
+          rows: [
+            row(`courses/${fixture.course.courseId}`, { ...fixture.course, ...course }),
+            row('course_enrollments/remove', {
+              ...fixture.confirmedEnrollment,
+              enrollmentId: 'remove',
+              ...enrollment,
+            }),
+          ],
+        },
+        [{ path: 'course_enrollments/remove', kind: 'delete' }],
+        now,
+        blockers
+      );
+      return blockers.join();
+    };
+    expect(run(scope, scope)).toBe('');
+    expect(run(scope, { dataScope: 'live' })).toContain('CROSS_SCOPE_FORBIDDEN');
+    expect(run(scope, { ...scope, testSessionId: 'test_other_scope' })).toContain(
+      'CROSS_SCOPE_FORBIDDEN'
+    );
+  });
   it('requires durable intent for a missing object and rejects persistent/shared objects', () => {
     const object = {
       name: 'test-sessions/session/booking-chat/booking/file.jpg',

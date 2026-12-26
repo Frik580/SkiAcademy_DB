@@ -67,13 +67,11 @@ export const handleBookingChatMedia: Parameters<typeof onRequest>[0] = async (re
       throw new HttpsError('invalid-argument', 'Invalid upload id');
     // Private temporary objects; no user supplied prefix or resumable capability.
     // One bounded upload slot per account: aborted UUIDs cannot accumulate objects.
-    const prefix = path.sessionId
-      ? `test-sessions/${path.sessionId}/_chat-media-uploads/${uid}/`
-      : `_chat-media-uploads/${uid}/`;
+    const prefix = `_chat-media-uploads/${uid}/`;
     const chunks = Array.from({ length: PARTS }, (_, i) => bucket.file(`${prefix}${i}`));
     const runUploadWork = <T>(
-      work: (charge?: (uploads: number, bytes: number) => Promise<void>) => Promise<T>
-    ) => (path.sessionId ? work() : withLiveMediaUpload(db, uid, 'chat', work));
+      work: (charge: (uploads: number, bytes: number) => Promise<void>) => Promise<T>
+    ) => withLiveMediaUpload(db, uid, 'chat', work);
     const count = Number(req.query.count);
     const type = String(req.query.type ?? '');
     const completed = async () => {
@@ -135,38 +133,30 @@ export const handleBookingChatMedia: Parameters<typeof onRequest>[0] = async (re
         throw new HttpsError('invalid-argument', 'Invalid chunk');
       const alreadyPublished = await runUploadWork(async (charge) => {
         const chunk = chunks[index];
-        let previousGeneration: number | undefined;
-        let digest: string | undefined;
-        if (charge) {
-          // Close the race with a finish that commits just after the client's
-          // completion check. Normal first uploads do not need this lookup.
-          if (req.query.resume === 'true' && (await completed())) return true;
-          digest = mediaDigest(req.rawBody);
-          previousGeneration = 0;
-          try {
-            const [metadata] = await chunk.getMetadata();
-            if (
-              metadata.metadata?.uploadId === uploadId &&
-              metadata.metadata?.targetPath === path.path &&
-              metadata.metadata?.digest === digest
-            )
-              return false;
-            previousGeneration = Number(metadata.generation);
-          } catch (error) {
-            if ((error as { code?: unknown }).code !== 404) throw error;
-          }
-          await charge(0, req.rawBody.length);
+        // Close the race with a finish that commits just after the client's
+        // completion check. Normal first uploads do not need this lookup.
+        if (req.query.resume === 'true' && (await completed())) return true;
+        const digest = mediaDigest(req.rawBody);
+        let previousGeneration = 0;
+        try {
+          const [metadata] = await chunk.getMetadata();
+          if (
+            metadata.metadata?.uploadId === uploadId &&
+            metadata.metadata?.targetPath === path.path &&
+            metadata.metadata?.digest === digest
+          )
+            return false;
+          previousGeneration = Number(metadata.generation);
+        } catch (error) {
+          if ((error as { code?: unknown }).code !== 404) throw error;
         }
+        await charge(0, req.rawBody.length);
         await chunk.save(req.rawBody, {
           resumable: false,
-          ...(previousGeneration === undefined
-            ? {}
-            : {
-                preconditionOpts: { ifGenerationMatch: previousGeneration },
-              }),
+          preconditionOpts: { ifGenerationMatch: previousGeneration },
           metadata: {
             contentType: 'application/octet-stream',
-            metadata: { targetPath: path.path, uploadId, ...(digest ? { digest } : {}) },
+            metadata: { targetPath: path.path, uploadId, digest },
           },
         });
         return false;
@@ -178,7 +168,7 @@ export const handleBookingChatMedia: Parameters<typeof onRequest>[0] = async (re
     if (req.query.op !== 'finish') throw new HttpsError('invalid-argument', 'Invalid operation');
     if (!Number.isInteger(count) || count < 1 || count > PARTS)
       throw new HttpsError('invalid-argument', 'Invalid chunk count');
-    if (!path.sessionId && req.query.checkOnly === 'true') {
+    if (req.query.checkOnly === 'true') {
       assertSupportedChatMediaUploadType(type);
       if (await completed()) res.status(201).json({ path: path.path });
       else res.status(204).end();
@@ -193,7 +183,7 @@ export const handleBookingChatMedia: Parameters<typeof onRequest>[0] = async (re
         const limit = chatMediaUploadLimit(type);
         // A lost finish response must be recoverable after temporary parts are gone.
         if (await completed()) return;
-        await charge?.(1, 0);
+        await charge(1, 0);
         const buffers: Buffer[] = [];
         let size = 0;
         for (let i = 0; i < count; i++) {

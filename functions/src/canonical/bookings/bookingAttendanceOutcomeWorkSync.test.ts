@@ -6,7 +6,6 @@ import {
   attendanceIdFromBookingIdentity,
   AttendanceSchema,
   timestampFromDate,
-  TestSessionIdSchema,
   type Booking,
 } from '@ski-academy/shared-domain';
 import { canonicalBookingCollaborationFixtures } from '@ski-academy/shared-domain/testing';
@@ -22,7 +21,7 @@ import {
 } from './bookingAttendanceOutcomeWorkSync';
 
 const booking = canonicalBookingCollaborationFixtures.individualBooking;
-const testSessionId = TestSessionIdSchema.parse('test_session_booking_work_01');
+const testSessionId = 'test_session_booking_work_01';
 
 describe('Attendance migration evidence guard', () => {
   it.each([
@@ -120,34 +119,13 @@ function createFirestoreHarness(initial: Readonly<Record<string, Record<string, 
 }
 
 describe('Booking attendance outcome trigger scheduling guard', () => {
-  it('inherits TEST Booking scope into outcome work and never promotes it to LIVE', async () => {
-    const scopedBooking = {
-      ...withRevision(booking, 1),
-      dataScope: 'test',
-      testSessionId,
-    } as Booking;
-    const bookingPath = `bookings/${booking.bookingId}`;
-    const workPath = `booking_attendance_outcome_work/${booking.bookingId}`;
-    const harness = createFirestoreHarness({ [bookingPath]: raw(scopedBooking) });
-
-    await expect(
-      syncLessonBookingAttendanceOutcomeWorkForBookingWrite(harness.firestore, {
-        rawBookingId: booking.bookingId,
-        afterData: raw(scopedBooking),
-        now: new Date('2026-01-01T00:00:00.000Z'),
-      })
-    ).resolves.toBe('created');
-    expect(parseBookingAttendanceOutcomeWork(harness.documents.get(workPath))).toMatchObject({
-      dataScope: 'test',
-      testSessionId,
-    });
-  });
-
-  it('blocks malformed persisted Booking scope without creating LIVE work', async () => {
+  it.each([
+    ['restored TEST', { dataScope: 'test', testSessionId }],
+    ['malformed', { dataScope: 'live', testSessionId }],
+  ])('blocks a %s Booking without creating work', async (_, scope) => {
     const malformed = {
       ...withRevision(booking, 1),
-      dataScope: 'live',
-      testSessionId,
+      ...scope,
     } as unknown as Record<string, unknown>;
     const bookingPath = `bookings/${booking.bookingId}`;
     const workPath = `booking_attendance_outcome_work/${booking.bookingId}`;

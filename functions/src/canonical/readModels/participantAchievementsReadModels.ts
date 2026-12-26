@@ -9,9 +9,7 @@ import {
   type QueryParticipantAchievementsReadModelsInput,
   type QueryParticipantAchievementsReadModelsResult,
   ParticipantAchievementsReadModelSchema,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
 import { buildParticipantAccessTopology } from '../participantAccess/participantAccessAuthorization';
@@ -27,10 +25,9 @@ const MANAGED_PARTICIPANTS_LIMIT = 50;
 
 function toReadModel(
   participantId: ParticipantId,
-  data: Record<string, unknown> | undefined,
-  readScope: CanonicalReadScope
+  data: Record<string, unknown> | undefined
 ): ParticipantAchievementsReadModel {
-  if (!documentMatchesReadScope(readScope, data ?? {})) {
+  if (!isLiveCanonicalRecord(data ?? {})) {
     return emptyParticipantAchievementsReadModel(participantId);
   }
   const achievements = parseParticipantAchievements(data);
@@ -154,10 +151,8 @@ export async function queryParticipantAchievementsReadModels(
   options: Readonly<{
     accountId: AccountId;
     readContext?: ReadModelRequestContext;
-    readScope?: CanonicalReadScope;
   }>
 ): Promise<QueryParticipantAchievementsReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   const managedIds = await loadManagedParticipantIds(firestore, options.accountId);
   const requested = input.participantIds ?? [...managedIds];
   const uniqueRequested = [...new Set(requested)];
@@ -170,7 +165,7 @@ export async function queryParticipantAchievementsReadModels(
   return {
     scope: 'managed',
     items: uniqueRequested.map((participantId) =>
-      toReadModel(participantId, docs.get(participantId), readScope)
+      toReadModel(participantId, docs.get(participantId))
     ),
   };
 }

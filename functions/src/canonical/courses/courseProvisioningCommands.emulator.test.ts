@@ -4,7 +4,6 @@ import { initializeApp, getApps, deleteApp, type App } from 'firebase-admin/app'
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
   AccountIdSchema,
-  TestSessionIdSchema,
   AccountSchema,
   AggregateRevisionSchema,
   CorrelationIdSchema,
@@ -836,8 +835,10 @@ describe.sequential.runIf(runsOnFirestoreEmulator)('course provisioning emulator
     const aggregate = (await firestore.doc('courses/' + courseId).get()).data()!;
     const day = (await firestore.doc(courseDaysCollectionPath(courseId) + '/' + courseDayId).get()).data()!;
     const content = (await firestore.doc(courseCatalogContentPath(courseId)).get()).data()!;
-    const sessionId = TestSessionIdSchema.parse('test_session_catalog_inventory');
-    const testScope = { dataScope: 'test' as const, testSessionId: sessionId };
+    const testScope = {
+      dataScope: 'test' as const,
+      testSessionId: 'test_session_catalog_inventory',
+    };
     const batch = firestore.batch();
     const seeded: FirebaseFirestore.DocumentReference[] = [];
     const seed = (ref: FirebaseFirestore.DocumentReference, data: FirebaseFirestore.DocumentData) => {
@@ -870,7 +871,7 @@ describe.sequential.runIf(runsOnFirestoreEmulator)('course provisioning emulator
     try {
       const inventory = await inventoryCourseCatalog(firestore);
       expect(inventory.counts['live/archived']).toBe(205);
-      expect(inventory.counts['test/' + sessionId + '/active']).toBe(1);
+      expect(inventory.counts['invalid/active']).toBeUndefined();
       expect(inventory.invalidContent).toContainEqual({ id: 'course_z_inventory_unknown', scope: 'live' });
       expect(inventory.issues).toEqual(expect.arrayContaining([
         expect.objectContaining({ id: 'course_z_inventory_missing', lifecycle: 'active', problems: ['missing_content'] }),
@@ -898,11 +899,11 @@ describe.sequential.runIf(runsOnFirestoreEmulator)('course provisioning emulator
         ['course_z_inventory_snow', 'snowboard'],
         ['course_z_inventory_unset', undefined],
       ]);
-      const testPage = await queryCourseCatalogReadModels(firestore, { scope: 'product', page: {} },
-        { ...pageOptions, readScope: testScope });
-      expect(testPage.items.map((item) => item.courseId)).toEqual(['course_z_inventory_test']);
-      await expect(queryCourseCatalogReadModels(firestore, { scope: 'product', page },
-        { ...pageOptions, readScope: testScope })).rejects.toMatchObject({ code: 'failed-precondition' });
+      expect(
+        (
+          await queryCourseCatalogReadModels(firestore, { scope: 'product', page: {} }, pageOptions)
+        ).items.map((item) => item.courseId)
+      ).not.toContain('course_z_inventory_test');
     } finally {
       const cleanup = firestore.batch();
       for (const ref of seeded) cleanup.delete(ref);

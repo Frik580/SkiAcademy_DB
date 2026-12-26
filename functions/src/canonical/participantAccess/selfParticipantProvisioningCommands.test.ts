@@ -5,13 +5,9 @@ import {
   CorrelationIdSchema,
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
-  TestSessionIdSchema,
   accountCommandActor,
-  deriveCommandKey,
-  encodeCommandActorScope,
   participantManagementIdFromSelfProvisioning,
   selfParticipantIdFromAccountId,
-  testCanonicalExecutionScope,
   timestampFromDate,
   type CommandEnvelope,
 } from '@ski-academy/shared-domain';
@@ -39,13 +35,11 @@ function envelope(idempotencyKey: string): CommandEnvelope<'provision_self_parti
 }
 
 function commands(
-  executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>,
-  scope?: ReturnType<typeof testCanonicalExecutionScope>
+  executor: ReturnType<typeof createInMemoryCanonicalTransactionExecutor>
 ) {
   return createProductionCanonicalCommands(
     {
       clock: createAuthoritativeCommandClock(new Date('2026-01-01T00:00:00.000Z')),
-      ...(scope ? { scope } : {}),
     },
     executor
   );
@@ -509,210 +503,29 @@ describe('canonical self Participant provisioning', () => {
   });
 });
 
-const testSessionId = TestSessionIdSchema.parse('test_provision_self_01');
-const otherSessionId = TestSessionIdSchema.parse('test_provision_self_02');
-const testScope = testCanonicalExecutionScope(testSessionId);
-const dependentParticipantId = ParticipantIdSchema.parse('participant_test_dependent_unit');
-const dependentManagementId = ParticipantManagementIdSchema.parse('management_test_dependent_unit');
-
-function identityDocuments(
-  snapshot: ReturnType<ReturnType<typeof createInMemoryCanonicalTransactionExecutor>['snapshot']>
-) {
-  return [...snapshot.docs.entries()]
-    .filter(
-      ([path]) =>
-        path.startsWith('users/') ||
-        path.startsWith('participants/') ||
-        path.startsWith('participant_management/') ||
-        path.startsWith('participant_management_active_owner/')
-    )
-    .map(([path, document]) => [path, document.data] as const);
-}
-
-function seedProvisionedTestIdentity(input: {
-  readonly participantSessionId?: string;
-  readonly omitParticipantSession?: boolean;
-  readonly includeDependent?: boolean;
-  readonly profileDisplayName?: string;
-  readonly omitSelf?: boolean;
-} = {}) {
-  const seeded = seedExistingSelf({
-    displayName: 'Provisioned Self',
-    profileDisplayName: input.profileDisplayName ?? 'Provisioned Self',
-    ...(input.includeDependent
-      ? {
-          dependent: {
-            participantId: dependentParticipantId,
-            managementId: dependentManagementId,
-            displayName: 'Provisioned Dependent',
-          },
-        }
-      : {}),
-  });
-  const account = seeded.docs[`users/${accountId}`]!;
-  account.dataScope = 'test';
-  delete account.testSessionId;
-
-  if (input.omitSelf) {
-    delete seeded.docs[`participants/${seeded.existingParticipantId}`];
-    delete seeded.docs[`participant_management/${seeded.existingManagementId}`];
-    delete seeded.docs[`participant_management_active_owner/${seeded.existingParticipantId}`];
-  } else {
-    const participant = seeded.docs[`participants/${seeded.existingParticipantId}`]!;
-    participant.dataScope = 'test';
-    if (input.omitParticipantSession) {
-      delete participant.testSessionId;
-    } else {
-      participant.testSessionId = input.participantSessionId ?? testSessionId;
+describe('provision_self_participant over restored TEST records', () => {
+  it.each(['account', 'participant'] as const)(
+    'refuses a TEST %s without changing identity',
+    async (record) => {
+      const seeded = seedExistingSelf({ displayName: 'Self', profileDisplayName: 'Drifted Name' });
+      const path =
+        record === 'account'
+          ? `users/${accountId}`
+          : `participants/${seeded.existingParticipantId}`;
+      seeded.docs[path] = {
+        ...seeded.docs[path],
+        dataScope: 'test',
+        ...(record === 'participant' ? { testSessionId: 'test_provision_self_01' } : {}),
+      };
+      const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
+      const before = [...executor.snapshot().docs].map(([key, doc]) => [key, doc.data]);
+      expect(await commands(executor).execute(envelope('provision-restored-test-01'))).toMatchObject(
+        { status: 'error', error: { code: 'cross_scope_forbidden' } }
+      );
+      const identity = [...executor.snapshot().docs]
+        .map(([key, doc]) => [key, doc.data] as const)
+        .filter(([key]) => /^(users|participants|participant_management)/.test(key));
+      expect(identity).toEqual(before);
     }
-  }
-
-  if (input.includeDependent) {
-    const dependent = seeded.docs[`participants/${dependentParticipantId}`]!;
-    dependent.dataScope = 'test';
-    dependent.testSessionId = testSessionId;
-  }
-
-  return seeded;
-}
-
-describe('TestActor provision_self_participant existing identity', () => {
-  it('resolves an assigned TestActor with a provisioned TEST self Participant and does not mutate identity', async () => {
-    const seeded = seedProvisionedTestIdentity({ includeDependent: true, profileDisplayName: 'Drifted Name' });
-    const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
-    const before = identityDocuments(executor.snapshot());
-
-    const result = await commands(executor, testScope).execute(
-      envelope('provision-self-participant-v2')
-    );
-    expect(result).toMatchObject({ status: 'success' });
-    expect(result).not.toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden' },
-    });
-    expect(identityDocuments(executor.snapshot())).toEqual(before);
-    expect(
-      executor.snapshot().docs.get(`participants/${seeded.existingParticipantId}`)?.data
-    ).toMatchObject({
-      dataScope: 'test',
-      testSessionId,
-      displayName: 'Provisioned Self',
-    });
-    expect(executor.snapshot().docs.get(`users/${accountId}`)?.data).toMatchObject({
-      dataScope: 'test',
-      displayName: 'Drifted Name',
-    });
-    expect(executor.snapshot().docs.get(`users/${accountId}`)?.data.testSessionId).toBeUndefined();
-    expect(
-      executor.snapshot().docs.get(`participants/${dependentParticipantId}`)?.data.displayName
-    ).toBe('Provisioned Dependent');
-    expect(
-      [...executor.snapshot().docs.keys()].filter((path) => path.startsWith('participants/'))
-    ).toHaveLength(2);
-  });
-
-  it('fails closed when the assigned TestActor has no self Participant', async () => {
-    const seeded = seedProvisionedTestIdentity({ omitSelf: true });
-    const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
-    const result = await commands(executor, testScope).execute(envelope('provision-test-missing-01'));
-    expect(result).toMatchObject({
-      status: 'error',
-      error: {
-        code: 'blocked_relationship',
-        details: { resourceKind: 'participant', reason: 'conflict' },
-      },
-    });
-    expect(
-      [...executor.snapshot().docs.keys()].filter((path) => path.startsWith('participants/'))
-    ).toHaveLength(0);
-  });
-
-  it('fails closed when the self Participant is missing its session or belongs to another session', async () => {
-    const malformed = seedProvisionedTestIdentity({ omitParticipantSession: true });
-    const malformedExecutor = createInMemoryCanonicalTransactionExecutor(malformed.docs);
-    const malformedResult = await commands(malformedExecutor, testScope).execute(
-      envelope('provision-test-malformed-01')
-    );
-    expect(malformedResult).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden', details: { reason: 'malformed' } },
-    });
-
-    const crossSession = seedProvisionedTestIdentity({ participantSessionId: otherSessionId });
-    const crossExecutor = createInMemoryCanonicalTransactionExecutor(crossSession.docs);
-    const crossResult = await commands(crossExecutor, testScope).execute(
-      envelope('provision-test-cross-session-01')
-    );
-    expect(crossResult).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden', details: { reason: 'conflict' } },
-    });
-    expect(crossExecutor.snapshot().docs.get(`users/${accountId}`)?.data.dataScope).toBe('test');
-    expect(
-      crossExecutor.snapshot().docs.get(`participants/${crossSession.existingParticipantId}`)?.data
-        .testSessionId
-    ).toBe(otherSessionId);
-  });
-
-  it('keeps the public idempotency key in separate LIVE and TEST namespaces', () => {
-    const actorScope = encodeCommandActorScope(accountCommandActor(accountId));
-    const publicKey = 'provision-self-participant-v2';
-    expect(deriveCommandKey(actorScope, publicKey, { dataScope: 'live' })).not.toBe(
-      deriveCommandKey(actorScope, publicKey, testScope)
-    );
-  });
-
-  it('follows login order: assigned scope, existing identity, then starter-credit no-op', async () => {
-    const seeded = seedProvisionedTestIdentity({ includeDependent: true });
-    const wallet = {
-      accountId,
-      dataScope: 'test',
-      testSessionId,
-      currency: 'KZT',
-      balance: 100_000,
-      revision: 1,
-      eventRevision: 1,
-      createdAt: decidedAt,
-      updatedAt: decidedAt,
-    };
-    const marker = { granted: true, amountKzt: 0 };
-    seeded.docs[`users/${accountId}/wallet/state`] = wallet;
-    seeded.docs[`users/${accountId}/wallet/starter_credit_grant`] = marker;
-    seeded.docs['monetary_events/monetary_event_login_seed'] = { eventKind: 'wallet_credit' };
-    seeded.docs['settings/starter_credit'] = { amountKzt: 250 };
-    const executor = createInMemoryCanonicalTransactionExecutor(seeded.docs);
-    const provision = await commands(executor, testScope).execute(
-      envelope('provision-self-participant-v2')
-    );
-    expect(provision.status).toBe('success');
-    expect(
-      executor.snapshot().docs.get(`participants/${seeded.existingParticipantId}`)?.data
-    ).toMatchObject({ dataScope: 'test', testSessionId, displayName: 'Provisioned Self' });
-
-    const grant = await commands(executor, testScope).execute({
-      kind: 'grant_starter_credit',
-      context: {
-        actor: accountCommandActor(accountId),
-        exercisedCapability: 'account_owner',
-        idempotencyKey: 'grant-starter-credit-v1',
-        correlationId,
-        source: 'client_callable',
-      },
-      intent: {},
-    });
-    expect(grant).toMatchObject({ status: 'success' });
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data).toEqual(wallet);
-    expect(
-      executor.snapshot().docs.get(`users/${accountId}/wallet/starter_credit_grant`)?.data
-    ).toEqual(marker);
-    expect(
-      [...executor.snapshot().docs.keys()].filter((path) => path.startsWith('monetary_events/'))
-    ).toEqual(['monetary_events/monetary_event_login_seed']);
-    expect(executor.snapshot().docs.get('settings/starter_credit')?.data).toEqual({
-      amountKzt: 250,
-    });
-    expect(
-      [...executor.snapshot().docs.keys()].filter((path) => path.startsWith('participants/'))
-    ).toHaveLength(2);
-  });
+  );
 });

@@ -7,8 +7,7 @@ import {
   commandSuccessResult,
   evaluateAdminManagementRevocation,
   evaluateInstructorParticipantAccess,
-  identityDocumentMatchesReadScope,
-  LIVE_CANONICAL_EXECUTION_SCOPE,
+  isLiveCanonicalRecord,
   instructorRelationshipExpiresAt,
   instructorRelationshipIdFromPair,
   nextAggregateRevision,
@@ -1091,7 +1090,7 @@ async function assertInstructorMayBlockParticipant(
       const path = participantManagementPath(id);
       const read = await session.tx.get({ path });
       session.plan.planRead({ path, category: 'authorization_check' });
-      return identityDocumentMatchesReadScope(session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE, read.data)
+      return isLiveCanonicalRecord(read.data)
         ? parseParticipantManagement(read.data)
         : undefined;
     },

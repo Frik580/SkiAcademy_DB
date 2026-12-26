@@ -3,8 +3,7 @@ import {
   bookingScopedEvidenceFromQualifyingProgressReadBooking,
   bookingProvidesInstructorProgressReadEvidence,
   timestampFromDate,
-  documentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
   type BookingScopedParticipantAccessEvidence,
   type Booking,
   type InstructorId,
@@ -69,7 +68,6 @@ export async function findInstructorProgressReadBooking(
     instructorId: InstructorId;
     participantId: ParticipantId;
     at: ReturnType<typeof timestampFromDate>;
-    readScope?: CanonicalReadScope;
   }>
 ): Promise<Booking | undefined> {
   const bookingQuery = firestore
@@ -84,7 +82,7 @@ export async function findInstructorProgressReadBooking(
     const page = await (cursor ? bookingQuery.startAfter(cursor) : bookingQuery).limit(50).get();
     for (const doc of page.docs) {
       const data = doc.data();
-      if (input.readScope && !documentMatchesReadScope(input.readScope, data)) continue;
+      if (!isLiveCanonicalRecord(data)) continue;
       const booking = parseBooking(data);
       if (!booking) continue;
       if (bookingProvidesInstructorProgressReadEvidence({ ...input, booking })) return booking;

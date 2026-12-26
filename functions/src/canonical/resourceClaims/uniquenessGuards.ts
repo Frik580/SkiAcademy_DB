@@ -227,7 +227,7 @@ export async function readAndPlanAcquireActiveCourseEnrollmentGuard(
 ): Promise<{ readonly guard: ActiveCourseEnrollmentGuard; readonly hadExisting: boolean }> {
   const scope = session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE;
   const path = canonicalPaths
-    .activeCourseEnrollmentGuard(input.participantId, input.courseId, scope)
+    .activeCourseEnrollmentGuard(input.participantId, input.courseId)
     .slice(1);
   session.plan.planRead({ path, category: 'enrollment_guard' });
   const snapshot = await session.tx.get({ path });
@@ -283,11 +283,7 @@ export function commitAcquireActiveCourseEnrollmentGuard(
   existingBeforeWrite: boolean
 ): void {
   const path = canonicalPaths
-    .activeCourseEnrollmentGuard(
-      input.participantId,
-      input.courseId,
-      session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE
-    )
+    .activeCourseEnrollmentGuard(input.participantId, input.courseId)
     .slice(1);
   const mutationKind = existingBeforeWrite ? 'update' : 'create';
   applyEnrollmentGuardWrite(session, {
@@ -315,10 +311,10 @@ export async function moveActiveCourseEnrollmentGuard(
 ): Promise<ActiveCourseEnrollmentGuard> {
   const scope = session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE;
   const oldPath = canonicalPaths
-    .activeCourseEnrollmentGuard(input.participantId, input.oldCourseId, scope)
+    .activeCourseEnrollmentGuard(input.participantId, input.oldCourseId)
     .slice(1);
   const newPath = canonicalPaths
-    .activeCourseEnrollmentGuard(input.participantId, input.newCourseId, scope)
+    .activeCourseEnrollmentGuard(input.participantId, input.newCourseId)
     .slice(1);
 
   session.plan.planRead({ path: oldPath, category: 'enrollment_guard' });
@@ -407,11 +403,7 @@ export async function readAndPlanReleaseActiveCourseEnrollmentGuard(
   input: ReleaseActiveCourseEnrollmentGuardInput
 ): Promise<boolean> {
   const path = canonicalPaths
-    .activeCourseEnrollmentGuard(
-      input.participantId,
-      input.courseId,
-      session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE
-    )
+    .activeCourseEnrollmentGuard(input.participantId, input.courseId)
     .slice(1);
   session.plan.planRead({ path, category: 'enrollment_guard' });
   const snapshot = await session.tx.get({ path });
@@ -438,11 +430,7 @@ export function commitReleaseActiveCourseEnrollmentGuard(
   input: ReleaseActiveCourseEnrollmentGuardInput
 ): void {
   const path = canonicalPaths
-    .activeCourseEnrollmentGuard(
-      input.participantId,
-      input.courseId,
-      session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE
-    )
+    .activeCourseEnrollmentGuard(input.participantId, input.courseId)
     .slice(1);
   session.tx.delete({ path });
   commitQueuedCourseChatAccessWrites(session);

@@ -1,14 +1,11 @@
 import {
   CanonicalCommandError,
-  TEST_SESSION_COMMAND_SUPPORT,
   evaluateCommandContextAuthorization,
-  type CanonicalExecutionScope,
   type CommandContext,
   type CommandEnvelope,
   type CommandKind,
   type CommandSource,
   type ExercisedCapability,
-  type TestCommandSupportState,
 } from '@ski-academy/shared-domain';
 
 export type CommandInvocation = 'authenticated_callable' | 'guest_callable' | 'server';
@@ -58,7 +55,6 @@ type CommandPolicy = Readonly<{
   availability: 'available' | 'unavailable';
   modes: readonly CommandAccessMode[];
   objectAuthorization: 'handler' | 'none';
-  testBootstrap?: 'existing_self_identity' | 'starter_credit_noop';
   participantProgressContract?: 2;
   guestAdmission?: true;
 }>;
@@ -160,7 +156,7 @@ export const COMMAND_POLICIES = {
   finalize_booking_attendance: resource(adminOptIn),
   enforce_payment_start_gate: resource(admin, scheduler, reconciliation),
   resolve_attendance_outcome: resource(adminOptIn, scheduler, reconciliation),
-  provision_self_participant: { ...resource(owner), testBootstrap: 'existing_self_identity' },
+  provision_self_participant: resource(owner),
   create_participant: resource(...manager),
   update_participant_profile: resource(...manager, instructor, adminOptIn),
   complete_guest_participant_profile: resource(guest),
@@ -200,7 +196,7 @@ export const COMMAND_POLICIES = {
   review_kaspi_payment: resource(admin),
   set_kaspi_payment_enabled: configuration(admin),
   save_kaspi_configuration: resource(admin),
-  grant_starter_credit: { ...resource(owner), testBootstrap: 'starter_credit_noop' },
+  grant_starter_credit: resource(owner),
   // The finance handler supports trusted server administrator envelopes only.
   adjust_service_price: resource(serverAdmin),
   record_financial_correction: resource(admin),
@@ -227,18 +223,8 @@ export const COMMAND_POLICIES = {
   link_guest_course_enrollment_to_account_as_administrator: resource(admin),
 } satisfies Record<CommandKind, CommandPolicy>;
 
-export function getCommandPolicy(
-  kind: CommandKind
-): (CommandPolicy & { readonly testSupport: TestCommandSupportState }) | undefined {
-  if (
-    !Object.hasOwn(COMMAND_POLICIES, kind) ||
-    !Object.hasOwn(TEST_SESSION_COMMAND_SUPPORT, kind)
-  ) {
-    return undefined;
-  }
-  const policy = COMMAND_POLICIES[kind];
-  const testSupport = TEST_SESSION_COMMAND_SUPPORT[kind];
-  return policy && testSupport ? { ...policy, testSupport } : undefined;
+export function getCommandPolicy(kind: CommandKind): CommandPolicy | undefined {
+  return Object.hasOwn(COMMAND_POLICIES, kind) ? COMMAND_POLICIES[kind] : undefined;
 }
 
 export function findCommandAccessMode(
@@ -268,7 +254,6 @@ export function commandAccessModeMatchesInvocation(
 /** Used before dispatch and when a handler starts a separate, server-built command. */
 export function getCommandPolicyError(
   envelope: CommandEnvelope,
-  scope: CanonicalExecutionScope | undefined,
   invocation: CommandInvocation
 ): CanonicalCommandError | undefined {
   const { actor, source, exercisedCapability, correlationId } = envelope.context;
@@ -278,15 +263,6 @@ export function getCommandPolicyError(
   }
   if (policy.availability === 'unavailable') {
     return new CanonicalCommandError('unavailable', { correlationId });
-  }
-  if (
-    scope?.dataScope === 'test' &&
-    (source === 'guest_callable' || (policy.testSupport !== 'TEST_SUPPORTED' && !policy.testBootstrap))
-  ) {
-    return new CanonicalCommandError('cross_scope_forbidden', {
-      correlationId,
-      details: { reason: 'unsupported' },
-    });
   }
   const mode = findCommandAccessMode(policy, source, exercisedCapability);
   if (!mode || !commandAccessModeMatchesInvocation(mode, actor, invocation)) {

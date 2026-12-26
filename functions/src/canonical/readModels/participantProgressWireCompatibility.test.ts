@@ -7,15 +7,12 @@ vi.mock('./participantProgressReadModels', async (original) => ({
   ...(await original<typeof import('./participantProgressReadModels')>()),
   queryParticipantProgressReadModels: mocks.query,
 }));
-vi.mock('../testSessions/canonicalReadScopeResolver', async (original) => ({
-  ...(await original<typeof import('../testSessions/canonicalReadScopeResolver')>()),
-  resolveCanonicalReadScope: async () => ({ dataScope: 'live' }),
-}));
 import { createQueryParticipantProgressReadModelsHandler } from './queryParticipantProgressReadModelsCallable';
 
 const at = timestampFromDate(new Date('2026-10-01T00:00:00Z'));
 const account = {
   accountId: 'account_wire_01',
+  role: 'user',
   lifecycle: { status: 'active' },
   revision: 1,
   createdAt: at,

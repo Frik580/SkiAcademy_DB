@@ -3,10 +3,8 @@ import {
   ParticipantOccupancyReadModelSchema,
   QueryParticipantOccupancyReadModelsInput,
   QueryParticipantOccupancyReadModelsResultSchema,
-  LIVE_CANONICAL_READ_SCOPE,
   type AccountId,
   type QueryParticipantOccupancyReadModelsResult,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import { loadLessonBookingReadAuthorizationContext } from './lessonBookingReadModels';
 import {
@@ -45,12 +43,10 @@ export async function queryParticipantOccupancyReadModels(
   input: QueryParticipantOccupancyReadModelsInput,
   options: {
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryParticipantOccupancyReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
   const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+    options.readContext ?? createReadModelRequestContext(firestore);
   const authContext = await loadLessonBookingReadAuthorizationContext(
     firestore,
     accountId,
@@ -66,7 +62,6 @@ export async function queryParticipantOccupancyReadModels(
       const loaded = await loadParticipantOccupancyItems(firestore, {
         participantId,
         window,
-        readScope,
       });
       return {
         participantId,

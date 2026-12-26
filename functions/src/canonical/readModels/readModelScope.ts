@@ -5,61 +5,24 @@ import type {
 } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import type { z } from 'zod';
-import {
-  documentMatchesReadScope,
-  identityDocumentMatchesReadScope,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
-} from '@ski-academy/shared-domain';
-import { CanonicalExecutionScopeError } from '../testSessions/canonicalExecutionScopeResolver';
-import { peelRequestedTestSessionId } from '../testSessions/canonicalReadScopeResolver';
-import { testSessionsRetiredHttpsError } from '../testSessions/testSessionsRetired';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain';
+import { rejectRequestedTestSession } from '../scope/retiredTestSessions';
 
-export type ReadScopeMatchKind = 'resource' | 'identity';
-
-function matchesKind(
-  kind: ReadScopeMatchKind,
-  readScope: CanonicalReadScope,
-  persisted: unknown
-): boolean {
-  return kind === 'identity'
-    ? identityDocumentMatchesReadScope(readScope, persisted)
-    : documentMatchesReadScope(readScope, persisted);
-}
-
-export function readScopeOrLive(
-  readScope: CanonicalReadScope | undefined
-): CanonicalReadScope {
-  return readScope ?? LIVE_CANONICAL_READ_SCOPE;
-}
-
-export function parseIfVisibleInReadScope<T>(
+export function parseIfLive<T>(
   persisted: unknown,
-  parse: (value: Record<string, unknown> | undefined) => T | undefined,
-  readScope: CanonicalReadScope,
-  kind: ReadScopeMatchKind = 'resource'
+  parse: (value: Record<string, unknown> | undefined) => T | undefined
 ): T | undefined {
-  if (!matchesKind(kind, readScope, persisted ?? {})) {
-    return undefined;
-  }
+  if (!isLiveCanonicalRecord(persisted ?? {})) return undefined;
   return parse(persisted as Record<string, unknown> | undefined);
 }
 
-export function queryDocsMatchingReadScope(
-  docs: readonly QueryDocumentSnapshot[],
-  readScope: CanonicalReadScope,
-  kind: ReadScopeMatchKind = 'resource'
-): QueryDocumentSnapshot[] {
-  return docs.filter((doc) => matchesKind(kind, readScope, doc.data() ?? {}));
+export function liveDocs(docs: readonly QueryDocumentSnapshot[]): QueryDocumentSnapshot[] {
+  return docs.filter((doc) => isLiveCanonicalRecord(doc.data() ?? {}));
 }
 
-export function hideSnapshotIfOutsideReadScope(
-  snapshot: DocumentSnapshot,
-  readScope: CanonicalReadScope,
-  kind: ReadScopeMatchKind = 'resource'
-): DocumentSnapshot {
-  if (!snapshot.exists) return snapshot;
-  if (matchesKind(kind, readScope, snapshot.data() ?? {})) return snapshot;
+/** A TEST or malformed record looks like a missing one. */
+export function hideSnapshotUnlessLive(snapshot: DocumentSnapshot): DocumentSnapshot {
+  if (!snapshot.exists || isLiveCanonicalRecord(snapshot.data() ?? {})) return snapshot;
   return {
     exists: false,
     id: snapshot.id,
@@ -69,12 +32,8 @@ export function hideSnapshotIfOutsideReadScope(
   } as unknown as DocumentSnapshot;
 }
 
-export function scopeQuerySnapshot(
-  snapshot: QuerySnapshot,
-  readScope: CanonicalReadScope,
-  kind: ReadScopeMatchKind = 'resource'
-): QuerySnapshot {
-  const docs = queryDocsMatchingReadScope(snapshot.docs, readScope, kind);
+export function liveQuerySnapshot(snapshot: QuerySnapshot): QuerySnapshot {
+  const docs = liveDocs(snapshot.docs);
   return {
     ...snapshot,
     docs,
@@ -86,26 +45,11 @@ export function scopeQuerySnapshot(
   } as QuerySnapshot;
 }
 
-export function parseReadModelCallableData<T>(
-  schema: z.ZodType<T>,
-  data: unknown
-): { readonly input: T; readonly requestedTestSessionId?: unknown } {
-  const peeled = peelRequestedTestSessionId(data);
-  const parsed = schema.safeParse(peeled.rest);
+export function parseReadModelCallableData<T>(schema: z.ZodType<T>, data: unknown): T {
+  rejectRequestedTestSession(data);
+  const parsed = schema.safeParse(data);
   if (!parsed.success) {
     throw new HttpsError('invalid-argument', 'The request is invalid.');
   }
-  return {
-    input: parsed.data,
-    ...(peeled.requestedTestSessionId === undefined
-      ? {}
-      : { requestedTestSessionId: peeled.requestedTestSessionId }),
-  };
-}
-
-export function rethrowReadScopeHttpsError(error: unknown): never {
-  if (error instanceof CanonicalExecutionScopeError) {
-    throw testSessionsRetiredHttpsError();
-  }
-  throw error;
+  return parsed.data;
 }

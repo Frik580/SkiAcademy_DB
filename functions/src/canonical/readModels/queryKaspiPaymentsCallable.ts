@@ -3,8 +3,7 @@ import { FieldPath, type Firestore, type Query } from 'firebase-admin/firestore'
 import { z } from 'zod';
 import {
   KASPI_CONFIGURATION_PATH,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
+  isLiveCanonicalRecord,
   KaspiRequestIdSchema,
   KaspiRequestStatusSchema,
   CanonicalTimestampSchema,
@@ -25,7 +24,7 @@ import {
 import { parseAccount, parsePayment } from '../finance/financeStore';
 import { parseBooking } from '../bookings/bookingStore';
 import { parseCourseEnrollment } from '../courses/courseEnrollmentStore';
-import { testSessionsRetiredHttpsError } from '../testSessions/testSessionsRetired';
+import { testSessionsRetiredHttpsError } from '../scope/retiredTestSessions';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
 
 const InputSchema = z
@@ -74,12 +73,7 @@ export function createQueryKaspiPaymentsHandler(
     if (!parsed.success) throw new HttpsError('invalid-argument', 'Invalid payment query.');
     const input = parsed.data;
     if (input.scope === 'admin_configuration') {
-      const { readScope } = await resolveAdministratorCanonicalRead(firestore, call.auth?.uid, undefined, call.auth?.token ?? null);
-      if (readScope.dataScope !== 'live')
-        throw new HttpsError(
-          'failed-precondition',
-          'Manual payments are not available in test sessions.'
-        );
+      await resolveAdministratorCanonicalRead(firestore, call.auth?.uid, call.auth?.token ?? null);
       const data = normalizeFirestoreDocument(
         (await firestore.doc(KASPI_CONFIGURATION_PATH).get()).data()
       );
@@ -162,18 +156,13 @@ export function createQueryKaspiPaymentsHandler(
     if (!call.auth?.uid) throw new HttpsError('unauthenticated', 'Sign in required.');
     const admin = input.scope === 'admin' || input.scope === 'history';
     if (admin) {
-      const { readScope } = await resolveAdministratorCanonicalRead(firestore, call.auth.uid, undefined, call.auth.token ?? null);
-      if (readScope.dataScope !== 'live')
-        throw new HttpsError(
-          'failed-precondition',
-          'Manual payments are not available in test sessions.'
-        );
+      await resolveAdministratorCanonicalRead(firestore, call.auth.uid, call.auth.token ?? null);
     } else {
       const profile = (await firestore.doc(`users/${call.auth.uid}`).get()).data();
       const account = parseAccount(profile);
       if (!account || account.lifecycle.status !== 'active')
         throw new HttpsError('permission-denied', 'Payment access denied.');
-      if (!documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile))
+      if (!isLiveCanonicalRecord(profile))
         throw testSessionsRetiredHttpsError();
     }
     if (input.scope === 'mine' && input.requestId) {

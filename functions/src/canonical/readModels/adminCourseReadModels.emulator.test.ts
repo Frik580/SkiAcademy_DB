@@ -8,8 +8,6 @@ import {
   CourseIdSchema,
   CourseSchema,
   InstructorIdSchema,
-  TestSessionIdSchema,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { canonicalCourseDeliveryFixtures } from '@ski-academy/shared-domain/testing';
@@ -203,7 +201,7 @@ describeEmulator('admin Course read models', () => {
           });
       })
     );
-    const testSessionId = TestSessionIdSchema.parse('test_admin_course_emulator_count_hidden_01');
+    const testSessionId = 'test_admin_course_emulator_count_hidden_01';
     await Promise.all([
       firestore
         .collection('course_enrollments')
@@ -253,105 +251,5 @@ describeEmulator('admin Course read models', () => {
     expect(result.item?.authorizedActions.map((action) => action.kind)).not.toContain(
       'remove_course_day'
     );
-  });
-
-  it('keeps aggregate counts and the Attendance guard inside the Test Session scope', async () => {
-    const testSessionId = TestSessionIdSchema.parse('test_admin_course_emulator_scope_01');
-    const otherSessionId = TestSessionIdSchema.parse('test_admin_course_emulator_scope_02');
-    const scopedCourse = CourseSchema.parse({
-      ...course(activeCourseId, 'active'),
-      dataScope: 'test',
-      testSessionId,
-    });
-    const dayId = CourseDayIdSchema.parse('course_day_admin_emulator_test_scope_01');
-    const day = CourseDaySchema.parse({
-      ...canonicalCourseDeliveryFixtures.courseDays[0],
-      courseId: activeCourseId,
-      dataScope: 'test',
-      testSessionId,
-      courseDayId: dayId,
-      dayOrder: 1,
-      interval: futureDayInterval,
-      actualInstructorIds: [instructorId],
-    });
-    await Promise.all([
-      firestore.collection('courses').doc(activeCourseId).set(scopedCourse),
-      firestore.doc(`courses/${activeCourseId}/days/${dayId}`).set(day),
-      firestore.collection('instructors').doc(instructorId).set({
-        id: instructorId,
-        name: 'Course Coach',
-        isAvailable: true,
-      }),
-      firestore
-        .collection('course_enrollments')
-        .doc('course_enrollment_admin_emulator_other_session')
-        .set({
-          courseId: activeCourseId,
-          lifecycle: { status: 'confirmed' },
-          dataScope: 'test',
-          testSessionId: otherSessionId,
-        }),
-      firestore
-        .collection('course_enrollments')
-        .doc('course_enrollment_admin_emulator_live_scope')
-        .set({
-          courseId: activeCourseId,
-          lifecycle: { status: 'confirmed' },
-          dataScope: 'live',
-        }),
-      firestore
-        .collection('attendance')
-        .doc('attendance_admin_course_emulator_other_session')
-        .set({
-          subject: { courseId: activeCourseId },
-          dataScope: 'test',
-          testSessionId: otherSessionId,
-        }),
-      firestore
-        .collection('attendance')
-        .doc('attendance_admin_course_emulator_live_scope')
-        .set({
-          subject: { courseId: activeCourseId },
-          dataScope: 'live',
-        }),
-    ]);
-
-    const readDetail = () =>
-      queryAdminCourseReadModels(
-        firestore,
-        { kind: 'administrator', accountId: adminAccountId },
-        { scope: 'admin_course_detail', courseId: activeCourseId },
-        { readScope: testCanonicalReadScope(testSessionId) }
-      );
-    const result = await readDetail();
-
-    expect(result.scope).toBe('admin_course_detail');
-    if (result.scope !== 'admin_course_detail') return;
-    expect(result.item).toMatchObject({ activeEnrollmentCount: 0, totalEnrollmentCount: 0 });
-    expect(result.item?.authorizedActions.map((action) => action.kind)).toContain(
-      'remove_course_day'
-    );
-
-    const attendance = firestore
-      .collection('attendance')
-      .doc('attendance_admin_course_emulator_same_session');
-    await attendance.set({
-      subject: { courseId: activeCourseId },
-      dataScope: 'test',
-      testSessionId,
-    });
-    try {
-      const withAttendance = await readDetail();
-      if (withAttendance.scope !== 'admin_course_detail') throw new Error('unexpected scope');
-      expect(withAttendance.item).toMatchObject({
-        activeEnrollmentCount: 0,
-        totalEnrollmentCount: 0,
-      });
-      expect(withAttendance.item?.authorizedActions.map((action) => action.kind)).not.toContain(
-        'remove_course_day'
-      );
-    } finally {
-      await attendance.delete();
-    }
   });
 });

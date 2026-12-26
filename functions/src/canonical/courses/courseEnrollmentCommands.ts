@@ -128,8 +128,7 @@ import {
   resolveManagedEnrollmentAuthorization,
   type CourseEnrollmentCreationAuthorization,
 } from './courseEnrollmentAuthorization';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
-import { assertPayerAccountAuthority } from '../testSessions/persistentTestAccountAuthority';
+import { assertLiveSubject, assertPayerAccountAuthority } from '../scope/liveResourceScope';
 import {
   assertGuestActorMatchesEnrollment,
   assertGuestCourseEnrollmentRequestContext,
@@ -631,7 +630,7 @@ async function createCourseEnrollmentsHandler(
         existingParticipant: ReturnType<typeof parseParticipant>
       ) => {
         const participantRecord = assertManagedParticipantRecord(envelope, existingParticipant);
-        assertTestMutableSubjectScope({
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: participantRecord,
@@ -686,8 +685,8 @@ async function createCourseEnrollmentsHandler(
             details: { resourceKind: 'participant', reason: 'conflict' },
           });
         }
-        await assertPayerAccountAuthority({
-          session,
+        assertPayerAccountAuthority({
+          scope: session.scope,
           correlationId: envelope.context.correlationId,
           accountId: authorization.payerAccountId!,
           account: payerAccount,

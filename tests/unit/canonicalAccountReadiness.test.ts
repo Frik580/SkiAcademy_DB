@@ -56,9 +56,9 @@ describe('canonical Account readiness for client read sync', () => {
     );
   });
 
-  it('preserves active canonical test accounts in their assigned read scope', () => {
+  it('never treats a former TEST Account as ready', () => {
     expect(isCanonicalAccountReadyForReads({ ...canonical, dataScope: 'test' }, accountId)).toBe(
-      true
+      false
     );
   });
 });

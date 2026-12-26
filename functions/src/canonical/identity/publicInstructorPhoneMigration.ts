@@ -1,8 +1,7 @@
 import {
   InstructorIdSchema,
-  LIVE_CANONICAL_READ_SCOPE,
   PublicInstructorPhoneSchema,
-  documentMatchesReadScope,
+  isLiveCanonicalRecord,
   nextAggregateRevision,
   parseInstructorCatalogRevision,
 } from '@ski-academy/shared-domain';
@@ -52,7 +51,7 @@ function refusal(
 ): PublicPhoneRefusal | undefined {
   const data = snapshot.data();
   if (!data) return 'not_found';
-  if (!documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, data)) return 'not_live';
+  if (!isLiveCanonicalRecord(data)) return 'not_live';
   if (text(data.publicPhoneNumber)) return 'already_published';
   const previous = text(data.phoneNumber);
   if (!previous) return 'no_previous_number';
@@ -68,9 +67,7 @@ export async function planPublicInstructorPhones(firestore: Firestore) {
     .limit(INSTRUCTOR_LIMIT + 1)
     .get();
   if (snapshot.size > INSTRUCTOR_LIMIT) throw new Error('Too many instructors for one plan');
-  const live = snapshot.docs.filter((doc) =>
-    documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, doc.data())
-  );
+  const live = snapshot.docs.filter((doc) => isLiveCanonicalRecord(doc.data()));
   const waiting = live.filter(
     (doc) => text(doc.get('phoneNumber')) && !text(doc.get('publicPhoneNumber'))
   );

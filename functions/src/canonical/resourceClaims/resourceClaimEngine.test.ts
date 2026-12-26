@@ -16,8 +16,7 @@ import {
   CourseEnrollmentIdSchema,
   CourseIdSchema,
   ParticipantManagementIdSchema,
-  TestSessionIdSchema,
-  testCanonicalExecutionScope,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
 } from '@ski-academy/shared-domain';
 import { createInMemoryCanonicalTransactionExecutor } from '../transactions';
 import { scopeCanonicalTransactionSession } from '../transactions/scopedCanonicalTransaction';
@@ -45,8 +44,6 @@ const instructorId = InstructorIdSchema.parse('instructor_claim_engine_01');
 const participantId = ParticipantIdSchema.parse('participant_claim_engine_01');
 const decidedAt = new Date('2026-01-15T08:00:00.000Z');
 const metadata = { correlationId, commandId, decidedAt };
-const testSessionId = TestSessionIdSchema.parse('test_session_claim_engine_01');
-const testScope = testCanonicalExecutionScope(testSessionId);
 
 let sharedExecutor = createInMemoryCanonicalTransactionExecutor();
 
@@ -167,7 +164,7 @@ describe('resource claim engine', () => {
     });
   });
 
-  it('persists scoped v2 claim and guard records without LIVE/TEST collisions', async () => {
+  it('persists LIVE v2 claim and guard records', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor();
     const identity = instructorIdentity(
       'booking_claim_engine_scoped',
@@ -175,41 +172,31 @@ describe('resource claim engine', () => {
     );
     const claimInterval = interval('2026-01-15T09:00:00.000Z', '2026-01-15T10:00:00.000Z');
 
-    async function acquire(scope: { dataScope: 'live' } | typeof testScope) {
-      return executor.runAtomic({
-        correlationId,
-        run: async (baseSession) => {
-          const session = scopeCanonicalTransactionSession(baseSession, scope);
-          const plan = await readAndPlanAcquireResourceClaim(session, {
-            ...metadata,
-            identity,
-            interval: claimInterval,
-          });
-          await session.transitionToWrites();
-          commitResourceClaimPlan(session, plan, metadata);
-          return plan;
-        },
-      });
+    const livePlan = await executor.runAtomic({
+      correlationId,
+      run: async (baseSession) => {
+        const session = scopeCanonicalTransactionSession(
+          baseSession,
+          LIVE_CANONICAL_EXECUTION_SCOPE
+        );
+        const plan = await readAndPlanAcquireResourceClaim(session, {
+          ...metadata,
+          identity,
+          interval: claimInterval,
+        });
+        await session.transitionToWrites();
+        commitResourceClaimPlan(session, plan, metadata);
+        return plan;
+      },
+    });
+    for (const [path, strategyVersion] of [
+      [livePlan.claimPath, 'claim:v2'],
+      [livePlan.guardWrites[0]!.path, 'guard:v2'],
+    ] as const) {
+      const data = executor.snapshot().docs.get(path)?.data;
+      expect(data).toMatchObject({ dataScope: 'live', strategyVersion });
+      expect(data).not.toHaveProperty('testSessionId');
     }
-
-    const livePlan = await acquire({ dataScope: 'live' });
-    const testPlan = await acquire(testScope);
-    expect(livePlan.claim.claimId).not.toBe(testPlan.claim.claimId);
-    expect(executor.snapshot().docs.get(livePlan.claimPath)?.data).toMatchObject({
-      dataScope: 'live',
-      strategyVersion: 'claim:v2',
-    });
-    expect(executor.snapshot().docs.get(testPlan.claimPath)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId,
-      strategyVersion: 'claim:v2',
-    });
-    expect(livePlan.guardWrites[0]?.path).not.toBe(testPlan.guardWrites[0]?.path);
-    expect(executor.snapshot().docs.get(testPlan.guardWrites[0]!.path)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId,
-      strategyVersion: 'guard:v2',
-    });
   });
 
   it('rejects overlapping instructor claims', async () => {

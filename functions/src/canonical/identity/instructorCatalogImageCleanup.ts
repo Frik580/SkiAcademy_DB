@@ -1,5 +1,4 @@
 import {
-  LIVE_CANONICAL_EXECUTION_SCOPE,
   instructorAssetStoragePath,
   type InstructorId,
   type OutboxObligationDraft,
@@ -10,7 +9,7 @@ export const INSTRUCTOR_CATALOG_IMAGE_CLEANUP_TEMPLATE_ID =
 export const INSTRUCTOR_CATALOG_IMAGE_CLEANUP_TEMPLATE_VERSION = 'v1' as const;
 
 export function instructorCatalogImageStoragePath(instructorId: InstructorId): string {
-  return instructorAssetStoragePath(LIVE_CANONICAL_EXECUTION_SCOPE, instructorId);
+  return instructorAssetStoragePath(instructorId);
 }
 
 export function instructorCatalogImageCleanupOutboxDraft(input: {

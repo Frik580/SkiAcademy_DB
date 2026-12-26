@@ -11,12 +11,7 @@ import type { CommandKind } from './commands/commandKinds';
 import { CommandSuccessResultSchema, type CommandResult } from './commands/commandResults';
 import { canonicalDeterministicHash } from './deterministicIdentity';
 import { CommandErrorTransportSchema } from './errors';
-import {
-  CommandIdSchema,
-  CorrelationIdSchema,
-  TestSessionIdSchema,
-  type CommandId,
-} from './identifiers';
+import { CommandIdSchema, CorrelationIdSchema, type CommandId } from './identifiers';
 import { canonicalPaths } from './paths';
 import { CanonicalTimestampSchema } from './primitives';
 import {
@@ -52,8 +47,7 @@ export type StoredCommandResult = z.output<typeof StoredCommandResultSchema>;
 export const CommandIdempotencyRecordSchema = z
   .object({
     schemaVersion: z.literal(COMMAND_IDEMPOTENCY_SCHEMA_VERSION),
-    dataScope: z.enum(['live', 'test']),
-    testSessionId: TestSessionIdSchema.optional(),
+    dataScope: z.literal('live'),
     actorScope: z.string().min(1),
     commandKind: CommandKindSchema,
     fingerprint: CommandFingerprintSchema,
@@ -63,19 +57,7 @@ export const CommandIdempotencyRecordSchema = z
     decidedAt: CanonicalTimestampSchema,
     createdAt: CanonicalTimestampSchema,
   })
-  .strict()
-  .superRefine((record, context) => {
-    if (
-      (record.dataScope === 'live' && record.testSessionId !== undefined) ||
-      (record.dataScope === 'test' && record.testSessionId === undefined)
-    ) {
-      context.addIssue({
-        code: 'custom',
-        path: ['testSessionId'],
-        message: 'testSessionId must be present exactly for TEST scope',
-      });
-    }
-  });
+  .strict();
 
 export type CommandIdempotencyRecord = z.output<typeof CommandIdempotencyRecordSchema>;
 

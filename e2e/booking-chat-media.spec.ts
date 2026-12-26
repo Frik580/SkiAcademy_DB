@@ -660,32 +660,11 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           `test-sessions/test_session_a/booking-chat/${booking.bookingId}/photo.jpg`
         )
       ).status
-    ).toBe(403);
-    const { TestActorSchema } = requireFunctions(
-      '@ski-academy/shared-domain'
-    ) as typeof import('@ski-academy/shared-domain');
+    ).toBe(400);
     const testSessionId = `test_session_media_${booking.bookingId}`;
     const testBookingId = `booking_media_test_${booking.bookingId}`;
     // Restore only this scenario's fixtures, including the outsider's LIVE/TEST identity.
-    testDocumentsBefore.push(
-      ...(await db.getAll(
-        db.doc(`users/${runtime.studentBUid}`),
-        db.doc(`test_actors/${runtime.studentBUid}`)
-      ))
-    );
-    await db.doc(`test_actors/${runtime.studentBUid}`).set(
-      TestActorSchema.parse({
-        revision: 1,
-        createdAt: original.createdAt,
-        updatedAt: original.updatedAt,
-        audit: original.audit,
-        accountId: runtime.studentBUid,
-        participantIds: [runtime.studentBParticipantId],
-        kind: 'test_parent',
-        allowed: true,
-        dataScope: 'test',
-      })
-    );
+    testDocumentsBefore.push(await db.doc(`users/${runtime.studentBUid}`).get());
     const testPath = `test-sessions/${testSessionId}/booking-chat/${testBookingId}/test.jpg`;
     await db.doc(`users/${runtime.studentBUid}`).update({ dataScope: 'test' });
     testStoragePaths.push(testPath);
@@ -714,9 +693,9 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           bytes: [...image],
         }
       )
-    ).toEqual([403, 403]);
-    expect((await browserRead(outsider.page, outsider.token, testPath)).status).toBe(403);
-    expect((await browserRead(page, studentToken, testPath)).status).toBe(403);
+    ).toEqual([400, 400]);
+    expect((await browserRead(outsider.page, outsider.token, testPath)).status).toBe(400);
+    expect((await browserRead(page, studentToken, testPath)).status).toBe(400);
     expect((await browserRead(outsider.page, outsider.token, livePath)).status).toBe(403);
     const avatarPath = `test-actors/${runtime.studentBParticipantId}/avatar.jpg`;
     testStoragePaths.push(avatarPath);
@@ -741,16 +720,16 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
           bytes: upload ? [...image] : undefined,
         }
       );
-    for (const [target, upload] of [
-      [`participant-avatars/${runtime.studentBParticipantId}/avatar.jpg`, true],
-      [avatarPath, true],
-      [avatarPath, false],
+    for (const [target, upload, status] of [
+      [`participant-avatars/${runtime.studentBParticipantId}/avatar.jpg`, true, 403],
+      [avatarPath, true, 400],
+      [avatarPath, false, 405],
     ] as const) {
-      expect(await avatarRequest(outsider.page, outsider.token, target, upload)).toBe(403);
+      expect(await avatarRequest(outsider.page, outsider.token, target, upload)).toBe(status);
     }
-    expect(await avatarRequest(page, studentToken, avatarPath)).toBe(403);
+    expect(await avatarRequest(page, studentToken, avatarPath)).toBe(405);
     console.log(
-      'Browser roles: student/instructor/admin 200; outsider 403; owner/instructor revocation 403; TEST paths and TEST identity 403'
+      'Browser roles: student/instructor/admin 200; outsider 403; owner/instructor revocation 403; TEST identity 403; TEST paths 400/405'
     );
   } catch (error) {
     for (const [index, rolePage] of rolePages.entries()) {

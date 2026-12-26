@@ -1,7 +1,7 @@
 import {
   CanonicalCommandError,
   PersistedCanonicalScopeError,
-  assertSameCanonicalScope,
+  assertLiveCanonicalScope,
   canonicalScopeFields,
   type CanonicalExecutionScope,
 } from '@ski-academy/shared-domain';
@@ -46,19 +46,6 @@ const SCOPE_STAMPED_COLLECTIONS = new Set([
   'instructor_rating_summaries',
 ]);
 
-// TEST identities are fixture-seeded. TEST may read only same-session
-// identities; participant/instructor writes remain unsupported there.
-const TEST_FAIL_CLOSED_COLLECTIONS = new Set(['participants', 'instructors']);
-
-const TEST_UNSUPPORTED_WRITE_COLLECTIONS = new Set([
-  'participants',
-  'instructors',
-  'homework',
-  'settings',
-  'lesson_pricing_settings',
-  'provider_event_receipts',
-]);
-
 function transactionCollection(path: string): string {
   const segments = path.replace(/^\//, '').split('/');
   if (segments[0] === 'users' && segments[2] === 'wallet' && segments[3] === 'state') {
@@ -67,12 +54,8 @@ function transactionCollection(path: string): string {
   return segments[0] ?? '';
 }
 
-function shouldAssertRead(path: string, scope: CanonicalExecutionScope): boolean {
-  const collection = transactionCollection(path);
-  return (
-    SCOPE_STAMPED_COLLECTIONS.has(collection) ||
-    (scope.dataScope === 'test' && TEST_FAIL_CLOSED_COLLECTIONS.has(collection))
-  );
+function isScopeStamped(path: string): boolean {
+  return SCOPE_STAMPED_COLLECTIONS.has(transactionCollection(path));
 }
 
 function scopeError(
@@ -95,7 +78,7 @@ export function scopeCanonicalTransactionSession(
 
   const assertCompatible = (path: string, data: Record<string, unknown>): void => {
     try {
-      assertSameCanonicalScope(scope, data);
+      assertLiveCanonicalScope(data);
       compatiblePaths.add(path);
     } catch (error) {
       if (error instanceof PersistedCanonicalScopeError) {
@@ -106,7 +89,7 @@ export function scopeCanonicalTransactionSession(
   };
 
   const stamp = (path: string, data: Record<string, unknown>): Record<string, unknown> => {
-    if (!SCOPE_STAMPED_COLLECTIONS.has(transactionCollection(path))) {
+    if (!isScopeStamped(path)) {
       return data;
     }
     if (data.dataScope !== undefined || data.testSessionId !== undefined) {
@@ -119,25 +102,13 @@ export function scopeCanonicalTransactionSession(
     return { ...withoutSessionId, ...canonicalScopeFields(scope) };
   };
 
-  const assertTestWriteAllowed = (path: string): void => {
-    if (
-      scope.dataScope === 'test' &&
-      TEST_UNSUPPORTED_WRITE_COLLECTIONS.has(transactionCollection(path))
-    ) {
-      throw new CanonicalCommandError('cross_scope_forbidden', {
-        correlationId: base.correlationId,
-        details: { reason: 'unsupported' },
-      });
-    }
-  };
-
   const tx: CanonicalTransactionOperations = {
     get phase() {
       return base.tx.phase;
     },
     async get(ref: CanonicalTransactionDocumentRef) {
       const result = await base.tx.get(ref);
-      if (result.exists && result.data && shouldAssertRead(ref.path, scope)) {
+      if (result.exists && result.data && isScopeStamped(ref.path)) {
         assertCompatible(ref.path, result.data);
       } else if (!result.exists) {
         compatiblePaths.add(ref.path);
@@ -147,22 +118,17 @@ export function scopeCanonicalTransactionSession(
     async query(input: CanonicalTransactionCollectionQuery) {
       const results = await base.tx.query(input);
       for (const result of results) {
-        if (result.data && shouldAssertRead(result.path, scope)) {
+        if (result.data && isScopeStamped(result.path)) {
           assertCompatible(result.path, result.data);
         }
       }
       return results;
     },
     create(ref, data) {
-      assertTestWriteAllowed(ref.path);
       base.tx.create(ref, stamp(ref.path, data));
     },
     update(ref, data) {
-      assertTestWriteAllowed(ref.path);
-      if (
-        SCOPE_STAMPED_COLLECTIONS.has(transactionCollection(ref.path)) &&
-        !compatiblePaths.has(ref.path)
-      ) {
+      if (isScopeStamped(ref.path) && !compatiblePaths.has(ref.path)) {
         throw new CanonicalCommandError('cross_scope_forbidden', {
           correlationId: base.correlationId,
           details: { reason: 'conflict' },
@@ -171,11 +137,7 @@ export function scopeCanonicalTransactionSession(
       base.tx.update(ref, stamp(ref.path, data));
     },
     delete(ref) {
-      assertTestWriteAllowed(ref.path);
-      if (
-        SCOPE_STAMPED_COLLECTIONS.has(transactionCollection(ref.path)) &&
-        !compatiblePaths.has(ref.path)
-      ) {
+      if (isScopeStamped(ref.path) && !compatiblePaths.has(ref.path)) {
         throw new CanonicalCommandError('cross_scope_forbidden', {
           correlationId: base.correlationId,
           details: { reason: 'conflict' },

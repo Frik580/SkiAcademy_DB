@@ -7,10 +7,6 @@ import {
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import { queryInstructorCourseAssignmentReadModels } from './instructorCourseAssignmentReadModels';
-import {
-  isTestScopeCollection,
-  missingTestScopeCollection,
-} from '../testSessions/missingTestScopeCollection';
 
 const instructorId = InstructorIdSchema.parse('instructor_assignment_mixed');
 const activeCourseId = CourseIdSchema.parse('course_assignment_mixed_active');
@@ -137,7 +133,6 @@ function createMixedFirestore(): Firestore {
           }),
         };
       }
-      if (isTestScopeCollection(name)) return missingTestScopeCollection();
       throw new Error(`Unexpected collection: ${name}`);
     },
     collectionGroup: () => ({
@@ -326,7 +321,6 @@ describe('queryInstructorCourseAssignmentReadModels day scope', () => {
         if (name.startsWith('courses/') && name.endsWith('/days') && courseDays) {
           return { get: async () => ({ docs: courseDays.map((day) => ({ data: () => day })) }) };
         }
-        if (isTestScopeCollection(name)) return missingTestScopeCollection();
         throw new Error(`Unexpected collection: ${name}`);
       },
       collectionGroup: () => ({

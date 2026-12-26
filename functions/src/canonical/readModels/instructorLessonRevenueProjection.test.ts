@@ -90,22 +90,29 @@ describe('completed lesson canonical retained revenue', () => {
     ).toMatchObject({ retainedAmount: 10000, unavailableCount: 0 });
   });
 
-  it('preserves Booking and Payment revisions and partitions each test session', () => {
-    const fields = { dataScope: 'test', testSessionId: 'test_revenue' };
+  it('preserves Booking and Payment revisions', () => {
     expect(
       completedLessonRevenueContribution(
         'revenue_booking',
-        revenueBooking('revenue_booking', {
-          ...fields,
-          revision: 8,
-        }),
-        revenuePayment('revenue_booking', { ...fields, revision: 12 })
+        revenueBooking('revenue_booking', { revision: 8 }),
+        revenuePayment('revenue_booking', { revision: 12 })
       )
     ).toMatchObject({
-      summaryPath: 'instructor_lesson_revenue/test_test_revenue/instructors/revenue_instructor',
+      summaryPath: 'instructor_lesson_revenue/live/instructors/revenue_instructor',
       bookingRevision: 8,
       paymentRevision: 12,
       retainedAmount: 10000,
     });
+  });
+
+  it('ignores a restored TEST Booking and stops on a malformed one', () => {
+    const contribution = (scope: object) =>
+      completedLessonRevenueContribution(
+        'revenue_booking',
+        revenueBooking('revenue_booking', scope),
+        revenuePayment()
+      );
+    expect(contribution({ dataScope: 'test', testSessionId: 'test_revenue' })).toBeUndefined();
+    expect(() => contribution({ dataScope: 'live', testSessionId: 'test_revenue' })).toThrow();
   });
 });

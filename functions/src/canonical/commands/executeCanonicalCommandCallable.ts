@@ -2,13 +2,13 @@ import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { error as logError } from 'firebase-functions/logger';
 import type { Firestore } from 'firebase-admin/firestore';
 import type {
-  CanonicalExecutionScope,
   CommandKind,
   CommandResult,
 } from '@ski-academy/shared-domain';
 import {
   CanonicalCommandError,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
 } from '@ski-academy/shared-domain';
 import { instructorCatalogPath } from '../bookings/bookingStore';
 import { hasInstructorAccountLink } from '../participantAccess/instructorIdentity';
@@ -27,7 +27,6 @@ import {
 } from './mapCommandError';
 import { parseAuthenticatedCallableCommandTransportInput } from './guestCallableTransportAdapter';
 import {
-  isAdministratorProfile,
   resolveCallableAccountContext,
   type CallableAccountProfile,
 } from './resolveCallableAccountContext';
@@ -38,12 +37,8 @@ import {
   requireAdministratorAccountSessionPolicy,
   requireRecentAdministratorAuthentication,
 } from '../../security/administratorSession';
-import {
-  CanonicalExecutionScopeError,
-  createFirestoreCanonicalExecutionScopeStore,
-  resolveCanonicalExecutionScope,
-} from '../testSessions';
-import { testSessionsRetiredHttpsError } from '../testSessions/testSessionsRetired';
+import { requireLiveAccountRecord } from '../scope/liveAccount';
+import { testSessionsRetiredHttpsError } from '../scope/retiredTestSessions';
 
 function readCallableAccountProfile(
   data: Record<string, unknown> | undefined
@@ -65,13 +60,6 @@ function mapCallableContextError(error: unknown): never {
     if (error.message === 'forbidden' || error.message === 'forbidden_capability') {
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
-  }
-  throw error;
-}
-
-function mapExecutionScopeError(error: unknown): never {
-  if (error instanceof CanonicalExecutionScopeError) {
-    throw testSessionsRetiredHttpsError();
   }
   throw error;
 }
@@ -117,12 +105,11 @@ export function createExecuteCanonicalCommandHandler(
   const runtime = createCanonicalCommandRuntime(firestore, {
     guestActionTokenSecret: readGuestActionTokenSecret(),
   });
-  const executionScopeStore = createFirestoreCanonicalExecutionScopeStore(firestore);
 
   async function execute(
     auth: NonNullable<CanonicalCallableRequest['auth']>,
     transportInput: ReturnType<typeof parseAuthenticatedCallableCommandTransportInput>,
-    audit: { scope: 'LIVE' | 'TEST' | 'unresolved' },
+    audit: { scope: 'LIVE' | 'unresolved' },
     isAdministratorReplay: boolean
   ): Promise<CommandResult<CommandKind>> {
     const authUid = auth.uid;
@@ -176,24 +163,15 @@ export function createExecuteCanonicalCommandHandler(
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
 
-    let executionScope: CanonicalExecutionScope;
-    try {
-      executionScope = await resolveCanonicalExecutionScope(executionScopeStore, {
-        accountId: accountContext.accountId,
-        accountLifecycleStatus: account?.lifecycle.status,
-        isAdministrator: isAdministratorProfile(profile),
-        accountRecord: userData,
-        requestedTestSessionId: transportInput.requestedTestSessionId,
-      });
-    } catch (error) {
-      mapExecutionScopeError(error);
-    }
-    audit.scope = executionScope.dataScope === 'test' ? 'TEST' : 'LIVE';
+    // The transport wrapper refuses a requested session first. This check keeps the handler safe alone.
+    if (transportInput.requestedTestSessionId !== undefined) throw testSessionsRetiredHttpsError();
+    requireLiveAccountRecord(userData);
+    audit.scope = 'LIVE';
 
-    if (isAdministratorReplay && (executionScope.dataScope !== 'live' || accountContext.source !== 'admin_callable')) {
+    if (isAdministratorReplay && accountContext.source !== 'admin_callable') {
       throw new HttpsError('permission-denied', 'The administrative authority has changed.');
     }
-    if (executionScope.dataScope === 'live' && accountContext.source === 'admin_callable') {
+    if (accountContext.source === 'admin_callable') {
       requireAdministratorAccountSessionPolicy(userData, auth.token);
       await checkAdministratorSession(auth.token);
       if (needsAdministratorStepUp(transportInput)) {
@@ -203,28 +181,24 @@ export function createExecuteCanonicalCommandHandler(
 
     if (accountContext.instructorId) {
       const { accountId, instructorId } = accountContext;
-      if (!identityDocumentMatchesReadScope(executionScope, userData)) {
+      if (!isLiveCanonicalRecord(userData)) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
       const catalog = (await firestore.doc(instructorCatalogPath(instructorId)).get()).data();
       if (
         !hasInstructorAccountLink(catalog, instructorId, accountId) ||
-        !identityDocumentMatchesReadScope(executionScope, catalog)
+        !isLiveCanonicalRecord(catalog)
       ) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
     }
 
     const envelope = buildCommandEnvelopeFromCallable(accountContext, transportInput);
-    const requiresCurrentAdministrator =
-      accountContext.source === 'admin_callable' ||
-      transportInput.requestedTestSessionId !== undefined;
+    const isAdministratorCommand = accountContext.source === 'admin_callable';
     const commands = runtime.createCommands(
-      executionScope,
-      requiresCurrentAdministrator ? accountContext.accountId : undefined,
-      executionScope.dataScope === 'live' && accountContext.source === 'admin_callable'
-        ? auth.token
-        : undefined
+      LIVE_CANONICAL_EXECUTION_SCOPE,
+      isAdministratorCommand ? accountContext.accountId : undefined,
+      isAdministratorCommand ? auth.token : undefined
     );
 
     try {
@@ -277,7 +251,7 @@ export function createExecuteCanonicalCommandHandler(
     }
 
     const transportInput = parseAuthenticatedCallableCommandTransportInput(request);
-    const audit: { scope: 'LIVE' | 'TEST' | 'unresolved' } = { scope: 'unresolved' };
+    const audit: { scope: 'LIVE' | 'unresolved' } = { scope: 'unresolved' };
     try {
       return await execute(auth, transportInput, audit, expectedUid !== undefined);
     } catch (error) {

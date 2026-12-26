@@ -4,7 +4,7 @@ import {
   evaluateParticipantInstructorAccessAuthorizedActions,
   evaluateParticipantManagementAccess,
   instructorRelationshipIdFromPair,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   participantBlockIdFromDirection,
   sanitizeParticipantBlockReasonForReadModel,
   type Account,
@@ -20,8 +20,6 @@ import {
   type CanonicalTimestamp,
   type ReadModelAccountManagerActor,
   type ReadModelInstructorActor,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
 import { parseInstructorCatalog } from '../bookings/bookingStore';
@@ -158,7 +156,6 @@ async function buildParticipantInstructorAccessReadModel(
     now: CanonicalTimestamp;
     readContext: ReadModelRequestContext;
     preloaded?: PreloadedAccessEntities;
-    requireUnblocked?: boolean;
   }>
 ): Promise<ParticipantInstructorAccessReadModel | undefined> {
   const instructorSnap = await input.readContext.instructor(input.instructorId);
@@ -265,9 +262,7 @@ async function buildParticipantInstructorAccessReadModel(
       relationship,
       readManagement: async (id) => {
         const data = (await input.readContext.participantManagement(id)).data();
-        return identityDocumentMatchesReadScope(input.readContext.readScope, data)
-          ? parseParticipantManagement(data)
-          : undefined;
+        return isLiveCanonicalRecord(data) ? parseParticipantManagement(data) : undefined;
       },
     });
     const topology = buildParticipantAccessTopology({
@@ -282,10 +277,8 @@ async function buildParticipantInstructorAccessReadModel(
       bookingScopedEvidence: [],
     });
     if (!access.allowed) {
-      if (input.requireUnblocked && access.reason === 'blocked') return undefined;
       const booking = await findInstructorProgressReadBooking(input.firestore, {
         ...request,
-        readScope: input.readContext.readScope,
       });
       if (!booking) return undefined;
       canWrite = bookingProvidesInstructorProgressEvidence({ ...request, booking });
@@ -336,15 +329,10 @@ export async function queryParticipantInstructorAccessReadModels(
     readonly instructorId?: InstructorId;
     readonly now?: Date;
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
-    readonly requireUnblocked?: boolean;
   }
 ): Promise<QueryParticipantInstructorAccessReadModelsResult> {
   const now = timestampFromDate(options.now ?? new Date());
-  const readScope =
-    options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext =
-    options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
 
   if (input.scope === 'account_manager') {
     const auth = await loadTargetedAccountManagerAuthorization(
@@ -394,7 +382,6 @@ export async function queryParticipantInstructorAccessReadModels(
     instructorId: input.instructorId,
     now,
     readContext,
-    requireUnblocked: options.requireUnblocked,
   });
   return { scope: input.scope, ...(item ? { item } : {}) };
 }

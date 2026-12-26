@@ -18,19 +18,11 @@ export const LIVE_CHAT_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] a
 export const LIVE_CHAT_VIDEO_TYPES = ['video/mp4', 'video/webm'] as const;
 /** Public LIVE protected images: JPEG/PNG/WebP only. */
 export const LIVE_PROTECTED_IMAGE_TYPES = LIVE_CHAT_IMAGE_TYPES;
-/** Existing protected-image contract: GIF stays available to TEST session images. */
-export const PROTECTED_IMAGE_TYPES = [
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-] as const;
 
 export const CHAT_IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 export const CHAT_VIDEO_MAX_BYTES = 50 * 1024 * 1024;
 /** Same bound the public image proxy already uses; header parsing only. */
 export const MAX_IMAGE_PIXELS = 40_000_000;
-const LIVE_PUBLIC_IMAGE_PREFIX = /^(participant-avatars|courses|instructors|kaspi-qr)\//;
 
 const IMAGE_FORMAT_BY_TYPE: Record<string, 'jpeg' | 'png' | 'webp' | 'gif'> = {
   'image/jpeg': 'jpeg',
@@ -53,16 +45,9 @@ export function isLiveChatVideoType(type: string): boolean {
   return (LIVE_CHAT_VIDEO_TYPES as readonly string[]).includes(type);
 }
 
-/**
- * Scope-aware protected-image allowlist. LIVE public catalog/participant images
- * follow the ordinary image policy (no GIF); TEST session images keep the
- * historical GIF support.
- */
-export function isAllowedProtectedImageType(path: string, type: string): boolean {
-  const allowed: readonly string[] = LIVE_PUBLIC_IMAGE_PREFIX.test(path)
-    ? LIVE_PROTECTED_IMAGE_TYPES
-    : PROTECTED_IMAGE_TYPES;
-  return allowed.includes(type);
+/** Public catalog and Participant images follow the ordinary image policy (no GIF). */
+export function isAllowedProtectedImageType(type: string): boolean {
+  return (LIVE_PROTECTED_IMAGE_TYPES as readonly string[]).includes(type);
 }
 
 /** Upload-only allowlist. Reading legacy objects keeps its own family check. */

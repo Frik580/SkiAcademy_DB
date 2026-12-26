@@ -1,7 +1,7 @@
 import {
+  assertLiveStorageOwner,
   bookingChatStoragePath,
-  parseResourceStorageScope,
-} from '@ski-academy/shared-domain/canonical/testStoragePaths';
+} from '@ski-academy/shared-domain/canonical/storagePaths';
 
 export function resolveBookingChatAttachmentStoragePath(
   booking: {
@@ -16,6 +16,6 @@ export function resolveBookingChatAttachmentStoragePath(
   if (!threadId) {
     throw new Error('MISSING_CHAT_THREAD');
   }
-  const scope = parseResourceStorageScope(booking);
-  return bookingChatStoragePath(scope, threadId, fileName);
+  assertLiveStorageOwner(booking);
+  return bookingChatStoragePath(threadId, fileName);
 }

@@ -7,10 +7,7 @@ import {
   CorrelationIdSchema,
   CourseEnrollmentIdSchema,
   CourseEnrollmentSchema,
-  ParticipantIdSchema,
   PaymentSchema,
-  TestActorAssignmentSchema,
-  TestActorSchema,
   WalletSchema,
   accountCommandActor,
   activityLogIdFromCommandId,
@@ -20,9 +17,7 @@ import {
   paymentIdFromBookingId,
   paymentIdFromCourseEnrollmentId,
   providerEventReceiptIdFromProviderEvent,
-  TestSessionIdSchema,
   resolveCommandIdempotencyIdentity,
-  testCanonicalExecutionScope,
   timestampFromDate,
   type CommandEnvelope,
   type Payment,
@@ -868,127 +863,44 @@ describe('grant_starter_credit', () => {
     expect(result.status === 'error' ? result.error.code : '').toBe('forbidden');
   });
 
-  it('leaves a TEST wallet and historical starter marker unchanged', async () => {
-    const sessionId = TestSessionIdSchema.parse('test_finance_starter_01');
-    const wallet = WalletSchema.parse({
-      accountId,
-      dataScope: 'test',
-      testSessionId: sessionId,
-      currency: 'KZT',
-      balance: 100_000,
-      revision: 1,
-      eventRevision: 1,
-      createdAt: decidedAt,
-      updatedAt: decidedAt,
-    });
-    const marker = { granted: true, amountKzt: 0 };
+  it('refuses starter credit for a restored TEST account without writes', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor({
       [`users/${accountId}`]: { ...seedAccount(), dataScope: 'test' },
-      [`users/${accountId}/wallet/state`]: wallet,
-      [`users/${accountId}/wallet/starter_credit_grant`]: marker,
       'settings/starter_credit': { amountKzt: 250 },
-      'monetary_events/monetary_event_finance_seed': { eventKind: 'wallet_credit' },
     });
-    const writesBefore = executor.snapshot().writesAttempted;
-
-    const result = await createProductionCanonicalCommands(
-      { ...environment(), scope: testCanonicalExecutionScope(sessionId) },
-      executor
-    ).execute(grantEnvelope('grant-starter-credit-v1'));
-
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data).toEqual(wallet);
-    expect(
-      executor.snapshot().docs.get(`users/${accountId}/wallet/starter_credit_grant`)?.data
-    ).toEqual(marker);
-    expect(executor.snapshot().docs.get('settings/starter_credit')?.data).toEqual({
-      amountKzt: 250,
-    });
-    expect(monetaryEventCount(executor.snapshot())).toBe(1);
-    expect(executor.snapshot().writesAttempted).toBe(writesBefore);
-  });
-
-  it('does not create a starter marker or wallet for a TEST account that has none', async () => {
-    const sessionId = TestSessionIdSchema.parse('test_finance_starter_02');
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${accountId}`]: { ...seedAccount(), dataScope: 'test' },
-    });
-
-    const result = await createProductionCanonicalCommands(
-      { ...environment(), scope: testCanonicalExecutionScope(sessionId) },
-      executor
-    ).execute(grantEnvelope('grant-starter-credit-v1'));
-
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)).toBeUndefined();
-    expect(
-      executor.snapshot().docs.get(`users/${accountId}/wallet/starter_credit_grant`)
-    ).toBeUndefined();
-    expect(monetaryEventCount(executor.snapshot())).toBe(0);
-    expect(executor.snapshot().writesAttempted).toBe(0);
-  });
-
-  it('pays a TEST booking from the wallet of a persistent TestActor account', async () => {
-    const sessionId = TestSessionIdSchema.parse('test_finance_payer_a01');
-    const scope = { dataScope: 'test' as const, testSessionId: sessionId };
-    const parsedAccountId = AccountSchema.parse({
-      ...seedAccount(),
-      dataScope: 'test',
-    }).accountId;
-    const audit = {
-      createdByCommandId: 'command_seed_account',
-      lastChangedByCommandId: 'command_seed_account',
-      correlationId,
-    };
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [`users/${accountId}`]: { ...seedAccount(), dataScope: 'test' as const },
-      [`bookings/${bookingId}`]: { ...seedBooking(), ...scope },
-      [`payments/${paymentId}`]: { ...seedPayment(), ...scope },
-      [`users/${accountId}/wallet/state`]: { ...seedWallet(100_000), ...scope },
-      [`test_actors/${accountId}`]: TestActorSchema.parse({
-        accountId: parsedAccountId,
-        participantIds: [ParticipantIdSchema.parse('participant_finance_cmd_01')],
-        kind: 'test_parent',
-        allowed: true,
-        dataScope: 'test',
-        revision: 1,
-        createdAt: decidedAt,
-        updatedAt: decidedAt,
-        audit,
-      }),
-      [`test_actor_assignments/${accountId}`]: TestActorAssignmentSchema.parse({
-        accountId: parsedAccountId,
-        activeTestSessionId: sessionId,
-        revision: 1,
-        updatedAt: decidedAt,
-        audit,
-      }),
-    });
-    const envelope = walletPayBookingEnvelope('wallet-pay-persistent-payer');
-    const result = await createProductionCanonicalCommands(
-      { ...environment(), scope: testCanonicalExecutionScope(sessionId) },
-      executor
-    ).execute(envelope);
-    expect(result.status).toBe('success');
-    const snapshot = executor.snapshot();
-    expect(snapshot.docs.get(`users/${accountId}`)?.data.testSessionId).toBeUndefined();
-    expect(snapshot.docs.get(`users/${accountId}/wallet/state`)?.data).toMatchObject({
-      balance: 30_000,
-      dataScope: 'test',
-      testSessionId: sessionId,
-    });
-    const identity = resolveCommandIdempotencyIdentity(
-      envelope,
-      testCanonicalExecutionScope(sessionId)
+    const result = await createProductionCanonicalCommands(environment(), executor).execute(
+      grantEnvelope('grant-starter-credit-v1')
     );
-    expect(
-      snapshot.docs.get(
-        `monetary_events/${monetaryEventIdFromAdminWalletPayment(paymentId)}`
-      )?.data
-    ).toMatchObject({
-      dataScope: 'test',
-      testSessionId: sessionId,
-    });
-    expect(identity.commandKey).toBeTruthy();
+    expect(result).toMatchObject({ status: 'error', error: { code: 'cross_scope_forbidden' } });
+    expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)).toBeUndefined();
+    expect(monetaryEventCount(executor.snapshot())).toBe(0);
   });
+
+  it.each(['account', 'booking', 'payment', 'wallet'] as const)(
+    'refuses a wallet payment with a restored TEST %s',
+    async (record) => {
+      const docs: Record<string, Record<string, unknown>> = {
+        [`users/${accountId}`]: { ...seedAccount() },
+        [`bookings/${bookingId}`]: { ...seedBooking() },
+        [`payments/${paymentId}`]: { ...seedPayment() },
+        [`users/${accountId}/wallet/state`]: { ...seedWallet(100_000) },
+      };
+      const path = {
+        account: `users/${accountId}`,
+        booking: `bookings/${bookingId}`,
+        payment: `payments/${paymentId}`,
+        wallet: `users/${accountId}/wallet/state`,
+      }[record];
+      docs[path] = { ...docs[path], dataScope: 'test', testSessionId: 'test_restored_pay_01' };
+      const executor = createInMemoryCanonicalTransactionExecutor(docs);
+      const result = await createProductionCanonicalCommands(environment(), executor).execute(
+        walletPayBookingEnvelope('wallet-pay-restored-test')
+      );
+      expect(result).toMatchObject({ status: 'error', error: { code: 'cross_scope_forbidden' } });
+      expect(executor.snapshot().docs.get(`users/${accountId}/wallet/state`)?.data.balance).toBe(
+        100_000
+      );
+      expect(monetaryEventCount(executor.snapshot())).toBe(0);
+    }
+  );
 });

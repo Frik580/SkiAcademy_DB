@@ -13,24 +13,15 @@ import {
   InstructorIdSchema,
   ParticipantIdSchema,
   resolveCommandIdempotencyIdentity,
-  TestSessionIdSchema,
-  testCanonicalExecutionScope,
   type CommandEnvelope,
 } from '@ski-academy/shared-domain';
 import { createAuthoritativeCommandClock } from './commandClock';
 import { executeIdempotentCanonicalCommand } from './idempotentCommandExecution';
-import {
-  createInMemoryCanonicalTransactionExecutor,
-  type CanonicalAtomicTransactionSession,
-} from '../transactions';
+import { createInMemoryCanonicalTransactionExecutor } from '../transactions';
 
 const correlationId = CorrelationIdSchema.parse('correlation_idem_fn_01');
 const accountId = AccountIdSchema.parse('account_idem_fn_01');
 const bookingPath = 'bookings/booking_idem_fn_01';
-const testSessionA = TestSessionIdSchema.parse('test_session_idem_fn_a');
-const testSessionB = TestSessionIdSchema.parse('test_session_idem_fn_b');
-const testScopeA = testCanonicalExecutionScope(testSessionA);
-const testScopeB = testCanonicalExecutionScope(testSessionB);
 
 function envelope(
   idempotencyKey = 'idem-fn-01',
@@ -91,265 +82,70 @@ function createCourseEnrollmentsEnvelope(
   };
 }
 
-function environment(
-  at: string,
-  scope: { dataScope: 'live' } | { dataScope: 'test'; testSessionId: typeof testSessionA } = {
-    dataScope: 'live',
-  }
-) {
-  return { clock: createAuthoritativeCommandClock(new Date(at)), scope };
+function environment(at: string) {
+  return {
+    clock: createAuthoritativeCommandClock(new Date(at)),
+    scope: { dataScope: 'live' as const },
+  };
 }
 
 describe('executeIdempotentCanonicalCommand', () => {
-  it('stamps LIVE and TEST Booking creates from the authoritative execution scope', async () => {
-    const liveExecutor = createInMemoryCanonicalTransactionExecutor();
-    const testExecutor = createInMemoryCanonicalTransactionExecutor();
-    const handler = {
-      execute: async (session: CanonicalAtomicTransactionSession) => {
-        session.tx.create({ path: bookingPath }, { revision: 1, status: 'confirmed' });
-        return commandSuccessResult('complete_booking', correlationId);
-      },
-    };
-
-    const live = await executeIdempotentCanonicalCommand({
-      envelope: envelope('idem-scope-create-live'),
-      environment: environment('2026-01-01T00:00:00.000Z'),
-      executor: liveExecutor,
-      handler,
-    });
-    const test = await executeIdempotentCanonicalCommand({
-      envelope: envelope('idem-scope-create-test'),
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
-      executor: testExecutor,
-      handler,
-    });
-
-    expect(live.status).toBe('success');
-    expect(test.status).toBe('success');
-    expect(liveExecutor.snapshot().docs.get(bookingPath)?.data).toMatchObject({
-      dataScope: 'live',
-    });
-    expect(liveExecutor.snapshot().docs.get(bookingPath)?.data).not.toHaveProperty('testSessionId');
-    expect(testExecutor.snapshot().docs.get(bookingPath)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId: testSessionA,
-    });
-  });
-
-  it('allows same-scope and legacy-LIVE mutation but rejects every cross-scope mutation', async () => {
-    async function run(
-      scope: { dataScope: 'live' } | typeof testScopeA,
-      stored: Record<string, unknown>,
-      key: string
-    ) {
-      const executor = createInMemoryCanonicalTransactionExecutor({ [bookingPath]: stored });
-      const result = await executeIdempotentCanonicalCommand({
-        envelope: envelope(key, 1),
-        environment: environment('2026-01-01T00:00:00.000Z', scope),
-        executor,
-        revisionTarget: { ref: { path: bookingPath }, requireExpectedRevision: true },
-        handler: {
-          execute: async (session) => {
-            session.tx.update({ path: bookingPath }, { revision: 2, status: 'completed' });
-            return commandSuccessResult('complete_booking', correlationId);
-          },
-        },
-      });
-      return { executor, result };
-    }
-
-    const sameTest = await run(
-      testScopeA,
-      { revision: 1, status: 'confirmed', dataScope: 'test', testSessionId: testSessionA },
-      'idem-scope-same-test'
-    );
-    const legacyLive = await run(
-      { dataScope: 'live' },
-      { revision: 1, status: 'confirmed' },
-      'idem-scope-legacy-live'
-    );
-    const testAgainstLive = await run(
-      testScopeA,
-      { revision: 1, status: 'confirmed', dataScope: 'live' },
-      'idem-scope-test-live'
-    );
-    const liveAgainstTest = await run(
-      { dataScope: 'live' },
-      { revision: 1, status: 'confirmed', dataScope: 'test', testSessionId: testSessionA },
-      'idem-scope-live-test'
-    );
-    const testAgainstOtherSession = await run(
-      testScopeB,
-      { revision: 1, status: 'confirmed', dataScope: 'test', testSessionId: testSessionA },
-      'idem-scope-test-other'
-    );
-
-    expect(sameTest.result.status).toBe('success');
-    expect(legacyLive.result.status).toBe('success');
-    for (const outcome of [testAgainstLive, liveAgainstTest, testAgainstOtherSession]) {
-      expect(outcome.result).toMatchObject({
-        status: 'error',
-        error: { code: 'cross_scope_forbidden' },
-      });
-      expect(outcome.executor.snapshot().docs.get(bookingPath)?.data.revision).toBe(1);
-    }
-  });
-
-  it('stores separate scoped idempotency records for the same actor and key', async () => {
+  it('stamps LIVE scope on a create and on its idempotency record', async () => {
     const executor = createInMemoryCanonicalTransactionExecutor();
-    const commandEnvelope = envelope('idem-scope-separated-records');
-    const handler = {
-      execute: async () => commandSuccessResult('complete_booking', correlationId),
-    };
-
-    await executeIdempotentCanonicalCommand({
+    const commandEnvelope = envelope('idem-scope-create-live');
+    const result = await executeIdempotentCanonicalCommand({
       envelope: commandEnvelope,
       environment: environment('2026-01-01T00:00:00.000Z'),
       executor,
-      handler,
-    });
-    await executeIdempotentCanonicalCommand({
-      envelope: commandEnvelope,
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
-      executor,
-      handler,
-    });
-    await executeIdempotentCanonicalCommand({
-      envelope: commandEnvelope,
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeB),
-      executor,
-      handler,
+      handler: {
+        execute: async (session: CanonicalAtomicTransactionSession) => {
+          session.tx.create({ path: bookingPath }, { revision: 1, status: 'confirmed' });
+          return commandSuccessResult('complete_booking', correlationId);
+        },
+      },
     });
 
-    const identities = [
-      resolveCommandIdempotencyIdentity(commandEnvelope, { dataScope: 'live' }),
-      resolveCommandIdempotencyIdentity(commandEnvelope, testScopeA),
-      resolveCommandIdempotencyIdentity(commandEnvelope, testScopeB),
-    ];
-    const records = identities.map(
-      (identity) => executor.snapshot().docs.get(identity.recordPath.slice(1))?.data
-    );
-    expect(records).toHaveLength(3);
-    expect(records).toEqual([
-      expect.objectContaining({ dataScope: 'live' }),
-      expect.objectContaining({ dataScope: 'test', testSessionId: testSessionA }),
-      expect.objectContaining({ dataScope: 'test', testSessionId: testSessionB }),
-    ]);
+    expect(result.status).toBe('success');
+    const { recordPath } = resolveCommandIdempotencyIdentity(commandEnvelope);
+    for (const path of [bookingPath, recordPath.slice(1)]) {
+      const data = executor.snapshot().docs.get(path)?.data;
+      expect(data).toMatchObject({ dataScope: 'live' });
+      expect(data).not.toHaveProperty('testSessionId');
+    }
   });
 
   it.each([
-    ['participants', 'participants/participant_scope_unsafe_01'],
-    ['instructors', 'instructors/instructor_scope_unsafe_01'],
-    ['homework', 'homework/homework_scope_unsafe_01'],
-    ['settings', 'settings/starter_credit'],
-    ['provider receipts', 'provider_event_receipts/receipt_scope_unsafe_01'],
-  ])('fails closed for TEST writes to unsupported %s storage', async (_name, path) => {
-    const executor = createInMemoryCanonicalTransactionExecutor();
-    const result = await executeIdempotentCanonicalCommand({
-      envelope: envelope(`idem-unsafe-${path.split('/')[0]}`),
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
-      executor,
-      handler: {
-        execute: async (session) => {
-          session.tx.create({ path }, { revision: 1 });
-          return commandSuccessResult('complete_booking', correlationId);
-        },
-      },
-    });
-
-    expect(result).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden', details: { reason: 'unsupported' } },
-    });
-    expect(executor.snapshot().docs.has(path)).toBe(false);
-  });
-
-  it('stamps TEST writes to previously fail-closed finance and learning aggregates', async () => {
-    const walletPath = 'users/account_scope_wallet_01/wallet/state';
-    const progressPath = 'participant_progress/progress_scope_supported_01';
-    const executor = createInMemoryCanonicalTransactionExecutor();
-    const result = await executeIdempotentCanonicalCommand({
-      envelope: envelope('idem-supported-wallet-progress'),
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
-      executor,
-      handler: {
-        execute: async (session) => {
-          session.tx.create({ path: walletPath }, { revision: 1, balance: 1_000 });
-          session.tx.create({ path: progressPath }, { revision: 1, level: 1 });
-          return commandSuccessResult('complete_booking', correlationId);
-        },
-      },
-    });
-
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(walletPath)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId: testSessionA,
-    });
-    expect(executor.snapshot().docs.get(progressPath)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId: testSessionA,
-    });
-  });
-
-  it('inherits TEST scope into Attendance only after a same-scope Booking read', async () => {
-    const attendancePath = 'attendance/attendance_scope_subject_01';
+    ['LIVE', { dataScope: 'live' }, undefined],
+    ['legacy unscoped', {}, undefined],
+    ['restored TEST', { dataScope: 'test', testSessionId: 'test_session_idem_fn_a' }, 'conflict'],
+    ['malformed', { dataScope: 'live', testSessionId: 'test_session_idem_fn_a' }, 'malformed'],
+    ['unknown scope', { dataScope: 'demo' }, 'malformed'],
+  ])('mutates only LIVE records: %s', async (_, scope, reason) => {
     const executor = createInMemoryCanonicalTransactionExecutor({
-      [bookingPath]: {
-        revision: 1,
-        status: 'confirmed',
-        dataScope: 'test',
-        testSessionId: testSessionA,
-      },
+      [bookingPath]: { revision: 1, status: 'confirmed', ...scope },
     });
     const result = await executeIdempotentCanonicalCommand({
-      envelope: envelope('idem-attendance-subject-scope'),
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
+      envelope: envelope('idem-scope-mutation', 1),
+      environment: environment('2026-01-01T00:00:00.000Z'),
       executor,
+      revisionTarget: { ref: { path: bookingPath }, requireExpectedRevision: true },
       handler: {
-        read: async (session) => {
-          await session.tx.get({ path: bookingPath });
-        },
         execute: async (session) => {
-          session.tx.create({ path: attendancePath }, { attendanceStatus: 'present' });
+          session.tx.update({ path: bookingPath }, { revision: 2, status: 'completed' });
           return commandSuccessResult('complete_booking', correlationId);
         },
       },
     });
 
-    expect(result.status).toBe('success');
-    expect(executor.snapshot().docs.get(attendancePath)?.data).toMatchObject({
-      dataScope: 'test',
-      testSessionId: testSessionA,
-    });
-  });
-
-  it('fails closed when TEST enrollment flow reads a legacy LIVE Course', async () => {
-    const coursePath = 'courses/course_idem_fn_01';
-    const enrollmentPath = 'course_enrollments/course_enrollment_scope_unsupported_01';
-    const executor = createInMemoryCanonicalTransactionExecutor({
-      [coursePath]: { revision: 1, lifecycle: { status: 'published' } },
-    });
-    const result = await executeIdempotentCanonicalCommand({
-      envelope: createCourseEnrollmentsEnvelope('idem-test-live-course-read'),
-      environment: environment('2026-01-01T00:00:00.000Z', testScopeA),
-      executor,
-      handler: {
-        read: async (session) => {
-          await session.tx.get({ path: coursePath });
-        },
-        execute: async (session) => {
-          session.tx.create({ path: enrollmentPath }, { revision: 1 });
-          return commandSuccessResult('create_course_enrollments', correlationId);
-        },
-      },
-    });
-
-    expect(result).toMatchObject({
-      status: 'error',
-      error: { code: 'cross_scope_forbidden' },
-    });
-    expect(executor.snapshot().docs.has(enrollmentPath)).toBe(false);
+    if (reason) {
+      expect(result).toMatchObject({
+        status: 'error',
+        error: { code: 'cross_scope_forbidden', details: { reason } },
+      });
+    } else {
+      expect(result.status).toBe('success');
+    }
+    expect(executor.snapshot().docs.get(bookingPath)?.data.revision).toBe(reason ? 1 : 2);
   });
 
   it('stores canonical results and replays without invoking the handler again', async () => {

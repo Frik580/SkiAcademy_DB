@@ -6,12 +6,11 @@ import {
   ParticipantIdSchema,
   QueryInstructorParticipantRecommendationHistoryReadModelsResultSchema,
   compareCanonicalTimestamps,
-  documentMatchesReadScope,
-  executionScopeFromReadScope,
+  isLiveCanonicalRecord,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
   participantLessonFeedbackIdFromLessonParticipant,
   participantLessonFeedbackReadModelItemsWithCompletion,
   timestampFromDate,
-  type CanonicalReadScope,
   type InstructorId,
   type QueryInstructorParticipantRecommendationHistoryReadModelsInput,
   type QueryInstructorParticipantRecommendationHistoryReadModelsResult,
@@ -24,7 +23,7 @@ import {
   instructorHasProgressAccess,
   ParticipantProgressReadDeniedError,
 } from './participantProgressReadModels';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 const SCAN_MAX = 100;
 const CURSOR_NAMESPACE = 'instructor-participant-recommendation-history:v1';
@@ -48,36 +47,32 @@ export async function queryInstructorParticipantRecommendationHistoryReadModels(
   input: QueryInstructorParticipantRecommendationHistoryReadModelsInput,
   options: {
     instructorId: InstructorId;
-    readScope: CanonicalReadScope;
     cursorSecret: string;
     now?: () => Date;
   }
 ): Promise<QueryInstructorParticipantRecommendationHistoryReadModelsResult> {
-  const { readScope, instructorId, cursorSecret } = options;
+  const { instructorId, cursorSecret } = options;
   const at = timestampFromDate(options.now?.() ?? new Date());
-  const participant = parseIfVisibleInReadScope(
+  const participant = parseIfLive(
     (await firestore.collection('participants').doc(input.participantId).get()).data(),
-    parseParticipant,
-    readScope,
-    'identity'
+    parseParticipant
   );
   if (
     !participant ||
     participant.participantId !== input.participantId ||
     participant.lifecycle.status !== 'active' ||
-    !(await instructorHasProgressAccess(firestore, instructorId, participant, at, readScope))
+    !(await instructorHasProgressAccess(firestore, instructorId, participant, at))
   ) {
     throw new ParticipantProgressReadDeniedError();
   }
 
-  const executionScope = executionScopeFromReadScope(readScope);
   let cursor = input.cursor
     ? decodeHistoryCursor(CURSOR_NAMESPACE, input.cursor, cursorSecret, CursorSchema)
     : undefined;
   if (
     cursor &&
     (cursor.participantId !== input.participantId ||
-      JSON.stringify(cursor.readScope) !== JSON.stringify(executionScope))
+      JSON.stringify(cursor.readScope) !== JSON.stringify(LIVE_CANONICAL_EXECUTION_SCOPE))
   ) {
     throw new ParticipantProgressReadDeniedError();
   }
@@ -101,13 +96,13 @@ export async function queryInstructorParticipantRecommendationHistoryReadModels(
     for (const [index, doc] of page.docs.entries()) {
       cursor = {
         participantId: input.participantId,
-        readScope: executionScope,
+        readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
         seconds: doc.get('lessonStartsAt.seconds'),
         nanoseconds: doc.get('lessonStartsAt.nanoseconds'),
         id: doc.id,
       };
       const data = doc.data();
-      if (!documentMatchesReadScope(readScope, data)) continue;
+      if (!isLiveCanonicalRecord(data)) continue;
       const record = parseParticipantLessonFeedbackRecord(data);
       if (!record?.lessonStartsAt || compareCanonicalTimestamps(record.lessonStartsAt, at) > 0)
         continue;

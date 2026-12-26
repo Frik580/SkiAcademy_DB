@@ -31,7 +31,6 @@ describe('administrator error log cleanup', () => {
   });
   beforeEach(async () => {
     await db.recursiveDelete(db.collection('error_logs'));
-    await db.recursiveDelete(db.collection('test_actors'));
     await db.doc('users/admin').set(account('admin'));
     await db.doc('users/user').set(account('user', 'user'));
   });
@@ -107,27 +106,24 @@ describe('administrator error log cleanup', () => {
   });
 
   it.each([
-    ['TEST without registry', { dataScope: 'test' }, false],
-    ['TEST with registry', { dataScope: 'test' }, true],
-    ['session TEST without registry', { dataScope: 'test', testSessionId: 'session' }, false],
-    ['LIVE with registry', { dataScope: 'live' }, true],
-    ['LIVE with session', { dataScope: 'live', testSessionId: 'session' }, false],
-    ['missing scope with session', { dataScope: undefined, testSessionId: 'session' }, false],
-    ['null scope', { dataScope: null }, false],
-    ['unknown scope', { dataScope: 'unknown' }, false],
-    ['UID mismatch', { accountId: 'another-admin' }, false],
+    ['TEST', { dataScope: 'test' }],
+    ['session TEST', { dataScope: 'test', testSessionId: 'session' }],
+    ['LIVE with session', { dataScope: 'live', testSessionId: 'session' }],
+    ['missing scope with session', { dataScope: undefined, testSessionId: 'session' }],
+    ['null scope', { dataScope: null }],
+    ['unknown scope', { dataScope: 'unknown' }],
+    ['UID mismatch', { accountId: 'another-admin' }],
     [
       'disabled account',
       { lifecycle: { status: 'disabled', disabledAt: { seconds: 1, nanoseconds: 0 } } },
-      false,
     ],
-    ['malformed lifecycle', { lifecycle: {} }, false],
-    ['missing revision', { revision: undefined }, false],
-    ['malformed audit', { audit: {} }, false],
-    ['unknown role', { role: 'owner', systemRole: 'owner' }, false],
+    ['malformed lifecycle', { lifecycle: {} }],
+    ['missing revision', { revision: undefined }],
+    ['malformed audit', { audit: {} }],
+    ['unknown role', { role: 'owner', systemRole: 'owner' }],
   ])(
     'denies both handlers for %s, including forged scope and a valid LIVE cursor',
-    async (_, extra, registered) => {
+    async (_, extra) => {
       await db.doc('error_logs/known-live-id').set({ dataScope: 'live' });
       const clear = createClearErrorLogsHandler(db, 'secret', checkSession);
       const start = await clear(request());
@@ -136,8 +132,6 @@ describe('administrator error log cleanup', () => {
         if (profile[key] === undefined) delete profile[key];
       }
       await db.doc('users/admin').set(profile);
-      // Even an invalid registry document must block LIVE administration.
-      if (registered) await db.doc('test_actors/admin').set({});
       const forged = {
         id: 'known-live-id',
         dataScope: 'live',

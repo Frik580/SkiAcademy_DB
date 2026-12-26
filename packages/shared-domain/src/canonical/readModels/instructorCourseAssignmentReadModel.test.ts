@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   InstructorIdSchema,
   CourseIdSchema,
-  TestSessionIdSchema,
 } from '../identifiers';
 import {
   INSTRUCTOR_COURSE_ASSIGNMENT_READ_MODEL_CURSOR_MAX_LENGTH,
@@ -90,12 +89,11 @@ describe('InstructorCourseAssignmentReadModel cursor', () => {
 
   it('encodes a maximum discovery cursor within the opaque cursor limit', () => {
     const id = 'a'.repeat(128);
-    const sessionId = TestSessionIdSchema.parse(`test_${'a'.repeat(123)}`);
     const title = 't'.repeat(200);
     const courseId = CourseIdSchema.parse(id);
     const encoded = encodeInstructorCourseAssignmentReadModelCursor({
       instructorId: InstructorIdSchema.parse(id),
-      readScope: { dataScope: 'test', testSessionId: sessionId },
+      readScope: { dataScope: 'live' },
       roster: { exhausted: false, title, documentId: courseId },
       days: {
         exhausted: false,

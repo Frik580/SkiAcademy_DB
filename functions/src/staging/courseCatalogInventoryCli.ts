@@ -1,23 +1,11 @@
 import { applicationDefault, deleteApp, initializeApp } from 'firebase-admin/app';
 import { FieldPath, getFirestore, type Firestore } from 'firebase-admin/firestore';
-import {
-  documentMatchesReadScope,
-  LIVE_CANONICAL_READ_SCOPE,
-  TestSessionIdSchema,
-} from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain';
 import { parseCourseCatalogContent } from '../canonical/courses/courseCatalogContentStore';
 import { parseCourse } from '../canonical/courses/courseStore';
 
-function scopeOf(data: FirebaseFirestore.DocumentData): string {
-  if (documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, data)) return 'live';
-  const session = TestSessionIdSchema.safeParse(data.testSessionId);
-  if (
-    session.success &&
-    documentMatchesReadScope({ dataScope: 'test', testSessionId: session.data }, data)
-  ) {
-    return `test/${data.testSessionId}`;
-  }
-  return 'invalid';
+function scopeOf(data: FirebaseFirestore.DocumentData): 'live' | 'invalid' {
+  return isLiveCanonicalRecord(data) ? 'live' : 'invalid';
 }
 
 async function* documents(db: Firestore, collection: string) {

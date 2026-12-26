@@ -39,7 +39,7 @@ import {
   participantManagementPath,
   participantPath,
 } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import {
   PARTICIPANT_ACHIEVEMENTS_PLANNING_ESTIMATES,
   parseParticipantAchievements,
@@ -123,7 +123,7 @@ function recordParticipantAchievementsHandler(
           envelope,
           parseParticipant(participantRead.exists ? participantRead.data : undefined)
         );
-        assertTestMutableSubjectScope({
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: participant,

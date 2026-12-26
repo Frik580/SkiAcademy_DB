@@ -42,7 +42,7 @@ import {
   canonicalScopeFields,
   canonicalScopeKeyParts,
   DataScopeSchema,
-  parsePersistedCanonicalScope,
+  assertLiveCanonicalScope,
   type CanonicalExecutionScope,
 } from './canonicalScope';
 import { TestSessionIdSchema } from './identifiers';
@@ -293,14 +293,14 @@ export const ActiveCourseEnrollmentGuardSchema = z
   .superRefine((guard, context) => {
     let expectedKey: ActiveCourseEnrollmentGuardKey | undefined;
     try {
-      const scope = parsePersistedCanonicalScope(guard, { allowLegacyLive: true });
-      expectedKey = activeCourseEnrollmentGuardKey(guard.participantId, guard.courseId, scope);
+      assertLiveCanonicalScope(guard);
+      expectedKey = activeCourseEnrollmentGuardKey(guard.participantId, guard.courseId);
     } catch (error) {
       if (error instanceof PersistedCanonicalScopeError) {
         context.addIssue({
           code: 'custom',
           path: ['dataScope'],
-          message: 'Persisted canonical scope is malformed',
+          message: 'Persisted canonical scope is not LIVE',
         });
       } else {
         throw error;
@@ -339,7 +339,7 @@ export function buildActiveCourseEnrollmentGuard(input: {
   readonly scope?: CanonicalExecutionScope;
 }): ActiveCourseEnrollmentGuard {
   const scope = input.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE;
-  const guardKey = activeCourseEnrollmentGuardKey(input.participantId, input.courseId, scope);
+  const guardKey = activeCourseEnrollmentGuardKey(input.participantId, input.courseId);
   return ActiveCourseEnrollmentGuardSchema.parse({
     guardKey,
     ...canonicalScopeFields(scope),
@@ -373,8 +373,7 @@ export function assertDistinctActiveCourseEnrollmentGuard(
 export function activeCourseEnrollmentGuardKeyMatches(
   guardKey: ActiveCourseEnrollmentGuardKey,
   participantId: ParticipantId,
-  courseId: CourseId,
-  scope: CanonicalExecutionScope = LIVE_CANONICAL_EXECUTION_SCOPE
+  courseId: CourseId
 ): boolean {
-  return guardKey === activeCourseEnrollmentGuardKey(participantId, courseId, scope);
+  return guardKey === activeCourseEnrollmentGuardKey(participantId, courseId);
 }

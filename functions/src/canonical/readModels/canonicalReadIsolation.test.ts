@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
-  LIVE_CANONICAL_READ_SCOPE,
-  TestSessionIdSchema,
   CourseEnrollmentIdSchema,
   createOpenAdminIssue,
-  documentMatchesReadScope,
-  testCanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import {
   canonicalBookingCollaborationFixtures,
@@ -26,14 +23,12 @@ import {
 import { queryInstructorReviewReadModels } from './instructorReviewReadModels';
 import { queryParticipantProgressReadModels } from './participantProgressReadModels';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { queryDocsMatchingReadScope } from './readModelScope';
-import { queryTestSessionReadModels } from './testSessionReadModels';
+import {
+  liveDocs,
+} from './readModelScope';
 
-const sessionA = TestSessionIdSchema.parse('test_isolation_sess_a01');
-const sessionB = TestSessionIdSchema.parse('test_isolation_sess_b01');
-const liveScope = LIVE_CANONICAL_READ_SCOPE;
-const testA = testCanonicalReadScope(sessionA);
-const testB = testCanonicalReadScope(sessionB);
+const sessionA = 'test_isolation_sess_a01';
+const sessionB = 'test_isolation_sess_b01';
 const actor = {
   kind: 'administrator' as const,
   accountId: canonicalPaymentWalletAuditFixtures.wallet.accountId,
@@ -183,7 +178,7 @@ function scopedIds(kind: string, suffix: string) {
   return `${kind}_isolation_${suffix}`;
 }
 
-describe('canonical LIVE/TEST read isolation', () => {
+describe('LIVE reads over a database restored with TEST records', () => {
   it('keeps public catalog LIVE-only and hides published TEST clones', async () => {
     const course = canonicalCourseDeliveryFixtures.course;
     const days = canonicalCourseDeliveryFixtures.courseDays;
@@ -217,24 +212,14 @@ describe('canonical LIVE/TEST read isolation', () => {
 
     const live = await queryCourseCatalogReadModels(
       fakeFirestore(seed),
-      { scope: 'public' },
-      {
-        readScope: liveScope,
-      }
+      { scope: 'public' }
     );
     expect(live.items.map((item) => item.courseId).sort()).toEqual(
       [scopedIds('course', 'legacy01'), scopedIds('course', 'live0001')].sort()
     );
-
-    const session = await queryCourseCatalogReadModels(
-      fakeFirestore(seed),
-      { scope: 'public' },
-      { readScope: testA }
-    );
-    expect(session.items.map((item) => item.courseId)).toEqual([scopedIds('course', 'testa001')]);
   });
 
-  it('returns a product catalogue for the resolved scope and does not fall back to LIVE', async () => {
+  it('returns only LIVE courses in the product catalogue', async () => {
     const course = canonicalCourseDeliveryFixtures.course;
     const days = canonicalCourseDeliveryFixtures.courseDays;
     const variants = [
@@ -278,28 +263,12 @@ describe('canonical LIVE/TEST read isolation', () => {
 
     const live = await queryCourseCatalogReadModels(
       fakeFirestore(seed),
-      { scope: 'product' },
-      { readScope: liveScope }
+      { scope: 'product' }
     );
     expect(live.items.map((item) => item.courseId).sort()).toEqual(
       [scopedIds('course', 'prodleg1'), scopedIds('course', 'prodlive1')].sort()
     );
     expect(live.items.every((item) => item.presentation?.duration === '5 days')).toBe(true);
-
-    const session = await queryCourseCatalogReadModels(
-      fakeFirestore(seed),
-      { scope: 'product' },
-      { readScope: testA }
-    );
-    expect(session.items.map((item) => item.courseId)).toEqual([scopedIds('course', 'prodtesta')]);
-    expect(session.items[0]?.presentation?.description).toBe(scopedIds('course', 'prodtesta'));
-
-    const emptySession = await queryCourseCatalogReadModels(
-      fakeFirestore(seed),
-      { scope: 'product' },
-      { readScope: testCanonicalReadScope(TestSessionIdSchema.parse('test_isolation_sess_c01')) }
-    );
-    expect(emptySession.items).toEqual([]);
   });
 
   it('does not merge LIVE and TEST occupancy in the planner window', async () => {
@@ -424,8 +393,7 @@ describe('canonical LIVE/TEST read isolation', () => {
 
     const live = await loadInstructorOccupancyItems(fakeFirestore(seed), {
       window,
-      bookingScope: 'admin_planner_visualization',
-      readScope: liveScope,
+      bookingScope: 'admin_planner_visualization'
     });
     const liveByKind = Object.fromEntries(
       ['lesson_booking', 'availability_block', 'course_day'].map((kind) => [
@@ -448,20 +416,9 @@ describe('canonical LIVE/TEST read isolation', () => {
         `${scopedIds('day', 'live0001')}:${instructorId}`,
       ].sort()
     );
-
-    const session = await loadInstructorOccupancyItems(fakeFirestore(seed), {
-      window,
-      bookingScope: 'admin_planner_visualization',
-      readScope: testA,
-    });
-    expect(session.occupancy.map((item) => [item.occupancyKind, item.occupancyId])).toEqual([
-      ['lesson_booking', scopedIds('booking', 'testa001')],
-      ['availability_block', scopedIds('block', 'testa001')],
-      ['course_day', `${scopedIds('day', 'testa001')}:${instructorId}`],
-    ]);
   });
 
-  it('hides TEST finance events from LIVE overview and TEST B from session A', async () => {
+  it('hides TEST finance events from the overview', async () => {
     const base = canonicalPaymentWalletAuditFixtures.monetaryEvent;
     const event = (id: string, scope: Record<string, unknown>) =>
       withScope(
@@ -498,28 +455,11 @@ describe('canonical LIVE/TEST read isolation', () => {
         period: 'month',
         localDate: '2026-01-15',
         timeZone: 'UTC',
-      },
-      { readScope: liveScope }
+      }
     );
     expect(live.scope).toBe('admin_financial_overview');
     if (live.scope === 'admin_financial_overview') {
       expect(live.item.settledRevenueKzt).toBe(20_000);
-    }
-
-    const session = await queryAdminFinanceReadModels(
-      fakeFirestore(seed),
-      actor,
-      {
-        scope: 'admin_financial_overview',
-        period: 'month',
-        localDate: '2026-01-15',
-        timeZone: 'UTC',
-      },
-      { readScope: testA }
-    );
-    expect(session.scope).toBe('admin_financial_overview');
-    if (session.scope === 'admin_financial_overview') {
-      expect(session.item.settledRevenueKzt).toBe(10_000);
     }
   });
 
@@ -549,36 +489,20 @@ describe('canonical LIVE/TEST read isolation', () => {
     const livePayment = await queryAdminFinanceReadModels(
       firestore,
       actor,
-      { scope: 'admin_payment_detail', paymentId: testPaymentId as typeof payment.paymentId },
-      { readScope: liveScope }
+      { scope: 'admin_payment_detail', paymentId: testPaymentId as typeof payment.paymentId }
     );
     expect(livePayment.scope).toBe('admin_payment_detail');
     if (livePayment.scope === 'admin_payment_detail') {
       expect(livePayment.item).toBeUndefined();
     }
 
-    const otherSessionPayment = await queryAdminFinanceReadModels(
-      firestore,
-      actor,
-      { scope: 'admin_payment_detail', paymentId: livePaymentId as typeof payment.paymentId },
-      { readScope: testA }
-    );
-    expect(otherSessionPayment.scope).toBe('admin_payment_detail');
-    if (otherSessionPayment.scope === 'admin_payment_detail') {
-      expect(otherSessionPayment.item).toBeUndefined();
-    }
-
-    const liveContext = createReadModelRequestContext(firestore, { readScope: liveScope });
+    const liveContext = createReadModelRequestContext(firestore);
     const hidden = await liveContext.booking(testBookingId as typeof booking.bookingId);
     expect(hidden.exists).toBe(false);
-    expect(documentMatchesReadScope(testA, seed[`bookings/${testBookingId}`])).toBe(true);
-
-    const testContext = createReadModelRequestContext(firestore, { readScope: testB });
-    const otherSession = await testContext.booking(testBookingId as typeof booking.bookingId);
-    expect(otherSession.exists).toBe(false);
+    expect(isLiveCanonicalRecord(seed[`bookings/${testBookingId}`])).toBe(false);
   });
 
-  it('keeps Issue Center LIVE-only and session-equal for TEST', async () => {
+  it('keeps Issue Center LIVE-only', async () => {
     const variants = [
       { suffix: 'legacy01', scope: {} },
       { suffix: 'live0001', scope: { dataScope: 'live' } },
@@ -617,8 +541,7 @@ describe('canonical LIVE/TEST read isolation', () => {
     const live = await queryAdminIssueReadModels(
       firestore,
       actor,
-      { scope: 'admin_open' },
-      { readScope: liveScope }
+      { scope: 'admin_open' }
     );
     expect(live.scope).toBe('admin_open');
     if (live.scope === 'admin_open') {
@@ -627,25 +550,13 @@ describe('canonical LIVE/TEST read isolation', () => {
       );
     }
 
-    const session = await queryAdminIssueReadModels(
-      firestore,
-      actor,
-      { scope: 'admin_open' },
-      { readScope: testA }
-    );
-    expect(session.scope).toBe('admin_open');
-    if (session.scope === 'admin_open') {
-      expect(session.items.map((item) => item.issueId)).toEqual([bySuffix.get('testa001')]);
-    }
-
     const liveDetail = await queryAdminIssueReadModels(
       firestore,
       actor,
       {
         scope: 'admin_detail',
         issueId: bySuffix.get('testa001') as typeof canonicalCourseDeliveryFixtures.openAdminIssue.issueId,
-      },
-      { readScope: liveScope }
+      }
     );
     expect(liveDetail.scope).toBe('admin_detail');
     if (liveDetail.scope === 'admin_detail') {
@@ -692,8 +603,7 @@ describe('canonical LIVE/TEST read isolation', () => {
     const live = await queryAdminIdentityReadModels(
       fakeFirestore(seed),
       actor,
-      { scope: 'admin_account_list', pageSize: 50 },
-      { readScope: liveScope }
+      { scope: 'admin_account_list', pageSize: 50 }
     );
     expect(live.scope).toBe('admin_account_list');
     if (live.scope === 'admin_account_list') {
@@ -755,8 +665,7 @@ describe('canonical LIVE/TEST read isolation', () => {
       {
         scope: 'public_summaries',
         instructorIds: [liveInstructor, testInstructor] as [string, string],
-      },
-      { readScope: liveScope }
+      }
     );
     expect(live.scope).toBe('public_summaries');
     if (live.scope === 'public_summaries') {
@@ -802,14 +711,13 @@ describe('canonical LIVE/TEST read isolation', () => {
 
   async function readInstructorReviews(
     seed: Record<string, Record<string, unknown>>,
-    instructorId: string,
-    readScope: typeof liveScope | typeof testA | typeof testB
+    instructorId: string
   ) {
-    return queryInstructorReviewReadModels(
-      fakeFirestore(seed),
-      { scope: 'instructor_reviews', instructorId: instructorId as never, pageSize: 10 },
-      { readScope }
-    );
+    return queryInstructorReviewReadModels(fakeFirestore(seed), {
+      scope: 'instructor_reviews',
+      instructorId: instructorId as never,
+      pageSize: 10,
+    });
   }
 
   it('returns a visible valid LIVE instructor review', async () => {
@@ -822,8 +730,7 @@ describe('canonical LIVE/TEST read isolation', () => {
           dataScope: 'live',
         }),
       },
-      instructorId,
-      liveScope
+      instructorId
     );
     expect(result.scope).toBe('instructor_reviews');
     if (result.scope === 'instructor_reviews') {
@@ -846,8 +753,7 @@ describe('canonical LIVE/TEST read isolation', () => {
             99
           ),
         },
-        instructorId,
-        liveScope
+        instructorId
       )
     ).rejects.toThrow(`Canonical instructor review ${reviewId} is invalid.`);
   });
@@ -860,8 +766,7 @@ describe('canonical LIVE/TEST read isolation', () => {
         [`instructors/${instructorId}`]: reviewInstructor(instructorId),
         [`instructor_reviews/${reviewId}`]: instructorReviewDocument(reviewId, instructorId, {}),
       },
-      instructorId,
-      liveScope
+      instructorId
     );
     expect(result.scope).toBe('instructor_reviews');
     if (result.scope === 'instructor_reviews') {
@@ -880,8 +785,7 @@ describe('canonical LIVE/TEST read isolation', () => {
           testSessionId: sessionA,
         }),
       },
-      instructorId,
-      liveScope
+      instructorId
     );
     expect(result.scope).toBe('instructor_reviews');
     if (result.scope === 'instructor_reviews') {
@@ -889,157 +793,7 @@ describe('canonical LIVE/TEST read isolation', () => {
     }
   });
 
-  it('hides a valid TestSession B review from TestSession A', async () => {
-    const instructorId = scopedIds('instructor', 'revsesa1');
-    const reviewId = scopedIds('review', 'revsesb01');
-    const result = await readInstructorReviews(
-      {
-        [`instructors/${instructorId}`]: reviewInstructor(instructorId, {
-          dataScope: 'test',
-          testSessionId: sessionA,
-        }),
-        [`instructor_reviews/${reviewId}`]: instructorReviewDocument(reviewId, instructorId, {
-          dataScope: 'test',
-          testSessionId: sessionB,
-        }),
-      },
-      instructorId,
-      testA
-    );
-    expect(result.scope).toBe('instructor_reviews');
-    if (result.scope === 'instructor_reviews') {
-      expect(result.reviews).toEqual([]);
-    }
-  });
-
-  it('does not reveal a malformed TestSession B review to TestSession A', async () => {
-    const instructorId = scopedIds('instructor', 'revleak1');
-    const visibleReviewId = scopedIds('review', 'revleaka1');
-    const foreignReviewId = scopedIds('review', 'revleakb1');
-    const result = await readInstructorReviews(
-      {
-        [`instructors/${instructorId}`]: reviewInstructor(instructorId, {
-          dataScope: 'test',
-          testSessionId: sessionA,
-        }),
-        [`instructor_reviews/${visibleReviewId}`]: instructorReviewDocument(
-          visibleReviewId,
-          instructorId,
-          { dataScope: 'test', testSessionId: sessionA }
-        ),
-        [`instructor_reviews/${foreignReviewId}`]: instructorReviewDocument(
-          foreignReviewId,
-          instructorId,
-          { dataScope: 'test', testSessionId: sessionB },
-          99
-        ),
-      },
-      instructorId,
-      testA
-    );
-    expect(result.scope).toBe('instructor_reviews');
-    if (result.scope === 'instructor_reviews') {
-      expect(result.reviews.map((review) => review.reviewId)).toEqual([visibleReviewId]);
-    }
-  });
-
-  it('fails strict canonical validation for a malformed review in the matching TestSession', async () => {
-    const instructorId = scopedIds('instructor', 'revtbad1');
-    const reviewId = scopedIds('review', 'revtbad01');
-    await expect(
-      readInstructorReviews(
-        {
-          [`instructors/${instructorId}`]: reviewInstructor(instructorId, {
-            dataScope: 'test',
-            testSessionId: sessionA,
-          }),
-          [`instructor_reviews/${reviewId}`]: instructorReviewDocument(
-            reviewId,
-            instructorId,
-            { dataScope: 'test', testSessionId: sessionA },
-            99
-          ),
-        },
-        instructorId,
-        testA
-      )
-    ).rejects.toThrow(`Canonical instructor review ${reviewId} is invalid.`);
-  });
-
-  it('returns TEST session inventory counts without embedding unbounded IDs', async () => {
-    const createdBy = actor.accountId;
-    const at = canonicalCourseDeliveryFixtures.course.createdAt;
-    const seed = {
-      [`test_sessions/${sessionA}`]: {
-        testSessionId: sessionA,
-        schemaVersion: 1,
-        status: 'resetting',
-        label: 'Isolation session',
-        createdByAccountId: createdBy,
-        config: { startingBalanceKzt: 0, clonedCourseIds: [] },
-        inventoryRevision: 1,
-        revision: 1,
-        createdAt: at,
-        updatedAt: at,
-        audit: {
-          createdByCommandId: 'command_isolation_session',
-          lastChangedByCommandId: 'command_isolation_session',
-          correlationId: 'correlation_isolation_session',
-        },
-      },
-      [`bookings/${scopedIds('booking', 'testa001')}`]: {
-        bookingId: scopedIds('booking', 'testa001'),
-        testSessionId: sessionA,
-        dataScope: 'test',
-      },
-      [`bookings/${scopedIds('booking', 'testb001')}`]: {
-        bookingId: scopedIds('booking', 'testb001'),
-        testSessionId: sessionB,
-        dataScope: 'test',
-      },
-      [`test_actor_assignments/${createdBy}`]: {
-        accountId: createdBy,
-        activeTestSessionId: sessionA,
-      },
-    };
-
-    const result = await queryTestSessionReadModels(fakeFirestore(seed), {
-      scope: 'test_session_inventory',
-      testSessionId: sessionA,
-    });
-    expect(result.scope).toBe('test_session_inventory');
-    if (result.scope === 'test_session_inventory') {
-      expect(result.item?.status).toBe('resetting');
-      expect(result.item?.startingBalanceKzt).toBe(0);
-      expect(result.item?.counts.bookings).toBe(1);
-      expect(result.item?.counts.assignedActors).toBe(1);
-      expect(result.item?.assignedAccountIds).toEqual([createdBy]);
-    }
-  });
-
-  it('lists only LIVE courses as TestSession clone templates', async () => {
-    const course = canonicalCourseDeliveryFixtures.course;
-    const seed = {
-      [`courses/${scopedIds('course', 'legacy01')}`]: withScope(
-        { ...course, courseId: scopedIds('course', 'legacy01'), title: 'Legacy' },
-        {}
-      ),
-      [`courses/${scopedIds('course', 'testa001')}`]: withScope(
-        { ...course, courseId: scopedIds('course', 'testa001'), title: 'Clone' },
-        { dataScope: 'test', testSessionId: sessionA }
-      ),
-    };
-    const result = await queryTestSessionReadModels(fakeFirestore(seed), {
-      scope: 'live_course_templates',
-      pageSize: 20,
-    });
-    expect(result.scope).toBe('live_course_templates');
-    if (result.scope === 'live_course_templates') {
-      expect(result.items.map((item) => item.courseId)).toEqual([scopedIds('course', 'legacy01')]);
-    }
-  });
-
-  it('keeps Admin Lessons known-ID lookup LIVE-only and session-equal', async () => {
+  it('keeps Admin Lessons known-ID lookup LIVE-only', async () => {
     const booking = canonicalBookingCollaborationFixtures.individualBooking;
     const liveId = scopedIds('booking', 'live0001');
     const testAId = scopedIds('booking', 'testa001');
@@ -1059,31 +813,12 @@ describe('canonical LIVE/TEST read isolation', () => {
     const liveOfTest = await queryLessonBookingReadModels(
       firestore,
       { scope: 'admin_detail', bookingId: testAId as typeof booking.bookingId },
-      { administratorActor: actor, readScope: liveScope }
+      { administratorActor: actor }
     );
     expect(liveOfTest.items).toEqual([]);
-
-    const testAOfLive = await queryLessonBookingReadModels(
-      firestore,
-      { scope: 'admin_detail', bookingId: liveId as typeof booking.bookingId },
-      { administratorActor: actor, readScope: testA }
-    );
-    expect(testAOfLive.items).toEqual([]);
-
-    const testAOfB = await queryLessonBookingReadModels(
-      firestore,
-      { scope: 'admin_detail', bookingId: testBId as typeof booking.bookingId },
-      { administratorActor: actor, readScope: testA }
-    );
-    expect(testAOfB.items).toEqual([]);
-
-    const allowed = await createReadModelRequestContext(firestore, { readScope: testA }).booking(
-      testAId as typeof booking.bookingId
-    );
-    expect(allowed.exists).toBe(true);
   });
 
-  it('keeps Admin Lessons lists LIVE-only and session-equal', async () => {
+  it('keeps Admin Lessons lists LIVE-only', async () => {
     const booking = canonicalBookingCollaborationFixtures.individualBooking;
     const liveId = scopedIds('booking', 'live0001');
     const legacyId = scopedIds('booking', 'legacy01');
@@ -1104,16 +839,10 @@ describe('canonical LIVE/TEST read isolation', () => {
     const snapshot = await firestore.collection('bookings').get();
 
     expect(
-      queryDocsMatchingReadScope(snapshot.docs, liveScope)
+      liveDocs(snapshot.docs)
         .map((document) => document.id)
         .sort()
     ).toEqual([legacyId, liveId].sort());
-    expect(queryDocsMatchingReadScope(snapshot.docs, testA).map((document) => document.id)).toEqual(
-      [testAId]
-    );
-    expect(queryDocsMatchingReadScope(snapshot.docs, testB).map((document) => document.id)).toEqual(
-      [testBId]
-    );
   });
 
   it('keeps enrollment lists and details scoped without leaking TEST clones', async () => {
@@ -1159,8 +888,7 @@ describe('canonical LIVE/TEST read isolation', () => {
     const live = await queryAdminCourseEnrollmentReadModels(
       firestore,
       actor,
-      { scope: 'admin_course_roster', pageSize: 50 },
-      { readScope: liveScope }
+      { scope: 'admin_course_roster', pageSize: 50 }
     );
     expect(live.scope).toBe('admin_course_roster');
     if (live.scope === 'admin_course_roster') {
@@ -1169,49 +897,21 @@ describe('canonical LIVE/TEST read isolation', () => {
       );
     }
 
-    const session = await queryAdminCourseEnrollmentReadModels(
-      firestore,
-      actor,
-      { scope: 'admin_course_roster', pageSize: 50 },
-      { readScope: testA }
-    );
-    expect(session.scope).toBe('admin_course_roster');
-    if (session.scope === 'admin_course_roster') {
-      expect(session.items.map((item) => item.enrollmentId)).toEqual([
-        scopedIds('enrollment', 'testa001'),
-      ]);
-    }
-
     const liveDetail = await queryAdminCourseEnrollmentReadModels(
       firestore,
       actor,
       {
         scope: 'admin_enrollment_detail',
         enrollmentId: scopedIds('enrollment', 'testa001') as typeof enrollment.enrollmentId,
-      },
-      { readScope: liveScope }
+      }
     );
     expect(liveDetail.scope).toBe('admin_enrollment_detail');
     if (liveDetail.scope === 'admin_enrollment_detail') {
       expect(liveDetail.item).toBeUndefined();
     }
-
-    const crossSession = await queryAdminCourseEnrollmentReadModels(
-      firestore,
-      actor,
-      {
-        scope: 'admin_enrollment_detail',
-        enrollmentId: scopedIds('enrollment', 'live0001') as typeof enrollment.enrollmentId,
-      },
-      { readScope: testA }
-    );
-    expect(crossSession.scope).toBe('admin_enrollment_detail');
-    if (crossSession.scope === 'admin_enrollment_detail') {
-      expect(crossSession.item).toBeUndefined();
-    }
   });
 
-  it('hides stale previous-session progress and TEST wallets from LIVE/current TEST', async () => {
+  it('hides TEST progress and wallets', async () => {
     const participantId = canonicalCourseDeliveryFixtures.confirmedEnrollment.participantId;
     const accountId = actor.accountId;
     const managementId = 'management_isolation_progress01';
@@ -1275,58 +975,19 @@ describe('canonical LIVE/TEST read isolation', () => {
     const liveProgress = await queryParticipantProgressReadModels(
       firestore,
       { scope: 'managed', participantIds: [participantId] },
-      { accountId, readScope: liveScope }
+      { accountId }
     );
     expect(liveProgress.items[0]).toMatchObject({ participantId, revision: 0, level: 1 });
-
-    const sessionAProgress = await queryParticipantProgressReadModels(
-      firestore,
-      { scope: 'managed', participantIds: [participantId] },
-      { accountId, readScope: testA }
-    );
-    expect(sessionAProgress.items[0]).toMatchObject({ participantId, revision: 0, level: 1 });
-
-    const sessionBProgress = await queryParticipantProgressReadModels(
-      firestore,
-      { scope: 'managed', participantIds: [participantId] },
-      { accountId, readScope: testB }
-    );
-    expect(sessionBProgress.items[0]).toMatchObject({ participantId, revision: 2, level: 3 });
 
     const liveWallet = await queryAdminFinanceReadModels(
       firestore,
       actor,
-      { scope: 'admin_wallet', accountId: wallet.accountId },
-      { readScope: liveScope }
+      { scope: 'admin_wallet', accountId: wallet.accountId }
     );
     expect(liveWallet.scope).toBe('admin_wallet');
     if (liveWallet.scope === 'admin_wallet') {
       expect(liveWallet.item.exists).toBe(false);
       expect(liveWallet.item.balance).toBe(0);
-    }
-
-    const testAWallet = await queryAdminFinanceReadModels(
-      firestore,
-      actor,
-      { scope: 'admin_wallet', accountId: wallet.accountId },
-      { readScope: testA }
-    );
-    expect(testAWallet.scope).toBe('admin_wallet');
-    if (testAWallet.scope === 'admin_wallet') {
-      expect(testAWallet.item.exists).toBe(false);
-      expect(testAWallet.item.balance).toBe(0);
-    }
-
-    const testBWallet = await queryAdminFinanceReadModels(
-      firestore,
-      actor,
-      { scope: 'admin_wallet', accountId: wallet.accountId },
-      { readScope: testB }
-    );
-    expect(testBWallet.scope).toBe('admin_wallet');
-    if (testBWallet.scope === 'admin_wallet') {
-      expect(testBWallet.item.exists).toBe(true);
-      expect(testBWallet.item.balance).toBe(wallet.balance);
     }
 
     const secretPayerId = scopedIds('account', 'testpay01');
@@ -1352,70 +1013,13 @@ describe('canonical LIVE/TEST read isolation', () => {
     const liveSecret = await queryAdminFinanceReadModels(
       fakeFirestore(secretSeed),
       actor,
-      { scope: 'admin_wallet', accountId: secretPayerId as typeof wallet.accountId },
-      { readScope: liveScope }
+      { scope: 'admin_wallet', accountId: secretPayerId as typeof wallet.accountId }
     );
     expect(liveSecret.scope).toBe('admin_wallet');
     if (liveSecret.scope === 'admin_wallet') {
       expect(liveSecret.item.exists).toBe(false);
       expect(liveSecret.item.accountIdentity.displayName).toBe(secretPayerId);
       expect(liveSecret.item.accountIdentity.email).toBeUndefined();
-    }
-  });
-
-  it('lists Test Actors from the registry without email classification', async () => {
-    const at = canonicalCourseDeliveryFixtures.course.createdAt;
-    const audit = {
-      createdByCommandId: 'command_isolation_actor',
-      lastChangedByCommandId: 'command_isolation_actor',
-      correlationId: 'correlation_isolation_actor',
-    };
-    const accountId = scopedIds('account', 'testa001');
-    const participantId = scopedIds('participant', 'testa001');
-    const seed = {
-      [`test_actors/${accountId}`]: {
-        accountId,
-        participantIds: [participantId],
-        kind: 'test_parent',
-        allowed: true,
-        dataScope: 'test',
-        revision: 1,
-        createdAt: at,
-        updatedAt: at,
-        audit,
-      },
-      [`users/${accountId}`]: {
-        accountId,
-        lifecycle: { status: 'active' },
-        displayName: 'Persistent Test Parent',
-        email: 'customer@example.com',
-        revision: 1,
-        createdAt: at,
-        updatedAt: at,
-        audit,
-      },
-      [`test_actor_assignments/${accountId}`]: {
-        accountId,
-        activeTestSessionId: sessionA,
-      },
-    };
-
-    const result = await queryTestSessionReadModels(fakeFirestore(seed), {
-      scope: 'test_actor_directory',
-      pageSize: 20,
-    });
-    expect(result.scope).toBe('test_actor_directory');
-    if (result.scope === 'test_actor_directory') {
-      expect(result.items).toEqual([
-        {
-          accountId,
-          kind: 'test_parent',
-          allowed: true,
-          participantIds: [participantId],
-          activeTestSessionId: sessionA,
-          displayName: 'Persistent Test Parent',
-        },
-      ]);
     }
   });
 });

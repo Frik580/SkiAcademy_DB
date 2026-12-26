@@ -171,8 +171,8 @@ try {
       work = parseWork(payload(doc)),
       booking = bookings.get(id);
     if (!work || !booking || work.bookingId !== id) throw Error('Invalid/orphan work: ' + id);
-    const scope = shared.parsePersistedCanonicalScope(booking);
-    shared.assertSameCanonicalScope(scope, work);
+    shared.assertLiveCanonicalScope(booking);
+    shared.assertLiveCanonicalScope(work);
     if (
       work.occurrenceId !== booking.occurrence.occurrenceId ||
       work.sourceScheduleRevision !== booking.occurrence.scheduleRevision ||
@@ -226,7 +226,7 @@ try {
           fact.subject.participantId !== participantId
         )
           throw Error('Frozen Attendance missing/mismatched: ' + id);
-        shared.assertSameCanonicalScope(scope, fact);
+        shared.assertLiveCanonicalScope(fact);
       }
       result.pending.push({
         id,

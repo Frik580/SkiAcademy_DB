@@ -21,7 +21,6 @@ const participantId = ParticipantIdSchema.parse('history_person');
 const at = timestampFromDate(new Date('2026-11-06T10:00:00Z'));
 const options = {
   instructorId: InstructorIdSchema.parse('history_coach'),
-  readScope: { dataScope: 'live' as const, purpose: 'live_product' as const },
   cursorSecret: 'history-unit-test-secret',
 };
 const input = { scope: 'instructor' as const, participantId };
@@ -293,7 +292,7 @@ describe('bounded history pagination and access', () => {
       ).rejects.toMatchObject({ code: 'invalid-argument' });
     }
   );
-  it('binds authenticated cursor to Participant, scope and signing key and rejects tampering', async () => {
+  it('binds authenticated cursor to Participant and signing key and rejects tampering', async () => {
     const { db } = fixture(Array.from({ length: 25 }, (_, i) => event(i + 1)));
     const first = await queryParticipantProgressHistoryReadModels(db, input, options);
     const cursor = first.nextCursor!;
@@ -302,20 +301,6 @@ describe('bounded history pagination and access', () => {
         db,
         { ...input, participantId: ParticipantIdSchema.parse('other_person'), cursor },
         options
-      )
-    ).rejects.toThrow('not permitted');
-    await expect(
-      queryParticipantProgressHistoryReadModels(
-        db,
-        { ...input, cursor },
-        {
-          ...options,
-          readScope: {
-            dataScope: 'test',
-            testSessionId: 'test_other' as never,
-            purpose: 'product_test',
-          },
-        }
       )
     ).rejects.toThrow('not permitted');
     await expect(

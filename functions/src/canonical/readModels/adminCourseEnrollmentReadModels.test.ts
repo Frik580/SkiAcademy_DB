@@ -13,9 +13,7 @@ import {
   ParticipantSchema,
   PaymentIdSchema,
   PaymentSchema,
-  TestSessionIdSchema,
   encodeAdminCourseEnrollmentCursor,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import {
@@ -631,7 +629,7 @@ describe('Admin CourseEnrollment read-model callable', () => {
         unknown
       >;
     }
-    const testSessionId = TestSessionIdSchema.parse('test_admin_enrollment_other_scope_01');
+    const testSessionId = 'test_admin_enrollment_other_scope_01';
     for (let index = 0; index < 3; index += 1) {
       const record = enrollment({
         id: `course_enrollment_equal_time_000_test_${String(index).padStart(2, '0')}`,
@@ -674,9 +672,8 @@ describe('Admin CourseEnrollment read-model callable', () => {
     expect(ids.every((id) => id.includes('_live_'))).toBe(true);
   });
 
-  it('rejects an enrollment cursor reused in a different canonical read scope', async () => {
-    const sessionId = TestSessionIdSchema.parse('test_admin_enrollment_cursor_scope_01');
-    const cursor = encodeAdminCourseEnrollmentCursor({
+  it('rejects an enrollment cursor issued for a retired TEST session', async () => {
+    const liveCursor = encodeAdminCourseEnrollmentCursor({
       scope: 'admin_course_roster',
       courseId: canonicalCourseDeliveryFixtures.course.courseId,
       readScope: { dataScope: 'live' },
@@ -684,6 +681,14 @@ describe('Admin CourseEnrollment read-model callable', () => {
       updatedAtNanoseconds: 0,
       enrollmentId: CourseEnrollmentIdSchema.parse('course_enrollment_cursor_scope_anchor'),
     });
+    const decoded = Buffer.from(liveCursor, 'base64url').toString('utf8');
+    const cursor = Buffer.from(
+      decoded.replace(
+        '"dataScope":"live"',
+        '"dataScope":"test","testSessionId":"test_admin_enrollment_cursor_scope_01"'
+      )
+    ).toString('base64url');
+    expect(cursor).not.toBe(liveCursor);
 
     await expect(
       queryAdminCourseEnrollmentReadModels(
@@ -693,8 +698,7 @@ describe('Admin CourseEnrollment read-model callable', () => {
           scope: 'admin_course_roster',
           courseId: canonicalCourseDeliveryFixtures.course.courseId,
           cursor,
-        },
-        { readScope: testCanonicalReadScope(sessionId) }
+        }
       )
     ).rejects.toBeInstanceOf(InvalidAdminCourseEnrollmentCursorError);
   });

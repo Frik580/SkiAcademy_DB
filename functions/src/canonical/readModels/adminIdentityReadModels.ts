@@ -35,9 +35,7 @@ import {
   type QueryAdminIdentityReadModelsInput,
   type QueryAdminIdentityReadModelsResult,
   type ReadModelAdministratorActor,
-  LIVE_CANONICAL_READ_SCOPE,
-  identityDocumentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import {
   parseAccount,
@@ -54,7 +52,9 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { queryDocsMatchingReadScope } from './readModelScope';
+import {
+  liveDocs,
+} from './readModelScope';
 
 export class InvalidAdminIdentityReadCursorError extends Error {
   constructor() {
@@ -319,8 +319,7 @@ async function paginateCollection(
     cursor?: string;
     role?: 'admin' | 'user';
   },
-  searchField: 'displayName' | 'name',
-  readScope: CanonicalReadScope
+  searchField: 'displayName' | 'name'
 ): Promise<{ readonly docs: FirebaseFirestore.QueryDocumentSnapshot[]; readonly hasMore: boolean }> {
   const size = pageSizeOf(input.pageSize);
   const cursor = decodeCursor(input.cursor);
@@ -345,7 +344,7 @@ async function paginateCollection(
       }
       const snapshot = await emailQuery.limit(size + 1).get();
       return {
-        docs: queryDocsMatchingReadScope(snapshot.docs.slice(0, size), readScope, 'identity'),
+        docs: liveDocs(snapshot.docs.slice(0, size)),
         hasMore: snapshot.docs.length > size,
       };
     }
@@ -356,13 +355,13 @@ async function paginateCollection(
       }
       const snapshot = await phoneQuery.limit(size + 1).get();
       return {
-        docs: queryDocsMatchingReadScope(snapshot.docs.slice(0, size), readScope, 'identity'),
+        docs: liveDocs(snapshot.docs.slice(0, size)),
         hasMore: snapshot.docs.length > size,
       };
     }
     if (asId.success) {
       const snapshot = await firestore.collection(collection).doc(asId.data).get();
-      if (!snapshot.exists || !identityDocumentMatchesReadScope(readScope, snapshot.data() ?? {})) {
+      if (!snapshot.exists || !isLiveCanonicalRecord(snapshot.data() ?? {})) {
         return { docs: [], hasMore: false };
       }
       if (roleFilter) {
@@ -395,7 +394,7 @@ async function paginateCollection(
 
   const snapshot = await query.limit(size + 1).get();
   return {
-    docs: queryDocsMatchingReadScope(snapshot.docs, readScope, 'identity').slice(0, size),
+    docs: liveDocs(snapshot.docs).slice(0, size),
     hasMore: snapshot.docs.length > size,
   };
 }
@@ -1042,14 +1041,13 @@ export async function queryAdminIdentityReadModels(
   firestore: Firestore,
   actor: ReadModelAdministratorActor,
   input: QueryAdminIdentityReadModelsInput,
-  options: { readonly readContext?: ReadModelRequestContext; readonly readScope?: CanonicalReadScope } = {}
+  options: { readonly readContext?: ReadModelRequestContext; } = {}
 ): Promise<QueryAdminIdentityReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const authority = await loadActorAuthority(firestore, actor, readContext);
 
   if (input.scope === 'admin_account_list') {
-    const page = await paginateCollection(firestore, 'users', input, 'displayName', readScope);
+    const page = await paginateCollection(firestore, 'users', input, 'displayName');
     const items = (
       await Promise.all(
         page.docs.map(async (doc) => {
@@ -1087,7 +1085,7 @@ export async function queryAdminIdentityReadModels(
   if (input.scope === 'admin_account_detail') {
     const snapshot = await readContext.account(input.accountId);
     const accountData = snapshot.data() as Record<string, unknown> | undefined;
-    const visible = snapshot.exists && identityDocumentMatchesReadScope(readScope, accountData ?? {});
+    const visible = snapshot.exists && isLiveCanonicalRecord(accountData ?? {});
     const result = {
       scope: 'admin_account_detail' as const,
       ...(visible
@@ -1106,7 +1104,7 @@ export async function queryAdminIdentityReadModels(
   }
 
   if (input.scope === 'admin_participant_list') {
-    const page = await paginateCollection(firestore, 'participants', input, 'displayName', readScope);
+    const page = await paginateCollection(firestore, 'participants', input, 'displayName');
     const items = (
       await Promise.all(
         page.docs.map(async (doc) => {
@@ -1148,7 +1146,7 @@ export async function queryAdminIdentityReadModels(
   }
 
   if (input.scope === 'admin_instructor_list') {
-    const page = await paginateCollection(firestore, 'instructors', input, 'name', readScope);
+    const page = await paginateCollection(firestore, 'instructors', input, 'name');
     const items = (
       await Promise.all(
         page.docs.map(async (doc) => {

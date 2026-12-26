@@ -1,11 +1,7 @@
 import { FieldPath, type Firestore } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { z } from 'zod';
-import {
-  documentMatchesReadScope,
-  type CanonicalReadScope,
-  type MonetaryEvent,
-} from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord, type MonetaryEvent } from '@ski-academy/shared-domain';
 import {
   AccountWalletOperationSchema,
   type AccountWalletOperation,
@@ -42,14 +38,16 @@ function eventType(event: MonetaryEvent): AccountWalletOperation['type'] {
   return event.reasonCode === 'starter_credit' ? 'starter_credit' : 'top_up';
 }
 
+/** Bytes of the former read scope. A change would reject issued cursors. */
+const CURSOR_SCOPE = '{"dataScope":"live","purpose":"live_product"}';
+
 /** Two bounded streams, merged BEFORE cutting the page. No payment/booking hydration. */
 export async function queryAccountWalletHistory(
   firestore: Firestore,
   accountId: string,
-  readScope: CanonicalReadScope,
   encodedCursor?: string
 ): Promise<AccountWalletHistoryResult> {
-  const scope = JSON.stringify(readScope);
+  const scope = CURSOR_SCOPE;
   let cursor: Cursor = { accountId, scope };
   if (encodedCursor) {
     try {
@@ -93,7 +91,7 @@ export async function queryAccountWalletHistory(
       throw new Error('Wallet history event integrity failure.');
     }
     const { seconds, nanoseconds: nanos } = event.occurredAt;
-    const visible = documentMatchesReadScope(readScope, raw) && !!event.walletBalanceDelta;
+    const visible = isLiveCanonicalRecord(raw) && !!event.walletBalanceDelta;
     return {
       seconds,
       nanos,
@@ -137,7 +135,7 @@ export async function queryAccountWalletHistory(
       return event &&
         event.walletAccountId === accountId &&
         event.walletBalanceDelta &&
-        documentMatchesReadScope(readScope, doc.data())
+        isLiveCanonicalRecord(doc.data())
         ? [doc.id]
         : [];
     })
@@ -162,7 +160,7 @@ export async function queryAccountWalletHistory(
       nanos: (milliseconds % 1000) * 1e6,
       id: operation.id,
       ledger: [raw.createdAt, doc.id],
-      ...(documentMatchesReadScope(readScope, raw) && !duplicateIds.has(raw.monetaryEventId)
+      ...(isLiveCanonicalRecord(raw) && !duplicateIds.has(raw.monetaryEventId)
         ? { operation }
         : {}),
     });

@@ -191,8 +191,6 @@ export async function readCanonicalCommandReplay<Kind extends CommandKind>(
   if (
     record.actorScope !== identity.actorScope ||
     record.dataScope !== identity.scope.dataScope ||
-    record.testSessionId !==
-      (identity.scope.dataScope === 'test' ? identity.scope.testSessionId : undefined) ||
     record.commandKind !== envelope.kind ||
     record.fingerprint !== identity.fingerprint
   ) {

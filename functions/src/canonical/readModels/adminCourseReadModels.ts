@@ -16,8 +16,6 @@ import {
   type QueryAdminCourseReadModelsInput,
   type QueryAdminCourseReadModelsResult,
   type ReadModelAdministratorActor,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
 } from '@ski-academy/shared-domain';
 import { parseCourse, parseCourseDays, parseInstructorCatalog } from '../courses/courseStore';
 import {
@@ -28,7 +26,10 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope, queryDocsMatchingReadScope } from './readModelScope';
+import {
+  parseIfLive,
+  liveDocs,
+} from './readModelScope';
 
 const ACTIVE_ENROLLMENT_STATUSES = new Set(['pending', 'confirmed', 'pending_cancellation']);
 
@@ -61,12 +62,12 @@ async function buildAdminCourseListItem(
       .get(),
   ]);
   const firstDay = parseCourseDays(
-    queryDocsMatchingReadScope(firstDaySnapshot.docs, readContext.readScope).map((document) => ({
+    liveDocs(firstDaySnapshot.docs).map((document) => ({
       data: document.data() as Record<string, unknown>,
     }))
   )[0];
   const lastDay = parseCourseDays(
-    queryDocsMatchingReadScope(lastDaySnapshot.docs, readContext.readScope).map((document) => ({
+    liveDocs(lastDaySnapshot.docs).map((document) => ({
       data: document.data() as Record<string, unknown>,
     }))
   )[0];
@@ -157,37 +158,14 @@ async function buildAdminCourseReadModel(
       .collection('course_enrollments')
       .where('courseId', '==', course.courseId)
       .where('lifecycle.status', 'in', [...ACTIVE_ENROLLMENT_STATUSES]);
-  let enrollmentQuery = courseEnrollmentCountQuery();
-  let activeEnrollmentQuery = activeCourseEnrollmentCountQuery();
-  const outOfScopeEnrollmentQuery = courseEnrollmentCountQuery().where(
-    'dataScope',
-    '==',
-    'test'
-  );
-  const outOfScopeActiveEnrollmentQuery = activeCourseEnrollmentCountQuery().where(
-    'dataScope',
-    '==',
-    'test'
-  );
-  if (readContext.readScope.dataScope === 'test') {
-    enrollmentQuery = enrollmentQuery
-      .where('dataScope', '==', 'test')
-      .where('testSessionId', '==', readContext.readScope.testSessionId);
-    activeEnrollmentQuery = activeEnrollmentQuery
-      .where('dataScope', '==', 'test')
-      .where('testSessionId', '==', readContext.readScope.testSessionId);
-  }
-  // LIVE may still contain legacy documents without a scope marker. Count the
-  // course rows and subtract every explicitly TEST row to preserve that policy.
-  const aggregateQueries =
-    readContext.readScope.dataScope === 'live'
-      ? [
-          enrollmentQuery.count().get(),
-          activeEnrollmentQuery.count().get(),
-          outOfScopeEnrollmentQuery.count().get(),
-          outOfScopeActiveEnrollmentQuery.count().get(),
-        ]
-      : [enrollmentQuery.count().get(), activeEnrollmentQuery.count().get()];
+  // Legacy LIVE documents may have no scope marker, so a `dataScope == live` filter
+  // would lose them. Subtract TEST rows, which can return only from an old backup.
+  const aggregateQueries = [
+    courseEnrollmentCountQuery().count().get(),
+    activeCourseEnrollmentCountQuery().count().get(),
+    courseEnrollmentCountQuery().where('dataScope', '==', 'test').count().get(),
+    activeCourseEnrollmentCountQuery().where('dataScope', '==', 'test').count().get(),
+  ];
   const [daySnapshot, aggregateResults, catalogSnapshot, hasAttendance] = await Promise.all([
     readContext.courseDays(course.courseId),
     Promise.all(aggregateQueries),
@@ -195,11 +173,9 @@ async function buildAdminCourseReadModel(
     readContext.courseHasAttendance(course.courseId),
   ]);
   const totalEnrollmentCount =
-    aggregateResults[0]!.data().count -
-    (readContext.readScope.dataScope === 'live' ? aggregateResults[2]!.data().count : 0);
+    aggregateResults[0]!.data().count - aggregateResults[2]!.data().count;
   const activeEnrollmentCount =
-    aggregateResults[1]!.data().count -
-    (readContext.readScope.dataScope === 'live' ? aggregateResults[3]!.data().count : 0);
+    aggregateResults[1]!.data().count - aggregateResults[3]!.data().count;
 
   const courseDays = parseCourseDays(
     daySnapshot.docs.map((document) => ({ data: document.data() as Record<string, unknown> }))
@@ -290,10 +266,9 @@ export async function queryAdminCourseReadModels(
   firestore: Firestore,
   _actor: ReadModelAdministratorActor,
   input: QueryAdminCourseReadModelsInput,
-  options: { readonly readContext?: ReadModelRequestContext; readonly readScope?: CanonicalReadScope } = {}
+  options: { readonly readContext?: ReadModelRequestContext; } = {}
 ): Promise<QueryAdminCourseReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   if (input.scope === 'admin_course_detail') {
     const snapshot = await readContext.course(input.courseId);
     const course = parseCourse(snapshot.data() as Record<string, unknown> | undefined);
@@ -327,7 +302,7 @@ export async function queryAdminCourseReadModels(
     const snapshot = await query.limit(pageSize + 1).get();
     const pageDocuments = snapshot.docs.slice(0, pageSize);
     const courses = pageDocuments
-      .map((document) => parseIfVisibleInReadScope(document.data(), parseCourse, readScope))
+      .map((document) => parseIfLive(document.data(), parseCourse))
       .filter(
         (value): value is NonNullable<typeof value> =>
           value !== undefined && value.lifecycle === lifecycle
@@ -357,7 +332,7 @@ export async function queryAdminCourseReadModels(
 
   const snapshot = await courseCollection.limit(pageSize).get();
   const courses = snapshot.docs
-    .map((document) => parseIfVisibleInReadScope(document.data(), parseCourse, readScope))
+    .map((document) => parseIfLive(document.data(), parseCourse))
     .filter(
       (value): value is NonNullable<typeof value> =>
         value !== undefined && value.lifecycle === 'active'

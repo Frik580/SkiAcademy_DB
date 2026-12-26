@@ -41,7 +41,7 @@ import {
   requireAccountActor,
 } from '../participantAccess/participantAccessAuthorization';
 import { attendancePath, parseAttendance } from '../bookings/attendanceStore';
-import { assertPayerAccountAuthority } from '../testSessions/persistentTestAccountAuthority';
+import { assertPayerAccountAuthority } from '../scope/liveResourceScope';
 import {
   bookingPath,
   instructorCatalogPath,
@@ -140,8 +140,8 @@ function createInstructorReviewHandler(
         envelope,
         parseAccount(accountRead.exists ? accountRead.data : undefined)
       );
-      await assertPayerAccountAuthority({
-        session,
+      assertPayerAccountAuthority({
+        scope: session.scope,
         correlationId: envelope.context.correlationId,
         accountId: actor.accountId,
         account,

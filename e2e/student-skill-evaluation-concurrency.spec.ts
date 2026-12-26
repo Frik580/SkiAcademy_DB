@@ -48,6 +48,7 @@ test('two instructors cannot overwrite an open assessment after a background ref
   });
   await db.doc(`instructors/${secondInstructor}`).create({
     id: secondInstructor,
+    linkedAccountId: secondAccount,
     name: 'Concurrency Coach B',
     specialty: 'ski',
     pricePerHour: 50,

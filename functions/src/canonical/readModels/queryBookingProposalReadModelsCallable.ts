@@ -12,9 +12,8 @@ import {
   resolveCallableInstructorId,
 } from './resolveCallableInstructorId';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryBookingProposalReadModelsHandler(firestore: Firestore) {
   return async (
@@ -22,10 +21,7 @@ export function createQueryBookingProposalReadModelsHandler(firestore: Firestore
   ): Promise<QueryBookingProposalReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedBookingProposalReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
-      QueryBookingProposalReadModelsInputSchema,
-      raw
-    );
+    const input = parseReadModelCallableData(QueryBookingProposalReadModelsInputSchema, raw);
 
     if (!request.auth?.uid) {
       throw new HttpsError('unauthenticated', 'Authentication is required.');
@@ -36,37 +32,24 @@ export function createQueryBookingProposalReadModelsHandler(firestore: Firestore
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId: parsedAccountId.data,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
+    await requireLiveAccount(firestore, parsedAccountId.data);
+    const readContext = createReadModelRequestContext(firestore);
+
+    let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
+    if (input.scope === 'instructor_open') {
+      const userSnap = await readContext.account(parsedAccountId.data);
+      instructorId = resolveCallableInstructorId(
+        readCallableAccountProfile(userSnap.data() as Record<string, unknown> | undefined)
       );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
-
-      let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
-      if (input.scope === 'instructor_open') {
-        const userSnap = await readContext.account(parsedAccountId.data);
-        instructorId = resolveCallableInstructorId(
-          readCallableAccountProfile(userSnap.data() as Record<string, unknown> | undefined)
-        );
-        if (!instructorId) {
-          throw new HttpsError('permission-denied', 'This action is not permitted.');
-        }
+      if (!instructorId) {
+        throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-
-      return await queryBookingProposalReadModels(firestore, input, {
-        accountId: parsedAccountId.data,
-        instructorId,
-        readContext,
-        readScope,
-      });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
     }
+
+    return await queryBookingProposalReadModels(firestore, input, {
+      accountId: parsedAccountId.data,
+      instructorId,
+      readContext,
+    });
   };
 }

@@ -38,7 +38,7 @@ import {
   participantManagementPath,
   participantPath,
 } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import { instructorCatalogPath } from '../bookings/bookingStore';
 import type { CanonicalAtomicTransactionSession } from '../transactions/firestoreTransactionExecutor';
 import {
@@ -225,7 +225,7 @@ function saveParticipantLessonFeedbackHandler(
           envelope,
           parseParticipant(participantRead.exists ? participantRead.data : undefined)
         );
-        assertTestMutableSubjectScope({
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: participant,
@@ -375,7 +375,7 @@ function setParticipantLessonFeedbackItemCompletionHandler(
           envelope,
           parseParticipant(participantRead.exists ? participantRead.data : undefined)
         );
-        assertTestMutableSubjectScope({
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: participant,

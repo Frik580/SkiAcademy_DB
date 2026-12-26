@@ -18,9 +18,8 @@ import {
 } from './resolveCallableInstructorId';
 import { parseAccount } from '../participantAccess/participantAccessStore';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryParticipantProgressReadModelsHandler(firestore: Firestore) {
   return async (
@@ -28,7 +27,7 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
   ): Promise<QueryParticipantProgressReadModelsResult> => {
     const { participantProgressContract, ...raw } = request.data ?? {};
     rejectSpoofedParticipantProgressReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryParticipantProgressReadModelsInputSchema,
       raw
     );
@@ -50,21 +49,13 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
         input.scope === 'admin'
           ? await resolveCallableAdministratorActor(firestore, request.auth?.uid, liveContext)
           : undefined;
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: input.scope === 'admin',
-          requestedTestSessionId,
-        }
-      );
-      if (administratorActor && readScope.dataScope === 'live') {
+      await requireLiveAccount(firestore, accountId);
+      if (administratorActor) {
         requireAdministratorAccountSessionPolicy(
           (await liveContext.account(administratorActor.accountId)).data(), request.auth?.token
         );
       }
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      const readContext = createReadModelRequestContext(firestore);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor') {
@@ -81,7 +72,6 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
         instructorId,
         administratorActor,
         readContext,
-        readScope,
       });
       // Negotiate optional fields for deployed clients with strict schemas.
       return {
@@ -98,7 +88,7 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
       if (error instanceof ParticipantProgressReadDeniedError) {
         throw new HttpsError('permission-denied', 'This action is not permitted.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

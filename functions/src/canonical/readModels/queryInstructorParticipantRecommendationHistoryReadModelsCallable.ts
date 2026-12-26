@@ -1,12 +1,11 @@
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   QueryInstructorParticipantRecommendationHistoryReadModelsInputSchema,
 } from '@ski-academy/shared-domain';
 import { parseAccount } from '../participantAccess/participantAccessStore';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
+import { requireLiveAccount } from '../scope/liveAccount';
 import {
   parseProgressReadAccountId,
   ParticipantProgressReadDeniedError,
@@ -15,7 +14,7 @@ import {
   readCallableAccountProfile,
   resolveCallableInstructorId,
 } from './resolveCallableInstructorId';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 import { queryInstructorParticipantRecommendationHistoryReadModels } from './instructorParticipantRecommendationHistoryReadModels';
 
 export function createQueryInstructorParticipantRecommendationHistoryReadModelsHandler(
@@ -25,7 +24,7 @@ export function createQueryInstructorParticipantRecommendationHistoryReadModelsH
   return async (request: CallableRequest<Record<string, unknown>>) => {
     const accountId = parseProgressReadAccountId(request.auth?.uid);
     if (!accountId) throw new HttpsError('unauthenticated', 'Authentication is required.');
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryInstructorParticipantRecommendationHistoryReadModelsInputSchema,
       request.data
     );
@@ -41,27 +40,18 @@ export function createQueryInstructorParticipantRecommendationHistoryReadModelsH
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
     try {
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId,
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      if (!identityDocumentMatchesReadScope(readScope, snapshot.data())) {
+      await requireLiveAccount(firestore, accountId);
+      if (!isLiveCanonicalRecord(snapshot.data())) {
         throw new ParticipantProgressReadDeniedError();
       }
       return await queryInstructorParticipantRecommendationHistoryReadModels(firestore, input, {
         instructorId,
-        readScope,
         cursorSecret,
       });
     } catch (error) {
       if (error instanceof ParticipantProgressReadDeniedError)
         throw new HttpsError('permission-denied', 'This action is not permitted.');
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

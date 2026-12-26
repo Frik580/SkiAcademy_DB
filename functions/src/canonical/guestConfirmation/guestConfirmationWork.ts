@@ -7,7 +7,7 @@ import {
   canonicalDeterministicHash,
   isPaymentFullyFundedForService,
   LIVE_CANONICAL_EXECUTION_SCOPE,
-  assertSameCanonicalScope,
+  assertLiveCanonicalScope,
   type Booking,
   type CourseEnrollment,
 } from '@ski-academy/shared-domain';
@@ -139,9 +139,9 @@ async function readSource(
     subjectPath.endsWith(`/${'bookingId' in subject ? subject.bookingId : subject.enrollmentId}`)
   );
   if (valid) {
-    assertSameCanonicalScope(LIVE_CANONICAL_EXECUTION_SCOPE, payment!);
-    assertSameCanonicalScope(LIVE_CANONICAL_EXECUTION_SCOPE, subject!);
-    if (course) assertSameCanonicalScope(LIVE_CANONICAL_EXECUTION_SCOPE, course);
+    assertLiveCanonicalScope(payment!);
+    assertLiveCanonicalScope(subject!);
+    if (course) assertLiveCanonicalScope(course);
   }
   const eligible = Boolean(
     valid &&

@@ -264,7 +264,7 @@ export function reconcileCourseEnrollmentHandler(
 
       let terminalEnrollmentHasActiveResourceGuard = false;
       const guardPath = canonicalPaths
-        .activeCourseEnrollmentGuard(enrollment.participantId, enrollment.courseId, session.scope)
+        .activeCourseEnrollmentGuard(enrollment.participantId, enrollment.courseId)
         .replace(/^\//, '');
       const guardRead = await session.tx.get({ path: guardPath });
       session.plan.planRead({ path: guardPath, category: 'aggregate' });

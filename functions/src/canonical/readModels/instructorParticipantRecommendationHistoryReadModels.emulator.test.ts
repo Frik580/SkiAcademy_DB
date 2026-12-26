@@ -11,7 +11,6 @@ import {
   ParticipantBlockSchema,
   ParticipantIdSchema,
   ParticipantManagementSchema,
-  TestActorSchema,
   instructorRelationshipExpiresAt,
   instructorRelationshipIdFromPair,
   participantBlockIdFromDirection,
@@ -371,37 +370,19 @@ describeEmulator('instructor recommendation history with canonical Firestore', (
 
   it('hides TEST resources from LIVE and refuses the TestActor with a LIVE cursor', async () => {
     const testSessionId = 'test_recommendation_history';
-    const actor = db.doc(`test_actors/${uid}`);
     await seedHistory(21);
     const live = await call();
     expect(live.nextCursor).toBeDefined();
     await feedback(50, { dataScope: 'test', testSessionId });
     await feedback(51, { dataScope: 'test', testSessionId: 'test_other_session' });
     await Promise.all([
-      actor.set(
-        TestActorSchema.parse({
-          accountId: uid,
-          participantIds: [participantId],
-          instructorId,
-          kind: 'test_instructor',
-          allowed: true,
-          dataScope: 'test',
-          ...metadata,
-        })
-      ),
       db.doc(`users/${uid}`).update({ dataScope: 'test' }),
       db.doc(`participants/${participantId}`).update({ dataScope: 'test', testSessionId }),
     ]);
-    try {
-      const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
-      await booking(participantId, { dataScope: 'test', testSessionId });
-      await expect(call()).rejects.toMatchObject(retired);
-      await expect(call({ cursor: live.nextCursor })).rejects.toMatchObject(retired);
-      await actor.delete();
-      await expect(call()).rejects.toMatchObject(retired);
-    } finally {
-      await actor.delete();
-    }
+    const retired = { details: { code: 'TEST_SESSIONS_RETIRED' } };
+    await booking(participantId, { dataScope: 'test', testSessionId });
+    await expect(call()).rejects.toMatchObject(retired);
+    await expect(call({ cursor: live.nextCursor })).rejects.toMatchObject(retired);
   });
 
   if (process.env.RECOMMENDATION_HISTORY_CALLABLE_E2E)

@@ -9,32 +9,30 @@ import {
   queryAdminCourseEnrollmentReadModels,
 } from './adminCourseEnrollmentReadModels';
 import { resolveAdministratorCanonicalRead } from './resolveAdministratorCanonicalRead';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
+import { parseReadModelCallableData } from './readModelScope';
 
 export function createQueryAdminCourseEnrollmentReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryAdminCourseEnrollmentReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryAdminCourseEnrollmentReadModelsInputSchema,
       request.data
     );
     try {
-      const { actor, readScope, readContext } = await resolveAdministratorCanonicalRead(
+      const { actor, readContext } = await resolveAdministratorCanonicalRead(
         firestore,
         request.auth?.uid,
-        requestedTestSessionId,
         request.auth?.token ?? null
       );
       return await queryAdminCourseEnrollmentReadModels(firestore, actor, input, {
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof InvalidAdminCourseEnrollmentCursorError) {
         throw new HttpsError('invalid-argument', 'The cursor is invalid.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

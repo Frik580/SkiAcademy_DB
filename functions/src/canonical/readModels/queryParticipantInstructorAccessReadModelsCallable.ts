@@ -2,7 +2,7 @@ import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   AccountIdSchema,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   QueryParticipantInstructorAccessReadModelsInputSchema,
   rejectSpoofedParticipantInstructorAccessReadInput,
   type QueryParticipantInstructorAccessReadModelsResult,
@@ -10,9 +10,8 @@ import {
 import { queryParticipantInstructorAccessReadModels } from './participantInstructorAccessReadModels';
 import { resolveActiveCallableInstructorId } from './resolveCallableInstructorId';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryParticipantInstructorAccessReadModelsHandler(
   firestore: Firestore,
@@ -23,7 +22,7 @@ export function createQueryParticipantInstructorAccessReadModelsHandler(
   ): Promise<QueryParticipantInstructorAccessReadModelsResult> => {
     const raw = request.data ?? {};
     rejectSpoofedParticipantInstructorAccessReadInput(raw);
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryParticipantInstructorAccessReadModelsInputSchema,
       raw
     );
@@ -37,39 +36,25 @@ export function createQueryParticipantInstructorAccessReadModelsHandler(
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    try {
-      const accountId = parsedAccountId.data;
-      const profile =
-        input.scope === 'instructor'
-          ? (await firestore.collection('users').doc(accountId).get()).data()
-          : undefined;
-      const instructorId = resolveActiveCallableInstructorId(accountId, profile);
-      if (input.scope === 'instructor' && !instructorId) {
-        throw new HttpsError('permission-denied', 'This action is not permitted.');
-      }
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          accountId,
-          // The instructor path has passed the active Account check above.
-          accountLifecycleStatus: 'active',
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      if (input.scope === 'instructor' && !identityDocumentMatchesReadScope(readScope, profile)) {
-        throw new HttpsError('permission-denied', 'This action is not permitted.');
-      }
-
-      return await queryParticipantInstructorAccessReadModels(firestore, input, {
-        accountId,
-        instructorId,
-        now: now(),
-        readContext: createReadModelRequestContext(firestore, { readScope }),
-        readScope,
-      });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
+    const accountId = parsedAccountId.data;
+    const profile =
+      input.scope === 'instructor'
+        ? (await firestore.collection('users').doc(accountId).get()).data()
+        : undefined;
+    const instructorId = resolveActiveCallableInstructorId(accountId, profile);
+    if (input.scope === 'instructor' && !instructorId) {
+      throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
+    await requireLiveAccount(firestore, accountId);
+    if (input.scope === 'instructor' && !isLiveCanonicalRecord(profile)) {
+      throw new HttpsError('permission-denied', 'This action is not permitted.');
+    }
+
+    return await queryParticipantInstructorAccessReadModels(firestore, input, {
+      accountId,
+      instructorId,
+      now: now(),
+      readContext: createReadModelRequestContext(firestore),
+    });
   };
 }

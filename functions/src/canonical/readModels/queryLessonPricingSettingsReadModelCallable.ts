@@ -2,13 +2,12 @@ import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   AccountIdSchema,
-  LIVE_CANONICAL_READ_SCOPE,
   QueryLessonPricingSettingsReadModelInputSchema,
-  documentMatchesReadScope,
+  isLiveCanonicalRecord,
   type QueryLessonPricingSettingsReadModelResult,
 } from '@ski-academy/shared-domain';
 import { parseAccount } from '../participantAccess/participantAccessStore';
-import { testSessionsRetiredHttpsError } from '../testSessions/testSessionsRetired';
+import { testSessionsRetiredHttpsError } from '../scope/retiredTestSessions';
 import { queryLessonPricingSettingsReadModel } from './lessonPricingSettingsReadModels';
 
 export function createQueryLessonPricingSettingsReadModelHandler(firestore: Firestore) {
@@ -29,7 +28,7 @@ export function createQueryLessonPricingSettingsReadModelHandler(firestore: Fire
     if (!account || account.lifecycle.status !== 'active') {
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
-    if (!documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile)) {
+    if (!isLiveCanonicalRecord(profile)) {
       throw testSessionsRetiredHttpsError();
     }
     return queryLessonPricingSettingsReadModel(firestore);

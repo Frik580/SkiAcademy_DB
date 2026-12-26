@@ -4,8 +4,6 @@ import {
   ParticipantIdSchema,
   ParticipantManagementIdSchema,
   QueryManagedParticipantPickerReadModelsInputSchema,
-  TestSessionIdSchema,
-  testCanonicalReadScope,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
@@ -602,11 +600,8 @@ describe('managed participant picker read models', () => {
     expect(docs).toHaveLength(ACTIVE_ACCOUNT_MANAGEMENT_QUERY_PAGE_SIZE * 2);
   });
 
-  it('returns the assigned TEST self participant and hides a cross-session participant', async () => {
-    const sessionId = TestSessionIdSchema.parse('test_picker_session_01');
-    const otherSessionId = TestSessionIdSchema.parse('test_picker_session_02');
+  it('hides a restored TEST participant', async () => {
     const { firestore } = createPickerFirestore({
-      accountDataScope: 'test',
       management: [
         { managementId, participantId, status: 'active', authority: 'self' },
         {
@@ -621,22 +616,18 @@ describe('managed participant picker read models', () => {
           participantId,
           managementId,
           displayName: 'Provisioned Self',
-          dataScope: 'test',
-          testSessionId: sessionId,
         },
         {
           participantId: otherParticipantId,
           managementId: otherManagementId,
           displayName: 'Other Session',
           dataScope: 'test',
-          testSessionId: otherSessionId,
+          testSessionId: 'test_picker_session_02',
         },
       ],
     });
 
-    const result = await queryManagedParticipantPickerReadModels(firestore, accountId, {
-      readScope: testCanonicalReadScope(sessionId),
-    });
+    const result = await queryManagedParticipantPickerReadModels(firestore, accountId);
     expect(result.items.map((item) => item.participantId)).toEqual([participantId]);
   });
 });

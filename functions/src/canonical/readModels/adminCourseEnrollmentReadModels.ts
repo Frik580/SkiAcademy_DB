@@ -35,8 +35,7 @@ import {
   type QueryAdminCourseEnrollmentReadModelsInput,
   type QueryAdminCourseEnrollmentReadModelsResult,
   type ReadModelAdministratorActor,
-  LIVE_CANONICAL_READ_SCOPE,
-  type CanonicalReadScope,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
 } from '@ski-academy/shared-domain';
 import { parseAdminIssue } from '../adminIssues/adminIssueStore';
 import { parsePayment, parseWallet } from '../finance/financeStore';
@@ -50,7 +49,9 @@ import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import { parseIfVisibleInReadScope } from './readModelScope';
+import {
+  parseIfLive,
+} from './readModelScope';
 
 type AdminCourseEnrollmentActions = AdminCourseEnrollmentRosterItem['authorizedActions'];
 type AdminCourseEnrollmentIssueSummary = AdminCourseEnrollmentRosterItem['relatedIssues'][number];
@@ -438,8 +439,7 @@ async function transferTargetOptions(input: {
 
 async function loadRelatedIssuesByEnrollmentIds(
   firestore: Firestore,
-  enrollmentIds: readonly CourseEnrollment['enrollmentId'][],
-  readScope: CanonicalReadScope
+  enrollmentIds: readonly CourseEnrollment['enrollmentId'][]
 ): Promise<ReadonlyMap<CourseEnrollment['enrollmentId'], readonly AdminIssue[]>> {
   const issuesByEnrollmentId = new Map<CourseEnrollment['enrollmentId'], AdminIssue[]>();
   const uniqueEnrollmentIds = [...new Set(enrollmentIds)];
@@ -457,21 +457,17 @@ async function loadRelatedIssuesByEnrollmentIds(
       offset + RELATED_ISSUE_LOOKUP_MAX_ENROLLMENT_IDS
     );
     const chunkResultLimit = enrollmentIdChunk.length * RELATED_ISSUES_MAX_PER_ENROLLMENT + 1;
-    let query: Query = firestore
+    const snapshot = await firestore
       .collection('admin_issues')
-      .where('subjectRef.enrollmentId', 'in', enrollmentIdChunk);
-    if (readScope.dataScope === 'test') {
-      query = query
-        .where('dataScope', '==', 'test')
-        .where('testSessionId', '==', readScope.testSessionId);
-    }
-    const snapshot = await query.limit(chunkResultLimit).get();
+      .where('subjectRef.enrollmentId', 'in', enrollmentIdChunk)
+      .limit(chunkResultLimit)
+      .get();
     if (snapshot.docs.length > chunkResultLimit - 1) {
       throw new AdminCourseEnrollmentRelatedIssuesLimitError();
     }
 
     for (const document of snapshot.docs) {
-      const issue = parseIfVisibleInReadScope(document.data(), parseAdminIssue, readScope);
+      const issue = parseIfLive(document.data(), parseAdminIssue);
       if (!issue || issue.subjectRef.subjectKind !== 'course_enrollment') continue;
       const enrollmentIssues = issuesByEnrollmentId.get(issue.subjectRef.enrollmentId);
       if (!enrollmentIssues) continue;
@@ -673,8 +669,7 @@ function listQuery(
   input: Extract<
     QueryAdminCourseEnrollmentReadModelsInput,
     { scope: 'admin_course_roster' | 'admin_pending_guest' | 'admin_history' }
-  >,
-  readScope: CanonicalReadScope
+  >
 ): Query {
   let query: Query = firestore.collection('course_enrollments');
   if (input.courseId) query = query.where('courseId', '==', input.courseId);
@@ -687,11 +682,6 @@ function listQuery(
   } else {
     query = query.where('lifecycle.status', 'in', TERMINAL_STATUSES);
   }
-  if (readScope.dataScope === 'test') {
-    query = query
-      .where('dataScope', '==', 'test')
-      .where('testSessionId', '==', readScope.testSessionId);
-  }
   query = query
     .orderBy('updatedAt.seconds', 'desc')
     .orderBy('updatedAt.nanoseconds', 'desc')
@@ -702,11 +692,7 @@ function listQuery(
     input.cursor &&
     (!cursor ||
       cursor.scope !== input.scope ||
-      cursor.courseId !== input.courseId ||
-      cursor.readScope.dataScope !== readScope.dataScope ||
-      (readScope.dataScope === 'test' &&
-        (cursor.readScope.dataScope !== 'test' ||
-          cursor.readScope.testSessionId !== readScope.testSessionId)))
+      cursor.courseId !== input.courseId)
   ) {
     throw new InvalidAdminCourseEnrollmentCursorError();
   }
@@ -724,10 +710,9 @@ export async function queryAdminCourseEnrollmentReadModels(
   firestore: Firestore,
   actor: ReadModelAdministratorActor,
   input: QueryAdminCourseEnrollmentReadModelsInput,
-  options: { readonly readContext?: ReadModelRequestContext; readonly readScope?: CanonicalReadScope } = {}
+  options: { readonly readContext?: ReadModelRequestContext; } = {}
 ): Promise<QueryAdminCourseEnrollmentReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   const administratorSnap = await readContext.account(actor.accountId);
   const administratorAccount = parseAccount(
     administratorSnap.data() as Record<string, unknown> | undefined
@@ -741,8 +726,7 @@ export async function queryAdminCourseEnrollmentReadModels(
     if (!enrollment) return { scope: input.scope };
     const issuesByEnrollmentId = await loadRelatedIssuesByEnrollmentIds(
       firestore,
-      [enrollment.enrollmentId],
-      readScope
+      [enrollment.enrollmentId]
     );
     const built = await buildAdminCourseEnrollmentItem(
       firestore,
@@ -759,19 +743,18 @@ export async function queryAdminCourseEnrollmentReadModels(
     input.pageSize ?? ADMIN_COURSE_ENROLLMENT_PAGE_SIZE_DEFAULT,
     ADMIN_COURSE_ENROLLMENT_PAGE_SIZE_MAX
   );
-  const snapshot = await listQuery(firestore, input, readScope)
+  const snapshot = await listQuery(firestore, input)
     .limit(pageSize + 1)
     .get();
   const visibleRows = snapshot.docs.flatMap((document) => {
-    const enrollment = parseIfVisibleInReadScope(document.data(), parseCourseEnrollment, readScope);
+    const enrollment = parseIfLive(document.data(), parseCourseEnrollment);
     return enrollment ? [{ document, enrollment }] : [];
   });
   const pageRows = visibleRows.slice(0, pageSize);
   const page = pageRows.map(({ enrollment }) => enrollment);
   const issuesByEnrollmentId = await loadRelatedIssuesByEnrollmentIds(
     firestore,
-    page.map((enrollment) => enrollment.enrollmentId),
-    readScope
+    page.map((enrollment) => enrollment.enrollmentId)
   );
   const built = await Promise.all(
     page.map((enrollment) =>
@@ -806,10 +789,7 @@ export async function queryAdminCourseEnrollmentReadModels(
           nextCursor: encodeAdminCourseEnrollmentCursor({
             scope: input.scope,
             ...(input.courseId ? { courseId: input.courseId } : {}),
-            readScope:
-              readScope.dataScope === 'live'
-                ? { dataScope: 'live' }
-                : { dataScope: 'test', testSessionId: readScope.testSessionId },
+            readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
             updatedAtSeconds: cursorAnchor.updatedAt.seconds,
             updatedAtNanoseconds: cursorAnchor.updatedAt.nanoseconds,
             enrollmentId: cursorAnchor.enrollmentId,

@@ -11,15 +11,14 @@ import {
 } from './instructorReviewReadModels';
 import { parseAccount } from '../participantAccess/participantAccessStore';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryInstructorReviewReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryInstructorReviewReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryInstructorReviewReadModelsInputSchema,
       request.data
     );
@@ -49,25 +48,17 @@ export function createQueryInstructorReviewReadModelsHandler(firestore: Firestor
         }
       }
 
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          ...(accountId ? { accountId, accountLifecycleStatus: 'active' as const } : {}),
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
+      if (accountId) await requireLiveAccount(firestore, accountId);
+      const readContext = createReadModelRequestContext(firestore);
       return await queryInstructorReviewReadModels(firestore, input, {
         accountId,
         readContext,
-        readScope,
       });
     } catch (error) {
       if (error instanceof InvalidInstructorReviewReadCursorError) {
         throw new HttpsError('invalid-argument', 'The cursor is invalid.');
       }
-      rethrowReadScopeHttpsError(error);
+      throw error;
     }
   };
 }

@@ -4,11 +4,12 @@ import {
   InstructorLessonRevenueSummarySchema,
   INSTRUCTOR_LESSON_REVENUE_STATE_PATH,
   KztMinorUnitsSchema,
-  canonicalScopeFields,
-  documentMatchesReadScope,
+  isLiveCanonicalRecord,
   instructorLessonRevenuePath,
   normalizeFirestoreDocument,
-  parsePersistedCanonicalScope,
+  assertLiveCanonicalScope,
+  LIVE_CANONICAL_EXECUTION_SCOPE,
+  PersistedCanonicalScopeError,
 } from '@ski-academy/shared-domain';
 import { parseBooking } from '../bookings/bookingStore';
 import { parsePayment } from '../finance/financeStore';
@@ -33,7 +34,14 @@ export function completedLessonRevenueContribution(
   rawPayment: Record<string, unknown> | undefined
 ): Contribution | undefined {
   if (!rawBooking) return undefined;
-  const scope = parsePersistedCanonicalScope(rawBooking);
+  try {
+    assertLiveCanonicalScope(rawBooking);
+  } catch (error) {
+    // A TEST Booking restored from an old backup earns nothing. A malformed one stops here.
+    if (error instanceof PersistedCanonicalScopeError && error.code === 'CROSS_SCOPE_FORBIDDEN')
+      return undefined;
+    throw error;
+  }
   const instructorId = InstructorIdSchema.parse(
     (rawBooking.occurrence as Record<string, unknown> | undefined)?.instructorId
   );
@@ -45,14 +53,14 @@ export function completedLessonRevenueContribution(
     payment.paymentId === booking.paymentId &&
     payment.subjectType === 'booking' &&
     payment.subjectId === bookingId &&
-    documentMatchesReadScope(scope, payment);
+    isLiveCanonicalRecord(payment);
   // Malformed attributable Booking data must hide the total, never invent zero.
   const unavailable =
     !booking ||
     booking.bookingId !== bookingId ||
     (booking.lifecycle.status === 'completed' && !validPayment);
   return {
-    summaryPath: instructorLessonRevenuePath(scope, instructorId),
+    summaryPath: instructorLessonRevenuePath(instructorId),
     retainedAmount:
       !unavailable && booking?.lifecycle.status === 'completed' && validPayment
         ? payment.retainedAmount
@@ -137,10 +145,7 @@ export async function syncInstructorLessonRevenue(firestore: Firestore, bookingI
       const source = next?.summaryPath === path ? rawBooking : undefined;
       // Parent documents provide a bounded, namespace-specific repair inventory.
       if (source && !blocked && previous?.summaryPath.split('/')[1] !== path.split('/')[1])
-        tx.set(
-          firestore.doc(scopePath),
-          canonicalScopeFields(parsePersistedCanonicalScope(source))
-        );
+        tx.set(firestore.doc(scopePath), LIVE_CANONICAL_EXECUTION_SCOPE);
     }
     if (next) tx.set(contributionRef, { ...next });
     else if (previous) tx.delete(contributionRef);

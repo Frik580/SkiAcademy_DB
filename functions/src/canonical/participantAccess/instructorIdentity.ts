@@ -1,8 +1,7 @@
 import {
   CanonicalCommandError,
   InstructorIdSchema,
-  LIVE_CANONICAL_EXECUTION_SCOPE,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   type Account,
   type AccountId,
   type CommandEnvelope,
@@ -52,7 +51,7 @@ export async function readVerifiedInstructorCatalog(
   );
   if (
     currentInstructorId !== instructorId ||
-    !identityDocumentMatchesReadScope(session.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE, profile)
+    !isLiveCanonicalRecord(profile)
   ) {
     throw new CanonicalCommandError('forbidden', { correlationId: envelope.context.correlationId });
   }

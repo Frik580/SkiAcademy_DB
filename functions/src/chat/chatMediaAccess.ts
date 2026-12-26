@@ -2,7 +2,7 @@ import type { Firestore } from 'firebase-admin/firestore';
 import type { DecodedIdToken } from 'firebase-admin/auth';
 import type { Transaction } from 'firebase-admin/firestore';
 import { HttpsError } from 'firebase-functions/v2/https';
-import type { Account } from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord, type Account } from '@ski-academy/shared-domain';
 import { requireActiveAccount } from '../security/activeAccount';
 import { requireAdministratorAccountSessionPolicy } from '../security/administratorSession';
 
@@ -16,18 +16,12 @@ export type AuthorizedChatContext = {
 export function parseChatMediaPath(path: unknown) {
   if (typeof path !== 'string' || path.length > 1024)
     throw new HttpsError('invalid-argument', 'Invalid media path');
-  const live = /^chat\/([^/]+)\/(.+)$/.exec(path);
-  const test = /^test-sessions\/([^/]+)\/booking-chat\/([^/]+)\/(.+)$/.exec(path);
-  const parts = live
-    ? { threadId: live[1], fileName: live[2], sessionId: undefined }
-    : test
-      ? { threadId: test[2], fileName: test[3], sessionId: test[1] }
-      : undefined;
+  const match = /^chat\/([^/]+)\/(.+)$/.exec(path);
+  const parts = match ? { threadId: match[1], fileName: match[2] } : undefined;
   if (
     !parts ||
-    [parts.threadId, ...parts.fileName.split('/'), parts.sessionId].some(
-      (value) =>
-        value !== undefined && (!/^[a-zA-Z0-9_.-]+$/.test(value) || value === '.' || value === '..')
+    [parts.threadId, ...parts.fileName.split('/')].some(
+      (value) => !/^[a-zA-Z0-9_.-]+$/.test(value) || value === '.' || value === '..'
     )
   )
     throw new HttpsError('invalid-argument', 'Invalid media path');
@@ -54,24 +48,20 @@ export async function authorizeChatMedia(
     const canonicalAccount = requireActiveAccount(uid, account);
     if (!account) throw new HttpsError('permission-denied', 'Inactive account');
     const admin = account.role === 'admin';
-    const actor = await read(`test_actors/${uid}`);
-    // ADR-0012: TEST media paths and TEST principals are refused, never resolved.
-    if (
-      path.sessionId ||
-      actor ||
-      (account.dataScope !== undefined && account.dataScope !== 'live') ||
-      account.testSessionId
-    ) {
+    // ADR-0012: a former TEST Account is refused by its own record.
+    if (!isLiveCanonicalRecord(account)) {
       throw new HttpsError('permission-denied', 'TEST chat access is retired');
     }
     if (admin) requireAdministratorAccountSessionPolicy(account, token);
     const booking = await read(`bookings/${path.threadId}`);
     const course = await read(`courses/${path.threadId}`);
-    const inScope = (record: FirebaseFirestore.DocumentData) =>
-      (record.dataScope === undefined || record.dataScope === 'live') && !record.testSessionId;
     // A collision cannot use the course branch to bypass Booking authorization.
     const subject = booking ?? course;
-    if (!subject || !inScope(subject) || (booking && course && !inScope(course)))
+    if (
+      !subject ||
+      !isLiveCanonicalRecord(subject) ||
+      (booking && course && !isLiveCanonicalRecord(course))
+    )
       throw new HttpsError('permission-denied', 'Invalid media scope');
     const canonicalBooking = booking?.party && booking.occurrence;
     // Existing historical chat only; canonical/mixed records never fall back.
@@ -100,7 +90,7 @@ export async function authorizeChatMedia(
       const roster = linkedCourse?.instructorRosterIds ?? linkedCourse?.instructorIds;
       assignedInstructor =
         !!linkedCourse &&
-        inScope(linkedCourse) &&
+        isLiveCanonicalRecord(linkedCourse) &&
         Array.isArray(roster) &&
         roster.includes(account.instructorId);
     }

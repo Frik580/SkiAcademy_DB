@@ -1,21 +1,17 @@
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   OUTBOX_DEAD_LETTER_PAGE_LIMIT,
-  documentMatchesReadScope,
-  executionScopeFromReadScope,
+  isLiveCanonicalRecord,
   parseStoredOutboxObligation,
   projectOutboxDeadLetter,
-  type CanonicalReadScope,
   type QueryOutboxDeadLetterReadModelResult,
 } from '@ski-academy/shared-domain';
 
 const OUTBOX_COLLECTION = 'domain_outbox';
 
 export async function queryOutboxDeadLetterReadModel(
-  firestore: Firestore,
-  readScope: CanonicalReadScope
+  firestore: Firestore
 ): Promise<QueryOutboxDeadLetterReadModelResult> {
-  const executionScope = executionScopeFromReadScope(readScope);
   const snapshot = await firestore
     .collection(OUTBOX_COLLECTION)
     .where('delivery.status', '==', 'dead_letter')
@@ -25,7 +21,7 @@ export async function queryOutboxDeadLetterReadModel(
 
   const items = [];
   for (const doc of snapshot.docs) {
-    if (!documentMatchesReadScope(executionScope, doc.data())) continue;
+    if (!isLiveCanonicalRecord(doc.data())) continue;
     const parsed = parseStoredOutboxObligation(doc.data());
     if (!parsed) continue;
     const signal = projectOutboxDeadLetter(parsed);

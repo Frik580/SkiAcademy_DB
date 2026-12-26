@@ -92,7 +92,7 @@ import {
   toFirestoreWritePayload as enrollmentToFirestoreWritePayload,
 } from './courseEnrollmentStore';
 import { participantPath } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 
 interface CommandMetadata {
   readonly commandId: ReturnType<typeof resolveCommandIdempotencyIdentity>['commandKey'];
@@ -286,7 +286,7 @@ function recordCourseDayAttendanceHandler(
           details: { resourceKind: 'participant', reason: 'conflict' },
         });
       }
-      assertTestMutableSubjectScope({
+      assertLiveSubject({
         correlationId: envelope.context.correlationId,
         scope: session.scope,
         persisted: enrollmentParticipantRead.data,

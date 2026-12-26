@@ -1,32 +1,16 @@
 import { z } from 'zod';
-import { TestSessionIdSchema, type TestSessionId } from './identifiers';
+import { TestSessionIdSchema } from './identifiers';
 
-export const DATA_SCOPES = ['live', 'test'] as const;
-export const DataScopeSchema = z.enum(DATA_SCOPES);
-export type DataScope = z.output<typeof DataScopeSchema>;
+/**
+ * Persisted scope marker. Every new record is `live` (ADR-0012). `test` stays
+ * readable only so that a record restored from an old backup is recognised and refused.
+ */
+export const DataScopeSchema = z.enum(['live', 'test']);
 
-export const CanonicalExecutionScopeSchema = z.discriminatedUnion('dataScope', [
-  z.object({ dataScope: z.literal('live') }).strict(),
-  z
-    .object({
-      dataScope: z.literal('test'),
-      testSessionId: TestSessionIdSchema,
-    })
-    .strict(),
-]);
+export const CanonicalExecutionScopeSchema = z.object({ dataScope: z.literal('live') }).strict();
 
+/** The only execution scope of an environment. Test work runs in Staging or emulators. */
 export type CanonicalExecutionScope = Readonly<z.output<typeof CanonicalExecutionScopeSchema>>;
-
-export const PersistedCanonicalScopeFieldsSchema = z
-  .object({
-    dataScope: DataScopeSchema.optional(),
-    testSessionId: TestSessionIdSchema.optional(),
-  })
-  .passthrough();
-
-export type PersistedCanonicalScopeFields = Readonly<
-  z.output<typeof PersistedCanonicalScopeFieldsSchema>
->;
 
 export type PersistedCanonicalScopeErrorCode =
   'MALFORMED_PERSISTED_SCOPE' | 'CROSS_SCOPE_FORBIDDEN';
@@ -42,75 +26,43 @@ export const LIVE_CANONICAL_EXECUTION_SCOPE: CanonicalExecutionScope = Object.fr
   dataScope: 'live',
 });
 
-export function testCanonicalExecutionScope(testSessionId: TestSessionId): CanonicalExecutionScope {
-  return Object.freeze({ dataScope: 'test', testSessionId });
+export function canonicalScopeFields(scope: CanonicalExecutionScope): CanonicalExecutionScope {
+  return { dataScope: scope.dataScope };
 }
 
-export function canonicalScopeFields(
-  scope: CanonicalExecutionScope
-): Readonly<{ dataScope: 'live' } | { dataScope: 'test'; testSessionId: TestSessionId }> {
-  return scope.dataScope === 'live'
-    ? { dataScope: 'live' }
-    : { dataScope: 'test', testSessionId: scope.testSessionId };
-}
-
+/** Part of idempotency, claim and guard keys. Changing it would repeat old commands. */
 export function canonicalScopeKeyParts(scope: CanonicalExecutionScope): readonly string[] {
-  return scope.dataScope === 'live' ? ['live'] : ['test', scope.testSessionId];
+  return [scope.dataScope];
 }
 
 /**
- * T42B compatibility window: a missing persisted scope is legacy LIVE only.
- * Remove the fallback after the T42B-8 backfill and strict-contract gate.
+ * Accepts LIVE records only. A missing `dataScope` means LIVE: several collections
+ * are unscoped by design. TEST and malformed records are never converted to LIVE.
  */
-export function parsePersistedCanonicalScope(
-  input: unknown,
-  options: Readonly<{ allowLegacyLive?: boolean }> = {}
-): CanonicalExecutionScope {
-  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+export function assertLiveCanonicalScope(persisted: unknown): CanonicalExecutionScope {
+  if (!persisted || typeof persisted !== 'object' || Array.isArray(persisted)) {
     throw new PersistedCanonicalScopeError('MALFORMED_PERSISTED_SCOPE');
   }
-
-  const record = input as Record<string, unknown>;
-  const dataScope = record.dataScope;
-  const testSessionId = record.testSessionId;
-
-  if (dataScope === undefined) {
-    if (testSessionId !== undefined || options.allowLegacyLive === false) {
-      throw new PersistedCanonicalScopeError('MALFORMED_PERSISTED_SCOPE');
-    }
+  const { dataScope, testSessionId } = persisted as Record<string, unknown>;
+  if ((dataScope === undefined || dataScope === 'live') && testSessionId === undefined) {
     return LIVE_CANONICAL_EXECUTION_SCOPE;
   }
-
-  if (dataScope === 'live') {
-    if (testSessionId !== undefined) {
-      throw new PersistedCanonicalScopeError('MALFORMED_PERSISTED_SCOPE');
-    }
-    return LIVE_CANONICAL_EXECUTION_SCOPE;
-  }
-
-  if (dataScope === 'test') {
-    const parsedSessionId = TestSessionIdSchema.safeParse(testSessionId);
-    if (!parsedSessionId.success) {
-      throw new PersistedCanonicalScopeError('MALFORMED_PERSISTED_SCOPE');
-    }
-    return testCanonicalExecutionScope(parsedSessionId.data);
-  }
-
-  throw new PersistedCanonicalScopeError('MALFORMED_PERSISTED_SCOPE');
+  throw new PersistedCanonicalScopeError(
+    dataScope === 'test' && TestSessionIdSchema.safeParse(testSessionId).success
+      ? 'CROSS_SCOPE_FORBIDDEN'
+      : 'MALFORMED_PERSISTED_SCOPE'
+  );
 }
 
-export function assertSameCanonicalScope(
-  expected: CanonicalExecutionScope,
-  persisted: unknown
-): CanonicalExecutionScope {
-  const actual = parsePersistedCanonicalScope(persisted, { allowLegacyLive: true });
-  if (
-    actual.dataScope !== expected.dataScope ||
-    (actual.dataScope === 'test' &&
-      expected.dataScope === 'test' &&
-      actual.testSessionId !== expected.testSessionId)
-  ) {
-    throw new PersistedCanonicalScopeError('CROSS_SCOPE_FORBIDDEN');
+/**
+ * Read visibility. A hidden record looks like a missing one. Do not scatter
+ * `dataScope === undefined || dataScope === 'live'` across readers.
+ */
+export function isLiveCanonicalRecord(persisted: unknown): boolean {
+  try {
+    assertLiveCanonicalScope(persisted);
+    return true;
+  } catch {
+    return false;
   }
-  return actual;
 }

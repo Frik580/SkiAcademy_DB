@@ -41,12 +41,10 @@ export function createCanonicalCommandRuntime(
               const account = parseAccount(data);
               if (!isAdministratorProfile(data) || account?.accountId !== administratorId ||
                   account.lifecycle.status !== 'active') return false;
-              if (scope.dataScope === 'live') {
-                try {
-                  requireAdministratorAccountSessionPolicy(data, liveAdministratorToken);
-                } catch {
-                  return false;
-                }
+              try {
+                requireAdministratorAccountSessionPolicy(data, liveAdministratorToken);
+              } catch {
+                return false;
               }
               return true;
             },

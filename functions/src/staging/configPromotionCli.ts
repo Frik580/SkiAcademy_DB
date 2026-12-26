@@ -11,7 +11,7 @@ import {
   AggregateRevisionSchema,
   CorrelationIdSchema,
   normalizeFirestoreDocument,
-  parsePersistedCanonicalScope,
+  isLiveCanonicalRecord,
   type CommandEnvelope,
 } from '@ski-academy/shared-domain';
 import { parseAccount } from '../canonical/finance/financeStore';
@@ -508,13 +508,7 @@ function stableHashBytes(bytes: Buffer): string {
 }
 
 function isTestRecord(raw: Record<string, unknown> | undefined): boolean {
-  if (!raw) return true;
-  if (raw.testSessionId !== undefined) return true;
-  try {
-    return parsePersistedCanonicalScope(raw, { allowLegacyLive: true }).dataScope !== 'live';
-  } catch {
-    return true;
-  }
+  return !isLiveCanonicalRecord(raw);
 }
 
 function printPlan(operations: readonly PromotionOperation[], manifest: ConfigPromotionManifest): void {

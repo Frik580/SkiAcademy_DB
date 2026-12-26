@@ -1,4 +1,3 @@
-import { ProtectedImage } from '../../media/ProtectedImage';
 import React, { useState } from 'react';
 import { FirebaseError } from 'firebase/app';
 import {
@@ -643,7 +642,7 @@ export const Auth: React.FC<AuthProps> = ({ onSuccess, variant = 'default', onBu
                               : 'border-[var(--border)] hover:border-[var(--ink)] hover:bg-[var(--accent-muted)]'
                           }`}
                         >
-                          <ProtectedImage
+                          <img
                             src={url}
                             alt={seed}
                             className="w-full h-full object-contain filter grayscale"

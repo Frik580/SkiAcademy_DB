@@ -2,8 +2,6 @@ import {
   AggregateRevisionSchema,
   CanonicalCommandError,
   InsufficientWalletFundsError,
-  TestSideEffectPolicyError,
-  assertProviderEventAllowedForScope,
   PaymentAccountingInvariantError,
   applyExternalPaymentFunding,
   applyPriceDecrease,
@@ -53,8 +51,7 @@ import {
 } from './financeCorrectionCommands';
 import { createStarterCreditCommandHandlers } from './starterCreditCommands';
 import { assertNoImplicitKaspiRefund } from './kaspiCancellation';
-import { crossScopeCommandError } from '../testSessions/assertTestMutableResourceScope';
-import { assertPayerAccountAuthority } from '../testSessions/persistentTestAccountAuthority';
+import { assertPayerAccountAuthority } from '../scope/liveResourceScope';
 import { assertFinanceAuthorization, mapFinanceDomainError } from './financeAuthorization';
 import {
   buildAdjustServicePriceAuditPlan,
@@ -161,8 +158,8 @@ function recordManualWalletFundingHandler(
           details: { resourceKind: 'participant', reason: 'conflict' },
         });
       }
-      await assertPayerAccountAuthority({
-        session,
+      assertPayerAccountAuthority({
+        scope: session.scope,
         correlationId: envelope.context.correlationId,
         accountId: envelope.intent.accountId,
         account,
@@ -281,14 +278,6 @@ function recordProviderPaymentEventHandler(
       plannedGuestConfirmation = undefined;
       plannedPaymentStartIssueResolution = undefined;
       providerReceiptPath = undefined;
-      try {
-        assertProviderEventAllowedForScope(session.scope, envelope.intent.sourceKind);
-      } catch (error) {
-        if (error instanceof TestSideEffectPolicyError) {
-          throw crossScopeCommandError(envelope.context.correlationId, 'unsupported');
-        }
-        throw error;
-      }
       const paymentRead = await session.tx.get({ path: paymentDocumentPath });
       session.plan.planRead({ path: paymentDocumentPath, category: 'payment_wallet' });
       const parsedPayment = parsePayment(paymentRead.exists ? paymentRead.data : undefined);
@@ -988,8 +977,8 @@ function payServiceFromWalletAsAdministratorHandler(
             details: { resourceKind: 'participant', reason: 'conflict' },
           });
         }
-        await assertPayerAccountAuthority({
-          session,
+        assertPayerAccountAuthority({
+          scope: session.scope,
           correlationId: envelope.context.correlationId,
           accountId: payerAccountId,
           account,

@@ -4,8 +4,7 @@ import {
   courseScheduleIsComplete,
   sortedCourseDays,
   timestampFromDate,
-  parsePersistedCanonicalScope,
-  assertSameCanonicalScope,
+  assertLiveCanonicalScope,
 } from '@ski-academy/shared-domain';
 import type { Firestore } from 'firebase-admin/firestore';
 import { parseCourse, parseCourseDays } from './courseStore';
@@ -49,9 +48,8 @@ export async function syncCourseEnrollmentOutcomeWorkForEnrollmentWrite(
   if (!enrollment || enrollment.enrollmentId !== parsedId.data) {
     return enrollmentSnapshot.exists ? 'invalid_enrollment' : 'not_applicable';
   }
-  let enrollmentScope;
   try {
-    enrollmentScope = parsePersistedCanonicalScope(enrollment);
+    assertLiveCanonicalScope(enrollment);
   } catch {
     return 'invalid_enrollment';
   }
@@ -82,7 +80,7 @@ export async function syncCourseEnrollmentOutcomeWorkForEnrollmentWrite(
     });
   if (existing) {
     try {
-      assertSameCanonicalScope(enrollmentScope, existing);
+      assertLiveCanonicalScope(existing);
     } catch {
       return 'invalid_enrollment';
     }

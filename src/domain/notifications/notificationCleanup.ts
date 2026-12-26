@@ -2,7 +2,6 @@ import { getScopedDocumentPage } from '../../lib/canonical/scopedClientDocuments
 import { deleteDoc, doc, type Firestore } from 'firebase/firestore';
 import { getNotificationRetentionMs } from './notificationConfig';
 import { logger } from '../../shared';
-import { notificationEligibleForUserPurge } from '@ski-academy/shared-domain/canonical/testSideEffectPolicy';
 
 const CLEANUP_BATCH_SIZE = 200;
 
@@ -65,9 +64,7 @@ export async function purgeExpiredNotificationsForUser(
 
     await Promise.all(
       snapshot.docs
-        .filter((notificationDoc) =>
-          notificationEligibleForUserPurge(notificationDoc.data(), userId)
-        )
+        .filter((notificationDoc) => notificationDoc.data().userId === userId)
         .map((notificationDoc) =>
           deleteDoc(doc(db, 'notifications', notificationDoc.id)).catch((err) =>
             logger.error('Failed to auto-delete expired notification:', err)

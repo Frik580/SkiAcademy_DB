@@ -6,5 +6,5 @@
 export {
   assertOutboxDeliveryMayProceed,
   OutboxDeliveryPolicyError,
-  TEST_EXTERNAL_CHANNEL_SUPPRESSION_REASON,
+  TEST_OUTBOX_SUPPRESSION_REASON,
 } from '@ski-academy/shared-domain';

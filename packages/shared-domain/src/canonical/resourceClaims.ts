@@ -25,7 +25,7 @@ import {
   LIVE_CANONICAL_EXECUTION_SCOPE,
   PersistedCanonicalScopeError,
   canonicalScopeKeyParts,
-  parsePersistedCanonicalScope,
+  assertLiveCanonicalScope,
   DataScopeSchema,
   type CanonicalExecutionScope,
 } from './canonicalScope';
@@ -272,7 +272,7 @@ export const ResourceClaimSchema = z
 
     let expectedClaimId: ResourceClaimId | undefined;
     try {
-      const scope = parsePersistedCanonicalScope(claim, { allowLegacyLive: true });
+      const scope = assertLiveCanonicalScope(claim);
       expectedClaimId = resourceClaimIdFromIdentity(
         {
           strategyVersion: RESOURCE_CLAIM_STRATEGY_VERSION,
@@ -290,7 +290,7 @@ export const ResourceClaimSchema = z
         context.addIssue({
           code: 'custom',
           path: ['dataScope'],
-          message: 'Persisted canonical scope is malformed',
+          message: 'Persisted canonical scope is not LIVE',
         });
       } else {
         throw error;
@@ -380,7 +380,7 @@ export const ResourceClaimGuardSchema = z
 
     let expectedBucketKey: string | undefined;
     try {
-      const scope = parsePersistedCanonicalScope(guard, { allowLegacyLive: true });
+      const scope = assertLiveCanonicalScope(guard);
       expectedBucketKey = resourceClaimGuardBucketKeyFromIdentity(
         {
           strategyVersion: RESOURCE_GUARD_STRATEGY_VERSION,
@@ -395,7 +395,7 @@ export const ResourceClaimGuardSchema = z
         context.addIssue({
           code: 'custom',
           path: ['dataScope'],
-          message: 'Persisted canonical scope is malformed',
+          message: 'Persisted canonical scope is not LIVE',
         });
       } else {
         throw error;

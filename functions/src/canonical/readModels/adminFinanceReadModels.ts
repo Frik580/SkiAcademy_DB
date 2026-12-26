@@ -21,10 +21,7 @@ import {
   type ReadModelAdministratorActor,
   type TimeInterval,
   type Wallet,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  identityDocumentMatchesReadScope,
-  type CanonicalReadScope,
+  isLiveCanonicalRecord,
 } from '@ski-academy/shared-domain';
 import { parseAdminIssue } from '../adminIssues';
 import {
@@ -203,8 +200,7 @@ function presentEvent(
 
 async function queryEventPage(
   firestore: Firestore,
-  input: AdminFinanceEventPageInput,
-  readScope: CanonicalReadScope = LIVE_CANONICAL_READ_SCOPE
+  input: AdminFinanceEventPageInput
 ): Promise<{
   readonly rawEvents: readonly MonetaryEvent[];
   readonly events: readonly AdminMonetaryEventPresentation[];
@@ -266,7 +262,7 @@ async function queryEventPage(
 
   const snapshot = await query.limit(pageSize + 1).get();
   const parsed = snapshot.docs.flatMap((document) => {
-    if (!documentMatchesReadScope(readScope, document.data() ?? {})) return [];
+    if (!isLiveCanonicalRecord(document.data() ?? {})) return [];
     const event = parseMonetaryEvent(document.data() as Record<string, unknown>);
     if (!event || event.eventId !== document.id) {
       throw new Error(
@@ -301,19 +297,18 @@ async function queryEventPage(
 
 async function queryWalletReadModel(
   firestore: Firestore,
-  input: Extract<QueryAdminFinanceReadModelsInput, { scope: 'admin_wallet' }>,
-  readScope: CanonicalReadScope = LIVE_CANONICAL_READ_SCOPE
+  input: Extract<QueryAdminFinanceReadModelsInput, { scope: 'admin_wallet' }>
 ): Promise<AdminWalletReadModel> {
   const [profileSnapshot, walletSnapshot, eventPage] = await Promise.all([
     firestore.collection('users').doc(input.accountId).get(),
     firestore.collection('users').doc(input.accountId).collection('wallet').doc('state').get(),
-    queryEventPage(firestore, input, readScope),
+    queryEventPage(firestore, input),
   ]);
   const profileData = profileSnapshot.data() as Record<string, unknown> | undefined;
-  const profileVisible = identityDocumentMatchesReadScope(readScope, profileData ?? {});
+  const profileVisible = isLiveCanonicalRecord(profileData ?? {});
   const account = profileVisible ? parseAccount(profileData) : undefined;
   const walletVisible =
-    walletSnapshot.exists && documentMatchesReadScope(readScope, walletSnapshot.data() ?? {});
+    walletSnapshot.exists && isLiveCanonicalRecord(walletSnapshot.data() ?? {});
   const wallet = walletVisible
     ? parseWallet(walletSnapshot.data() as Record<string, unknown>)
     : undefined;
@@ -364,7 +359,7 @@ async function loadRelatedIssues(
     .limit(50)
     .get();
   const issues = snapshot.docs.flatMap((document) => {
-    if (!documentMatchesReadScope(readContext.readScope, document.data() ?? {})) return [];
+    if (!isLiveCanonicalRecord(document.data() ?? {})) return [];
     const issue = parseAdminIssue(document.data() as Record<string, unknown>);
     if (!issue || issue.issueId !== document.id) {
       throw new Error(
@@ -463,7 +458,7 @@ async function queryPaymentDetailReadModel(
   }
 
   const [eventPage, payerSnapshot, walletSnapshot, relatedIssues] = await Promise.all([
-    queryEventPage(firestore, input, readContext.readScope),
+    queryEventPage(firestore, input),
     payment.payerAccountId
       ? firestore.collection('users').doc(payment.payerAccountId).get()
       : Promise.resolve(undefined),
@@ -479,7 +474,7 @@ async function queryPaymentDetailReadModel(
   ]);
   const walletVisible =
     Boolean(walletSnapshot?.exists) &&
-    documentMatchesReadScope(readContext.readScope, walletSnapshot?.data() ?? {});
+    isLiveCanonicalRecord(walletSnapshot?.data() ?? {});
   const wallet = walletVisible
     ? parseWallet(walletSnapshot!.data() as Record<string, unknown>)
     : undefined;
@@ -502,7 +497,7 @@ async function queryPaymentDetailReadModel(
             payment.payerAccountId,
             (() => {
               const payerData = payerSnapshot?.data() as Record<string, unknown> | undefined;
-              return identityDocumentMatchesReadScope(readContext.readScope, payerData ?? {})
+              return isLiveCanonicalRecord(payerData ?? {})
                 ? payerData
                 : undefined;
             })()
@@ -553,8 +548,7 @@ async function queryPaymentDetailReadModel(
 
 async function queryFinancialOverviewReadModel(
   firestore: Firestore,
-  input: Extract<QueryAdminFinanceReadModelsInput, { scope: 'admin_financial_overview' }>,
-  readScope: CanonicalReadScope = LIVE_CANONICAL_READ_SCOPE
+  input: Extract<QueryAdminFinanceReadModelsInput, { scope: 'admin_financial_overview' }>
 ): Promise<AdminFinancialOverviewReadModel> {
   const window = adminFinancialOverviewWindow(input.localDate, input.period, input.timeZone);
   const pageSize = 200;
@@ -574,7 +568,7 @@ async function queryFinancialOverviewReadModel(
     const snapshot = await query.limit(Math.min(pageSize, scanCap - scanned)).get();
     scanned += snapshot.docs.length;
     for (const document of snapshot.docs) {
-      if (!documentMatchesReadScope(readScope, document.data() ?? {})) continue;
+      if (!isLiveCanonicalRecord(document.data() ?? {})) continue;
       const event = parseMonetaryEvent(document.data() as Record<string, unknown>);
       if (!event || event.eventId !== document.id) {
         throw new Error(
@@ -625,16 +619,14 @@ export async function queryAdminFinanceReadModels(
   input: QueryAdminFinanceReadModelsInput,
   options: {
     readonly readContext?: ReadModelRequestContext;
-    readonly readScope?: CanonicalReadScope;
   } = {}
 ): Promise<QueryAdminFinanceReadModelsResult> {
-  const readScope = options.readScope ?? options.readContext?.readScope ?? LIVE_CANONICAL_READ_SCOPE;
-  const readContext = options.readContext ?? createReadModelRequestContext(firestore, { readScope });
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   let result: QueryAdminFinanceReadModelsResult;
   if (input.scope === 'admin_wallet') {
-    result = { scope: input.scope, item: await queryWalletReadModel(firestore, input, readScope) };
+    result = { scope: input.scope, item: await queryWalletReadModel(firestore, input) };
   } else if (input.scope === 'admin_school_movement') {
-    const eventPage = await queryEventPage(firestore, input, readScope);
+    const eventPage = await queryEventPage(firestore, input);
     result = {
       scope: input.scope,
       item: {
@@ -647,13 +639,13 @@ export async function queryAdminFinanceReadModels(
   } else if (input.scope === 'admin_financial_overview') {
     result = {
       scope: input.scope,
-      item: await queryFinancialOverviewReadModel(firestore, input, readScope),
+      item: await queryFinancialOverviewReadModel(firestore, input),
     };
   } else if (input.scope === 'admin_guest_funds') {
     try {
       result = {
         scope: input.scope,
-        item: await queryAdminGuestFundsReadModel(firestore, input, { readContext, readScope }),
+        item: await queryAdminGuestFundsReadModel(firestore, input),
       };
     } catch (error) {
       if (error instanceof InvalidAdminGuestFundsReadCursorError) {

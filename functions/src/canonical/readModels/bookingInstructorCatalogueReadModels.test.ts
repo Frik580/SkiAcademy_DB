@@ -1,14 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
-import {
-  LIVE_CANONICAL_READ_SCOPE,
-  TestSessionIdSchema,
-  testCanonicalReadScope,
-} from '@ski-academy/shared-domain';
 import { queryBookingInstructorCatalogueReadModels } from './bookingInstructorCatalogueReadModels';
 
-const sessionA = TestSessionIdSchema.parse('test_catalogue_session_a01');
-const sessionB = TestSessionIdSchema.parse('test_catalogue_session_b01');
+const sessionA = 'test_catalogue_session_a01';
+const sessionB = 'test_catalogue_session_b01';
 
 function instructor(
   id: string,
@@ -87,27 +82,12 @@ describe('booking instructor catalogue read model', () => {
   });
 
   it('returns explicit and legacy LIVE instructors and hides TEST rows', async () => {
-    const result = await queryBookingInstructorCatalogueReadModels(firestore(catalogue), {
-      readScope: LIVE_CANONICAL_READ_SCOPE,
-    });
+    const result = await queryBookingInstructorCatalogueReadModels(firestore(catalogue));
     expect(result.items.map((item) => item.name)).toEqual(['Arsenii', 'Elena']);
     expect(result.items.every((item) => !('email' in item) && !('linkedAccountId' in item))).toBe(
       true
     );
     expect(result.items.find((item) => item.name === 'Arsenii')?.pricePerHourKZT).toBe(30_000);
-  });
-
-  it('returns only the resolved TestSession instructors', async () => {
-    const result = await queryBookingInstructorCatalogueReadModels(firestore(catalogue), {
-      readScope: testCanonicalReadScope(sessionA),
-    });
-    expect(result.items.map((item) => item.instructorId)).toEqual(['instructor_catalogue_test_a']);
-    expect(result.items[0]).toMatchObject({
-      name: 'Test Coach',
-      isAvailable: true,
-      pricePerHourKZT: 30_000,
-      specialty: 'ski',
-    });
   });
 
   it('normalizes legacy spoken languages and keeps localized bios', async () => {
@@ -123,8 +103,7 @@ describe('booking instructor catalogue read model', () => {
             bioEn: 'Professional school instructor.',
           }
         ),
-      }),
-      { readScope: LIVE_CANONICAL_READ_SCOPE }
+      })
     );
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({
@@ -144,8 +123,7 @@ describe('booking instructor catalogue read model', () => {
           languages: ['Russian'],
           bio: 'Only legacy bio',
         }),
-      }),
-      { readScope: LIVE_CANONICAL_READ_SCOPE }
+      })
     );
     expect(result.items).toHaveLength(1);
     expect(result.items[0]).toMatchObject({
@@ -155,12 +133,5 @@ describe('booking instructor catalogue read model', () => {
     });
     expect(result.items[0]).not.toHaveProperty('bioRu');
     expect(result.items[0]).not.toHaveProperty('bioEn');
-  });
-
-  it('hides another session and does not treat email text as scope', async () => {
-    const result = await queryBookingInstructorCatalogueReadModels(firestore(catalogue), {
-      readScope: testCanonicalReadScope(sessionB),
-    });
-    expect(result.items.map((item) => item.name)).toEqual(['Other Session Coach']);
   });
 });

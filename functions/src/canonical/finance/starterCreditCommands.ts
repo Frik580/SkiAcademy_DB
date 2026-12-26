@@ -12,8 +12,7 @@ import { readCanonicalCommandReplay } from '../commands/idempotentCommandExecuti
 import type { CanonicalTransactionExecutor } from '../transactions';
 import { scopeCanonicalTransactionSession } from '../transactions/scopedCanonicalTransaction';
 import { assertStarterCreditGrantAuthorization } from './financeAuthorization';
-import { parseTestActor, testActorPath } from '../testSessions/testSessionStore';
-import { crossScopeCommandError } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import { accountPath, parseAccount } from './financeStore';
 
 export function grantStarterCreditHandler(
@@ -25,7 +24,6 @@ export function grantStarterCreditHandler(
   const { actor, correlationId } = envelope.context;
   const disabledResult = commandSuccessResult(envelope.kind, correlationId);
   const scope = environment.scope ?? LIVE_CANONICAL_EXECUTION_SCOPE;
-  if (scope.dataScope === 'test') return Promise.resolve(disabledResult);
   if (actor.kind !== 'account') throw new CanonicalCommandError('forbidden', { correlationId });
 
   // Old clients still await this command during login. Preserve historical replay
@@ -49,12 +47,7 @@ export function grantStarterCreditHandler(
         });
       }
 
-      const actorPath = testActorPath(actor.accountId);
-      const testActorRead = await session.tx.get({ path: actorPath });
-      session.plan.planRead({ path: actorPath, category: 'authorization_check' });
-      if (parseTestActor(testActorRead.data)?.allowed) {
-        throw crossScopeCommandError(correlationId, 'unsupported');
-      }
+      assertLiveSubject({ correlationId, scope, persisted: accountRead.data });
 
       return disabledResult;
     },

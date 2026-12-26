@@ -1,10 +1,9 @@
-import type { CallableRequest } from 'firebase-functions/v2/https';
 import type { Firestore } from 'firebase-admin/firestore';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { logSecurityCommandEvent } from '../commands/securityCommandLogging';
 import { createQueryKaspiPaymentsHandler } from '../readModels/queryKaspiPaymentsCallable';
 import { createQueryLessonPricingSettingsReadModelHandler } from '../readModels/queryLessonPricingSettingsReadModelCallable';
-import { createRetiredTestSessionHandler, refuseRequestedTestSession } from './testSessionsRetired';
+import { refuseRequestedTestSession } from './retiredTestSessions';
 
 vi.mock('../../deploymentProvenanceBootstrap', () => ({}));
 vi.mock('../commands/securityCommandLogging', async (original) => ({
@@ -84,19 +83,5 @@ describe('retired Test Sessions', () => {
     ) => Promise<unknown>;
     await expect(handler({ auth, data })).rejects.toMatchObject(retired);
     expect(doc).toHaveBeenCalledExactlyOnceWith(`users/${auth.uid}`);
-  });
-
-  it('refuses both Test Session Functions for signed-in callers and requires sign-in', async () => {
-    const handler = createRetiredTestSessionHandler('executeTestSessionLifecycle');
-    await expect(handler({ auth } as unknown as CallableRequest<unknown>)).rejects.toMatchObject(
-      retired
-    );
-    expect(logSecurityCommandEvent).toHaveBeenCalledExactlyOnceWith({
-      actor: { kind: 'account', id: auth.uid },
-      commandKind: 'executeTestSessionLifecycle',
-      resultCode: 'TEST_SESSIONS_RETIRED',
-      scope: 'TEST',
-    });
-    await expect(handler({})).rejects.toMatchObject({ code: 'unauthenticated' });
   });
 });

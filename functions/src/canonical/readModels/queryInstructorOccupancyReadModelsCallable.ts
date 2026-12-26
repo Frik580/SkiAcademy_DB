@@ -7,35 +7,21 @@ import {
 } from '@ski-academy/shared-domain';
 import { queryInstructorOccupancyReadModels } from './instructorOccupancyReadModels';
 import { createReadModelRequestContext } from './readModelRequestContext';
-import { parseReadModelCallableData, rethrowReadScopeHttpsError } from './readModelScope';
-import { resolveCanonicalReadScope } from '../testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../testSessions/canonicalExecutionScopeResolver';
+import { parseReadModelCallableData } from './readModelScope';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 export function createQueryInstructorOccupancyReadModelsHandler(firestore: Firestore) {
   return async (
     request: CallableRequest<Record<string, unknown>>
   ): Promise<QueryInstructorOccupancyReadModelsResult> => {
-    const { input, requestedTestSessionId } = parseReadModelCallableData(
+    const input = parseReadModelCallableData(
       QueryInstructorOccupancyReadModelsInputSchema,
       request.data
     );
 
-    try {
-      const parsedAccountId = AccountIdSchema.safeParse(request.auth?.uid);
-      const readScope = await resolveCanonicalReadScope(
-        createFirestoreCanonicalExecutionScopeStore(firestore),
-        {
-          ...(parsedAccountId.success
-            ? { accountId: parsedAccountId.data, accountLifecycleStatus: 'active' as const }
-            : {}),
-          isAdministrator: false,
-          requestedTestSessionId,
-        }
-      );
-      const readContext = createReadModelRequestContext(firestore, { readScope });
-      return await queryInstructorOccupancyReadModels(firestore, input, { readContext, readScope });
-    } catch (error) {
-      rethrowReadScopeHttpsError(error);
-    }
+    const parsedAccountId = AccountIdSchema.safeParse(request.auth?.uid);
+    if (parsedAccountId.success) await requireLiveAccount(firestore, parsedAccountId.data);
+    const readContext = createReadModelRequestContext(firestore);
+    return await queryInstructorOccupancyReadModels(firestore, input, { readContext });
   };
 }

@@ -2,17 +2,11 @@ import { FieldPath, Timestamp, type Firestore, type Query } from 'firebase-admin
 import { requireAdministratorAccountSessionPolicy } from './administratorSession';
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
 import { z } from 'zod';
-import {
-  AccountIdSchema,
-  LIVE_CANONICAL_READ_SCOPE,
-  documentMatchesReadScope,
-  normalizeFirestoreDocument,
-} from '@ski-academy/shared-domain';
+import { isLiveCanonicalRecord, normalizeFirestoreDocument } from '@ski-academy/shared-domain';
 import { scopedReadCursor } from './scopedReadCursor';
 import { requireActiveAccount } from './activeAccount';
-import { resolveCanonicalReadScope } from '../canonical/testSessions/canonicalReadScopeResolver';
-import { createFirestoreCanonicalExecutionScopeStore } from '../canonical/testSessions/canonicalExecutionScopeResolver';
-import { rethrowReadScopeHttpsError } from '../canonical/readModels/readModelScope';
+import { requireLiveAccountRecord } from '../canonical/scope/liveAccount';
+import { rejectRequestedTestSession } from '../canonical/scope/retiredTestSessions';
 
 export const PUBLIC_CLIENT_COLLECTIONS = [
   'instructors',
@@ -51,7 +45,6 @@ const Input = z
       .max(2)
       .default([]),
     cursor: z.string().max(4096).optional(),
-    requestedTestSessionId: z.string().max(128).optional(),
     idempotencyKey: z.string().max(256).optional(),
   })
   .strict();
@@ -61,7 +54,6 @@ const INSTRUCTOR_CLIENT_FIELDS = [
   'id',
   'instructorId',
   'dataScope',
-  'testSessionId',
   'name',
   'specialty',
   'languages',
@@ -93,25 +85,25 @@ function deny(): never {
  * Each physical page is bounded; callers choose pagination. No background drain. */
 export function createQueryScopedClientDocuments(db: Firestore, secret: string) {
   return async (request: CallableRequest<unknown>) => {
+    rejectRequestedTestSession(request.data);
     const parsed = Input.safeParse(request.data);
     if (!parsed.success) throw new HttpsError('invalid-argument', 'Invalid document query.');
     const input = parsed.data;
     const uid = request.auth?.uid;
     const profile = uid ? (await db.doc(`users/${uid}`).get()).data() : undefined;
-    const actor = uid ? (await db.doc(`test_actors/${uid}`).get()).data() : undefined;
-    const admin = !!uid && !actor && profile?.role === 'admin';
+    const admin = !!uid && profile?.role === 'admin';
     const publicCollection = (PUBLIC_CLIENT_COLLECTIONS as readonly string[]).includes(
       input.collection
     );
     const bootstrap =
       !!uid &&
       publicCollection &&
-      !actor &&
       (!profile ||
-        (!('lifecycle' in profile) &&
-          profile.role === 'user' &&
-          documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, profile)));
-    if (uid && !bootstrap) requireActiveAccount(uid, profile);
+        (!('lifecycle' in profile) && profile.role === 'user' && isLiveCanonicalRecord(profile)));
+    if (uid && !bootstrap) {
+      requireActiveAccount(uid, profile);
+      requireLiveAccountRecord(profile);
+    }
     if (publicCollection && input.where.some((f) => f.field !== '__name__' || f.op !== '==')) {
       throw new HttpsError('invalid-argument', 'Unsupported public filter.');
     }
@@ -129,29 +121,16 @@ export function createQueryScopedClientDocuments(db: Firestore, secret: string) 
         );
       if (!ownUser && !instructor) deny();
     }
-    const scope = await resolveCanonicalReadScope(createFirestoreCanonicalExecutionScopeStore(db), {
-      ...(uid && !bootstrap
-        ? { accountId: AccountIdSchema.parse(uid), accountLifecycleStatus: 'active' as const }
-        : {}),
-      isAdministrator: admin,
-      requestedTestSessionId: input.requestedTestSessionId,
-    }).catch(rethrowReadScopeHttpsError);
-    if (admin && !publicCollection && scope.dataScope === 'live') {
+    if (admin && !publicCollection) {
       requireAdministratorAccountSessionPolicy(profile, request.auth?.token);
     }
-    if (input.collection === 'users' && scope.dataScope !== 'live') deny();
-    const scopeKey = scope.dataScope === 'live' ? 'live' : `test/sessions/${scope.testSessionId}`;
     const runtimePath =
       publicCollection || input.collection === 'users'
-        ? `client_read_runtime/${scopeKey}/collections/${input.collection}`
-        : `client_read_runtime/${scopeKey}/accounts/${uid}/collections/${input.collection}`;
+        ? `client_read_runtime/live/collections/${input.collection}`
+        : `client_read_runtime/live/accounts/${uid}/collections/${input.collection}`;
     // Read signal before data so a concurrent write cannot be missed on subscribe.
     const revision = (await db.doc(runtimePath).get()).get('revision') ?? null;
     let query: Query = db.collection(input.collection);
-    if (scope.dataScope === 'test')
-      query = query
-        .where('dataScope', '==', 'test')
-        .where('testSessionId', '==', scope.testSessionId);
     for (const filter of input.where) query = query.where(filter.field, filter.op, filter.value);
     const order = input.order.length
       ? input.order
@@ -167,7 +146,7 @@ export function createQueryScopedClientDocuments(db: Firestore, secret: string) 
       secret,
       JSON.stringify({
         uid: uid ?? '',
-        scopeKey,
+        scopeKey: 'live',
         collection: input.collection,
         where: input.where,
         order,
@@ -188,8 +167,7 @@ export function createQueryScopedClientDocuments(db: Firestore, secret: string) 
       physical += page.size;
       for (const snapshot of page.docs) {
         const data = snapshot.data();
-        if (!documentMatchesReadScope(scope, data) || snapshot.id === 'school_global_stats')
-          continue;
+        if (!isLiveCanonicalRecord(data) || snapshot.id === 'school_global_stats') continue;
         if (
           !publicCollection &&
           !admin &&
@@ -227,32 +205,17 @@ export function createQueryScopedClientDocuments(db: Firestore, secret: string) 
             )
           )
         : undefined;
-    // Recheck authority after reading data, including revocation/assignment changes.
-    const current = await resolveCanonicalReadScope(
-      createFirestoreCanonicalExecutionScopeStore(db),
-      {
-        ...(uid && !bootstrap
-          ? { accountId: AccountIdSchema.parse(uid), accountLifecycleStatus: 'active' as const }
-          : {}),
-        isAdministrator: uid
-          ? (await db.doc(`users/${uid}`).get()).get('role') === 'admin' &&
-            !(await db.doc(`test_actors/${uid}`).get()).exists
-          : false,
-        requestedTestSessionId: input.requestedTestSessionId,
-      }
-    ).catch(rethrowReadScopeHttpsError);
-    if (JSON.stringify(current) !== JSON.stringify(scope)) deny();
+    // Recheck authority after reading data, including revocation.
     if (uid && !bootstrap) {
       const freshProfile = (await db.doc(`users/${uid}`).get()).data();
       requireActiveAccount(uid, freshProfile);
-      if (admin && !publicCollection && scope.dataScope === 'live') {
+      if (admin && !publicCollection) {
         requireAdministratorAccountSessionPolicy(freshProfile, request.auth?.token);
       }
       for (const field of ['role', 'instructorId', 'revision', 'dataScope', 'testSessionId']) {
         if (freshProfile?.[field] !== profile?.[field]) deny();
       }
     }
-    if (bootstrap && uid && (await db.doc(`test_actors/${uid}`).get()).exists) deny();
     const signalled = [
       'instructors',
       'courses',
@@ -276,20 +239,11 @@ export async function invalidateScopedClientDocuments(
   if (!(collections as readonly string[]).includes(collection)) return;
   const paths = new Set<string>();
   for (const data of [before, after]) {
-    if (!data) continue;
-    const scopeKey =
-      data.dataScope === 'test' && typeof data.testSessionId === 'string'
-        ? `test/sessions/${data.testSessionId}`
-        : documentMatchesReadScope(LIVE_CANONICAL_READ_SCOPE, data)
-          ? 'live'
-          : undefined;
-    if (!scopeKey) continue;
+    if (!data || !isLiveCanonicalRecord(data)) continue;
     if ((PUBLIC_CLIENT_COLLECTIONS as readonly string[]).includes(collection))
-      paths.add(`client_read_runtime/${scopeKey}/collections/${collection}`);
+      paths.add(`client_read_runtime/live/collections/${collection}`);
     else if (typeof data.userId === 'string' && /^[A-Za-z0-9_-]+$/.test(data.userId))
-      paths.add(
-        `client_read_runtime/${scopeKey}/accounts/${data.userId}/collections/${collection}`
-      );
+      paths.add(`client_read_runtime/live/accounts/${data.userId}/collections/${collection}`);
     if (collection === 'users') paths.add('client_read_runtime/live/collections/users');
   }
   await Promise.all([...paths].map((path) => db.doc(path).set({ revision: eventId })));

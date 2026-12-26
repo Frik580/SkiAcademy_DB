@@ -76,8 +76,7 @@ import {
   resolveBookingCreationAuthorization,
 } from './bookingAuthorization';
 import { requireAccountActor } from '../participantAccess/participantAccessAuthorization';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
-import { assertPayerAccountAuthority } from '../testSessions/persistentTestAccountAuthority';
+import { assertLiveSubject, assertPayerAccountAuthority } from '../scope/liveResourceScope';
 import { buildCreateConfirmedBookingAuditPlan } from './bookingAudit';
 import {
   BOOKING_PLANNING_ESTIMATES,
@@ -258,7 +257,7 @@ function createConfirmedBookingHandler(
         }
         participantRecords.push(participant);
         managementRecords.push(management);
-        assertTestMutableSubjectScope({
+        assertLiveSubject({
           correlationId: envelope.context.correlationId,
           scope: session.scope,
           persisted: participant,
@@ -304,8 +303,8 @@ function createConfirmedBookingHandler(
           details: { resourceKind: 'participant', reason: 'conflict' },
         });
       }
-      await assertPayerAccountAuthority({
-        session,
+      assertPayerAccountAuthority({
+        scope: session.scope,
         correlationId: envelope.context.correlationId,
         accountId: authorization.payerAccountId,
         account: payerAccountRecord,

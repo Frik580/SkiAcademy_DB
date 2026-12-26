@@ -3,7 +3,6 @@ import { deleteApp, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import {
   AccountSchema,
-  LIVE_CANONICAL_READ_SCOPE,
   MonetaryEventSchema,
   timestampFromDate,
 } from '@ski-academy/shared-domain';
@@ -76,14 +75,13 @@ describeEmulator('account wallet history Firestore integration', () => {
     if (app) await deleteApp(app);
   });
   it('reads all historical pages, excludes other accounts, and returns the same first page after reload', async () => {
-    const first = await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE);
+    const first = await queryAccountWalletHistory(db, accountId);
     const operations = [...first.operations];
     let cursor = first.nextCursor;
     while (cursor) {
       const page = await queryAccountWalletHistory(
         db,
         accountId,
-        LIVE_CANONICAL_READ_SCOPE,
         cursor
       );
       operations.push(...page.operations);
@@ -94,7 +92,7 @@ describeEmulator('account wallet history Firestore integration', () => {
     expect(operations.filter((r) => r.type === 'refund')).toHaveLength(1);
     expect(operations.some((r) => r.id === 'event:event_history_064')).toBe(false);
     expect(operations.filter((r) => r.source === 'ledger')).toHaveLength(36);
-    expect(await queryAccountWalletHistory(db, accountId, LIVE_CANONICAL_READ_SCOPE)).toEqual(
+    expect(await queryAccountWalletHistory(db, accountId)).toEqual(
       first
     );
     const handler = createQueryAccountWalletHistoryHandler(db);

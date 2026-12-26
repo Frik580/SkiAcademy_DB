@@ -5,7 +5,7 @@ import { toUserProfile } from '../../../infrastructure/firebase';
 import { useAuthStore } from '../../auth/authStore';
 import { useDataSyncScope } from '../../../store/useDataSyncScope';
 import { useProfileStore } from '../profileStore';
-import { isLiveCompatibleIdentity } from '../../../lib/canonical/liveCompatibleClientRead';
+import { isLiveCanonicalRecord } from '@ski-academy/shared-domain/canonical/canonicalScope';
 
 /** Lazy users directory for the admin workspace. */
 export const useUsersSync = () => {
@@ -41,7 +41,7 @@ export const useUsersSync = () => {
           .filter((userDoc) => userDoc.id !== 'school_global_stats')
           .flatMap((userDoc) => {
             const data = userDoc.data();
-            if (!isLiveCompatibleIdentity(data)) return [];
+            if (!isLiveCanonicalRecord(data)) return [];
             const profile = toUserProfile(data, userDoc.id);
             return profile ? [profile] : [];
           });

@@ -15,7 +15,7 @@ import {
   canonicalReference,
   commandSuccessResult,
   evaluateInstructorParticipantAccess,
-  identityDocumentMatchesReadScope,
+  isLiveCanonicalRecord,
   instructorRelationshipIdFromPair,
   nextAggregateRevision,
   nextParticipantDailyProgress,
@@ -55,7 +55,7 @@ import {
   participantPath,
   accountPath,
 } from '../participantAccess/participantAccessStore';
-import { assertTestMutableSubjectScope } from '../testSessions/assertTestMutableResourceScope';
+import { assertLiveSubject } from '../scope/liveResourceScope';
 import { instructorCatalogPath } from '../bookings/bookingStore';
 import type { CanonicalAtomicTransactionSession } from '../transactions/firestoreTransactionExecutor';
 import { readInstructorProgressBookingScopedEvidence } from './participantProgressAuthorization';
@@ -153,9 +153,7 @@ function progressActivityLog(input: {
   const oldTotal = Object.values(oldScores).reduce((sum, score) => sum + score, 0);
   const newTotal = Object.values(input.next.skillScores).reduce((sum, score) => sum + score, 0);
   const id = levelUp
-    ? `act_level_${input.accountId}_${input.next.level}${
-        input.scope.dataScope === 'test' ? `_${input.scope.testSessionId}` : ''
-      }`
+    ? `act_level_${input.accountId}_${input.next.level}`
     : `act_progress_${input.commandKey}`;
   return {
     path: `activity_logs/${id}`,
@@ -356,7 +354,7 @@ async function updateParticipantProgressHandler(
         envelope,
         parseParticipant(participantRead.exists ? participantRead.data : undefined)
       );
-      assertTestMutableSubjectScope({
+      assertLiveSubject({
         correlationId: envelope.context.correlationId,
         scope: session.scope,
         persisted: participant,
@@ -479,8 +477,7 @@ async function updateParticipantProgressHandler(
         if (
           recipient?.lifecycle.status === 'active' &&
           recipientData &&
-          identityDocumentMatchesReadScope(scope, recipientData) &&
-          (scope.dataScope === 'live' || recipientData.dataScope === 'test')
+          isLiveCanonicalRecord(recipientData)
         ) {
           const checklistData = removeMasteredTodaySkills(
             recipientData,

@@ -34,7 +34,14 @@ import graph from '../../docs/operations/ca-sec-07h-graph.json';
 import stage from '../../docs/operations/ca-sec-07h-stage.json';
 import prod from '../../docs/operations/ca-sec-07h-prod.json';
 import infra from '../../docs/operations/ca-sec-07h-infra.json';
-import { CA_PERF_02, REPOSITORY_TRANSITION, pinTransition } from './productionDeployFixtures';
+import {
+  CA_ARCH_01,
+  CA_PERF_02,
+  REPOSITORY_RETIREMENT,
+  REPOSITORY_TRANSITION,
+  pinRetirement,
+  pinTransition,
+} from './productionDeployFixtures';
 
 const require = createRequire(import.meta.url);
 const {
@@ -1718,6 +1725,12 @@ describe('metadata gates with mocked read-only APIs', () => {
   it.each(['hosting', 'rules'] as const)(
     'keeps a planned %s release possible until the retired Functions are deleted',
     async (scope) => {
+      // Without a pin the two are strangers like any other.
+      await expect(exercise('', scope, false, [], retiredAfterAudit)).rejects.toThrow(
+        'initial fleet transition required'
+      );
+      pinRetirement(CA_ARCH_01);
+      onTestFinished(() => pinRetirement(REPOSITORY_RETIREMENT));
       await expect(exercise('', scope, false, [], retiredAfterAudit)).resolves.toBeDefined();
       for (const id of retiredAfterAudit)
         await expect(exercise('', scope, false, [], [id])).rejects.toThrow('interrupted deletion');

@@ -268,7 +268,7 @@ npx firebase functions:delete scheduledReconcilePublicHome syncPublicHomeInstruc
 
 ## 13a. Удаление закреплённых Functions (CA-ARCH-01)
 
-`deploy:functions:prod:retire -- --transition <id>` — единственная команда, которая удаляет Functions Production: только закреплённые в `retiring` файла `productionTransition.cjs`. Проверки, порядок и поведение выпусков — [CA-ARCH-01 A4](ca-arch-01-a4-release.md).
+`deploy:functions:prod:retire -- --transition <id>` — единственная команда, которая удаляет Functions Production: только закреплённые в `retiring` файла `productionTransition.cjs`. После `ca-arch-01` (69 → 67, 26.12.2026) ничего не закреплено, и команда ничего не удаляет. Проверки, порядок и поведение выпусков — [CA-ARCH-01 A4](ca-arch-01-a4-release.md).
 
 ## 14. Наблюдение и итог выпуска
 

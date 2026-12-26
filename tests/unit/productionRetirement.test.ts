@@ -125,8 +125,8 @@ function harness() {
 }
 
 describe('retirement pin', () => {
-  it('pins only Functions that the manifest no longer has', () => {
-    if (REPOSITORY_RETIREMENT) expect(REPOSITORY_RETIREMENT).toEqual(CA_ARCH_01);
+  it('pins none after ca-arch-01, whose Functions left the manifest', () => {
+    expect(REPOSITORY_RETIREMENT).toBeNull();
     for (const id of CA_ARCH_01.deletes) expect(ids).not.toContain(id);
     expect(ids).toHaveLength(67);
   });

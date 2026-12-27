@@ -256,4 +256,6 @@ npm run deploy:prod:rollback
 git show 58f27495:scripts/caArch01TestDataCleanup.cjs
 ```
 
+**Перед открытием доступа обязательна [проверка старых TEST-данных](../audits/CA-SEC-07E-disaster-recovery.md#обязательная-проверка-старых-test-данных-после-восстановления):** аккаунты, документы и фото.
+
 Сброс данных (`data-reset`) останавливается, если находит оставшиеся TEST-занятия.

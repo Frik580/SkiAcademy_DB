@@ -88,23 +88,106 @@ describe('CA-SEC-05B Account role consistency', () => {
   });
 
   it('applies the shared administrator cutoff and TOTP claim to privileged uploads', async () => {
-    await seedStorageFirestore(testEnv, async (db) =>
-      setDoc(doc(db, 'users', STORAGE_ADMIN_ID), {
-        ...userProfile(STORAGE_ADMIN_ID, 'admin@example.com', 'admin'),
-        adminSessionsRevokedThrough: 100,
-        adminTotpRequired: true,
-      })
-    );
-    const storage = (authTime: number, factor: string) => {
-      const firebase = { sign_in_provider: 'password', sign_in_second_factor: factor } as const;
-      return testEnv.authenticatedContext(STORAGE_ADMIN_ID, { auth_time: authTime, firebase }).storage();
-    };
+    await seedRevokedAdmin({ adminTotpRequired: true });
     const [logo, qr] = paths();
-    await assertFails(uploadImage(storage(100, 'totp'), logo));
-    await assertFails(uploadImage(storage(101, 'phone'), qr));
-    await assertSucceeds(uploadImage(storage(101, 'totp'), logo));
+    await assertFails(uploadImage(signedInAt(100, 'totp'), logo));
+    await assertFails(uploadImage(signedInAt(101, 'phone'), qr));
+    await assertSucceeds(uploadImage(signedInAt(101, 'totp'), logo));
+  });
+
+  describe('CA-SEC-08 sign-in time after session revocation', () => {
+    it.each([
+      ['before the cutoff', 99],
+      ['in the cutoff second', 100],
+      ['missing', undefined],
+      ['null', null],
+      ['fractional', 101.5],
+      ['a string', '101'],
+      ['a boolean', true],
+      ['a list', [101]],
+      ['a map', { seconds: 101 }],
+      ['negative', -1],
+      ['beyond the supported range', 253402300800],
+    ])('denies privileged uploads when auth_time is %s', async (_label, authTime) => {
+      await seedRevokedAdmin();
+      for (const path of paths()) await assertFails(uploadImage(signedInAt(authTime), path));
+      // The same administrator and paths are accepted with a valid sign-in time.
+      for (const path of paths()) await assertSucceeds(uploadImage(signedInAt(101), path));
+    });
+
+    it.each([['100'], [100.5], [null]])(
+      'denies a fresh sign-in when the stored cutoff is malformed: %j',
+      async (cutoff) => {
+        await seedRevokedAdmin({ adminSessionsRevokedThrough: cutoff });
+        for (const path of paths()) await assertFails(uploadImage(signedInAt(101), path));
+      }
+    );
+
+    it('accepts a fresh sign-in when auth_time is a float, as in live Storage Rules', async () => {
+      await withFloatAuthTime(async () => {
+        await seedRevokedAdmin();
+        for (const path of paths()) await assertSucceeds(uploadImage(signedInAt(101), path));
+        for (const authTime of [99, 100, 101.5])
+          for (const path of paths()) await assertFails(uploadImage(signedInAt(authTime), path));
+
+        await seedRevokedAdmin({ adminTotpRequired: true });
+        for (const path of paths()) {
+          await assertFails(uploadImage(signedInAt(101), path));
+          await assertSucceeds(uploadImage(signedInAt(101, 'totp'), path));
+        }
+
+        await seedRevokedAdmin({ role: 'user' });
+        for (const path of paths()) await assertFails(uploadImage(signedInAt(101), path));
+      });
+    }, 30_000);
   });
 });
+
+async function seedRevokedAdmin(extra: Record<string, unknown> = {}) {
+  await seedStorageFirestore(testEnv, async (db) =>
+    setDoc(doc(db, 'users', STORAGE_ADMIN_ID), {
+      ...userProfile(STORAGE_ADMIN_ID, 'admin@example.com', 'admin'),
+      adminSessionsRevokedThrough: 100,
+      ...extra,
+    })
+  );
+}
+
+function signedInAt(authTime: unknown, factor?: string) {
+  const firebase = {
+    sign_in_provider: 'password',
+    ...(factor ? { sign_in_second_factor: factor } : {}),
+  } as const;
+  return testEnv
+    .authenticatedContext(STORAGE_ADMIN_ID, { auth_time: authTime, firebase })
+    .storage();
+}
+
+/**
+ * Live Storage Rules pass auth_time as a float, the emulator as an int. Run the
+ * real Rules with only that claim converted, so an int-only check fails here too.
+ */
+async function withFloatAuthTime(run: () => Promise<void>) {
+  const rules = loadStorageRules();
+  const claim = 'request.auth.token.auth_time';
+  expect(rules).toContain(claim);
+  try {
+    await setStorageRules(rules.replaceAll(claim, `float(${claim})`));
+    await run();
+  } finally {
+    await setStorageRules(rules);
+  }
+}
+
+async function setStorageRules(content: string) {
+  const { host, port } = testEnv.emulators.storage!;
+  const response = await fetch(`http://${host}:${port}/internal/setRules`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rules: { files: [{ name: 'storage.rules', content }] } }),
+  });
+  if (!response.ok) throw new Error(await response.text());
+}
 
 beforeAll(async () => {
   // initializeTestEnvironment awaits these administrative HTTP requests before

@@ -1,6 +1,6 @@
 # CA-SEC-08 — Storage Rules: отказ администратору после отзыва сессий
 
-Статус: **OPEN, отдельная задача. Причина доказана 27.12.2026, исправление подготовлено, не выпущено**. Это старый дефект, а не регрессия [CA-ARCH-01 A6](ca-arch-01-a6-release.md). Выпускается отдельно от A6.
+Статус: **OPEN, отдельная задача. Причина доказана 27.12.2026, исправление внесено в `storage.rules`, не выпущено**. Это старый дефект, а не регрессия [CA-ARCH-01 A6](ca-arch-01-a6-release.md). Выпускается отдельно от A6.
 
 ## Что происходит
 
@@ -46,40 +46,58 @@ canonicalInteger(request.auth.token.auth_time, 0, 253402300799)
 
 Сравнение `auth_time > adminSessionsRevokedThrough`, проверка отметки и TOTP не изменились. Дробное число, строка и пустое значение отклоняются.
 
-| Проверка исправления                                                                   | Результат                       |
-| -------------------------------------------------------------------------------------- | ------------------------------- |
-| Набор Storage Rules в эмуляторе                                                        | 44 из 44                        |
-| Вход раньше отметки или в ту же секунду, дробное, строка, пустое                       | отказ                           |
-| Staging, 07:22:56–07:24:04 UTC, исправленный файл целиком: свежий вход `staging-admin` | неиспользуемый QR открывается   |
-| Там же: гость, вложение чата, TEST-папка                                               | 403                             |
-| Staging: вход в ту же секунду, что отметка, или раньше неё                             | отказ, проверено на копии Rules |
-| Staging: настоящая загрузка логотипа                                                   | **не проверена**                |
+| Проверка исправления                                                                    | Результат                          |
+| --------------------------------------------------------------------------------------- | ---------------------------------- |
+| Набор Storage Rules в эмуляторе                                                         | 58 из 58                           |
+| Вход раньше отметки или в ту же секунду; нет `auth_time`; пустое, дробное, другой тип   | отказ                              |
+| Те же Rules в эмуляторе, `auth_time` приведён к `float`: свежий вход, отзыв, роль, TOTP | свежий вход принят, прочее — отказ |
+| Staging, 07:22:56–07:24:04 UTC, исправленный файл целиком: свежий вход `staging-admin`  | неиспользуемый QR открывается      |
+| Там же: гость, вложение чата, TEST-папка                                                | 403                                |
+| Staging: вход в ту же секунду, что отметка, или раньше неё                              | отказ, проверено на копии Rules    |
+| Staging: настоящая загрузка логотипа                                                    | **не проверена**                   |
 
 После проверки возвращён набор A6 `10f58abd`.
 
-Эмулятор передаёт `int`, поэтому сам дефект он не воспроизводит. Добавлен тест, который не даёт вернуть `auth_time is int` в `storage.rules`.
+Эмулятор передаёт `int`, поэтому сам по себе дефект не воспроизводит. Тест загружает в него настоящий `storage.rules`, где только `auth_time` обёрнут в `float(...)`. С прежним условием `auth_time is int` этот тест падает; если убрать проверку целого числа, падают тесты дробного значения и выхода за диапазон.
 
 ## Как выпустить
 
 Меняются только `storage.rules` и `tests/storage.rules.test.ts`. Functions, Hosting, Firestore Rules, индексы, IAM и данные — NO.
 
-1. Новая ветка от `main`, затем применить готовую правку. Полный текст — [в конце документа](#готовая-правка); тот же файл лежит в рабочей папке, но не хранится в Git:
-
-   ```powershell
-   git apply .scratch/storage-admin-session-auth-time.patch
-   ```
-
-2. Коммит, CI, слияние.
-3. Staging:
+1. Коммит, CI, слияние.
+2. Staging:
 
    ```powershell
    npx firebase deploy --project staging --only storage
    ```
 
-4. Приёмка: `staging-admin` входит заново и загружает логотип уровня; затем отзывает сессии, входит ещё раз и повторяет загрузку. Запрос со старым токеном получает отказ.
-5. Production отдельным разрешением: `npm run deploy:rules:prod`.
+3. [Приёмка на Staging](#приёмка-на-staging).
+4. Production отдельным разрешением: `npm run deploy:rules:prod`.
 
 Откат: прежний набор Storage Rules.
+
+## Приёмка на Staging
+
+Статус: **не выполнялась**. Проводится после выпуска Rules на <https://ski-school-staging.web.app>, около 15 минут.
+
+Нужны `staging-admin`, два отдельных профиля браузера (A и B) и картинка PNG, JPEG или WebP до 2 МБ. В обоих профилях откройте DevTools → Network с фильтром `lesson-levels`. Логотип загружается при нажатии «Сохранить»: успешная загрузка — `POST` на `firebasestorage.googleapis.com` с ответом 200. Ответ 404 на `GET` перед ней нормален: приложение проверяет, нет ли уже такого файла.
+
+Запишите, был ли у выбранного уровня логотип. Если был, возьмите другой уровень: прежний файл останется в Storage, но вернуть его через интерфейс нельзя.
+
+| №   | Профиль | Действие                                                                                                                                | Ожидается                                                                 | Результат |
+| --- | ------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- | --------- |
+| 1   | A       | Выйти и войти заново как `staging-admin`. «Система» → «Уровни занятий» → «Редактировать» → «Логотип уровня»: выбрать файл → «Сохранить» | `POST` 200, логотип виден в списке и после обновления страницы            |           |
+| 2   | A       | Снова «Редактировать» тот же уровень и выбрать другой файл. **Не сохранять**, вкладку не закрывать и не обновлять                       | Форма открыта, файл в предпросмотре                                       |           |
+| 3   | B       | Войти как `staging-admin`. «Система» → «Сессии администратора» → «Отозвать мои сессии», подтвердить. Не позже 10 минут после входа      | Профиль B вышел из аккаунта                                               |           |
+| 4   | A       | Нажать «Сохранить» в открытой форме. Не позже 50 минут после входа в шаге 1, иначе истечёт сам токен                                    | `POST` **403**, «Не удалось сохранить…», логотип не изменился             |           |
+| 5   | B       | Войти заново, загрузить логотип тому же уровню                                                                                          | `POST` 200, новый логотип виден после обновления страницы                 |           |
+| 6   | B       | «Редактировать» → «Удалить логотип» → «Сохранить»                                                                                       | Уровень снова показывает маркер. Файлы остаются в Storage, это по замыслу |           |
+
+Шаг 5 — главный: до исправления он давал 403. Шаг 1 важен тоже, потому что у `staging-admin` отметка отзыва стоит с 01.12.2026.
+
+Если в шаге 4 форма закрылась или приложение само вышло из аккаунта, запишите «старый токен не проверен», а не PASS. Если шаг 1 или 5 дал 403, верните прежний набор Storage Rules и сохраните время и ответ запроса. Токены и заголовок `Authorization` в отчёт не копируйте.
+
+TOTP на Staging этой приёмкой не проверяется: его покрывают тесты в эмуляторе.
 
 ## До выпуска исправления
 
@@ -91,58 +109,3 @@ canonicalInteger(request.auth.token.auth_time, 0, 253402300799)
 - Набор Storage Rules и CI успешны.
 - На Staging `staging-admin` после отзыва и нового входа загрузил логотип, старый токен получил 403.
 - Production выпущен отдельным разрешением.
-
-## Готовая правка
-
-Основа — `a78658ae`.
-
-```diff
-diff --git a/storage.rules b/storage.rules
-index 30b72001..8f10cea8 100644
---- a/storage.rules
-+++ b/storage.rules
-@@ -55,11 +55,14 @@ service firebase.storage {
-       );
-     }
-
-+    // Unlike Firestore Rules and the emulator, live Storage Rules pass auth_time as a float,
-+    // so "is int" refuses every sign-in. The value must still be a whole number.
-     function administratorSessionAllowed(profile) {
-       let revokedThrough = profile.get('adminSessionsRevokedThrough', null);
-       let totpRequired = profile.get('adminTotpRequired', false);
-       return (!('adminSessionsRevokedThrough' in profile) ||
--          (revokedThrough is int && request.auth.token.auth_time is int &&
-+          (revokedThrough is int &&
-+            canonicalInteger(request.auth.token.auth_time, 0, 253402300799) &&
-             request.auth.token.auth_time > revokedThrough)) &&
-         (totpRequired == false ||
-           (totpRequired == true &&
-diff --git a/tests/storage.rules.test.ts b/tests/storage.rules.test.ts
-index 2c211043..4125f02f 100644
---- a/tests/storage.rules.test.ts
-+++ b/tests/storage.rules.test.ts
-@@ -95,15 +95,21 @@ describe('CA-SEC-05B Account role consistency', () => {
-         adminTotpRequired: true,
-       })
-     );
--    const storage = (authTime: number, factor: string) => {
-+    const storage = (authTime: unknown, factor: string) => {
-       const firebase = { sign_in_provider: 'password', sign_in_second_factor: factor } as const;
-       return testEnv.authenticatedContext(STORAGE_ADMIN_ID, { auth_time: authTime, firebase }).storage();
-     };
-     const [logo, qr] = paths();
--    await assertFails(uploadImage(storage(100, 'totp'), logo));
-+    for (const authTime of [99, 100, 101.5, '101', null])
-+      await assertFails(uploadImage(storage(authTime, 'totp'), logo));
-     await assertFails(uploadImage(storage(101, 'phone'), qr));
-     await assertSucceeds(uploadImage(storage(101, 'totp'), logo));
-   });
-+
-+  it('does not require auth_time to be an int, which live Storage Rules never pass', () => {
-+    // The emulator cannot reproduce this: it passes the claim as an int.
-+    expect(loadStorageRules()).not.toMatch(/auth_time\s+is\s+int/);
-+  });
- });
-
- beforeAll(async () => {
-```

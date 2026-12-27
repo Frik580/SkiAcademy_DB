@@ -252,13 +252,18 @@ describe('storage Kaspi immutable QR', () => {
     });
     await assertFails(getBytes(ref(anonymous, path)));
   });
-  it('denies private LIVE QR reads after registration as a TEST actor', async () => {
+  it.each([
+    { dataScope: 'test' },
+    { dataScope: 'test', testSessionId: 'session_restored' },
+    { testSessionId: 'session_restored' },
+    { dataScope: 'unknown' },
+  ])('denies private LIVE QR access to a non-LIVE administrator: %j', async (scope) => {
     const path = newPath();
     const admin = await adminStorage();
     await assertSucceeds(uploadImage(admin, path));
     await assertSucceeds(getBytes(ref(admin, path)));
     await seedStorageFirestore(testEnv, async (db) => {
-      await setDoc(doc(db, 'test_actors', STORAGE_ADMIN_ID), { allowed: true });
+      await setDoc(doc(db, 'users', STORAGE_ADMIN_ID), scope, { merge: true });
     });
     await assertFails(getBytes(ref(admin, path)));
     await assertFails(uploadImage(admin, newPath()));
@@ -570,6 +575,28 @@ describe('storage TEST namespace isolation', () => {
     await assertFails(uploadImage(actorA, liveParticipant));
   }, 30_000);
 
+  it('keeps restored TEST files closed for every caller', async () => {
+    await seedTestStorageIsolationFixtures(testEnv);
+    const paths = [
+      `test-sessions/${STORAGE_TEST_SESSION_A}/booking-chat/booking_test_a/photo.jpg`,
+      `test-sessions/${STORAGE_TEST_SESSION_A}/course-assets/course_test_a/cover.webp`,
+      `test-actors/${STORAGE_TEST_ACTOR_ID}/avatar`,
+    ];
+    await testEnv.withSecurityRulesDisabled(async (context) => {
+      for (const path of paths) await uploadImage(context.storage(), path);
+    });
+    const callers = [STORAGE_TEST_ACTOR_ID, STORAGE_USER_ID, STORAGE_ADMIN_ID].map((uid) =>
+      testEnv.authenticatedContext(uid).storage()
+    );
+    for (const storage of [...callers, testEnv.unauthenticatedContext().storage()]) {
+      for (const path of paths) {
+        await assertFails(getBytes(ref(storage, path)));
+        await assertFails(uploadImage(storage, path));
+        await assertFails(deleteObject(ref(storage, path)));
+      }
+    }
+  });
+
   it('denies admin TEST session writes without membership and locked sessions', async () => {
     await seedTestStorageIsolationFixtures(testEnv);
 
@@ -645,7 +672,7 @@ describe('lesson level immutable logos', () => {
       await assertFails(deleteObject(target));
     }
   });
-  it('rejects users, anonymous, inactive administrators, test actors and forged uploader paths', async () => {
+  it('rejects users, anonymous, inactive or TEST administrators and forged uploader paths', async () => {
     const storage = await admin();
     await assertFails(uploadImage(testEnv.authenticatedContext(STORAGE_USER_ID).storage(), path()));
     await assertFails(uploadImage(testEnv.unauthenticatedContext().storage(), path()));
@@ -661,7 +688,7 @@ describe('lesson level immutable logos', () => {
     await assertFails(uploadImage(storage, path()));
     await admin();
     await seedStorageFirestore(testEnv, async (db) => {
-      await setDoc(doc(db, 'test_actors', STORAGE_ADMIN_ID), { allowed: true });
+      await setDoc(doc(db, 'users', STORAGE_ADMIN_ID), { dataScope: 'test' }, { merge: true });
     });
     await assertFails(uploadImage(storage, path()));
   });

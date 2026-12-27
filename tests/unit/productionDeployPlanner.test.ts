@@ -49,6 +49,24 @@ const plan = (args: { snapshot?: any; candidate?: any; analysis?: any; options?:
     options: args.options,
   });
 
+// The registry is empty since CA-ARCH-01 A6; the guard itself is checked on a synthetic entry.
+const testOnlyIndex = {
+  collectionGroup: 'notifications',
+  queryScope: 'COLLECTION',
+  fields: [
+    { fieldPath: 'testSessionId', order: 'ASCENDING' },
+    { fieldPath: 'timestamp', order: 'DESCENDING' },
+  ],
+};
+const candidateWithTestOnly = () =>
+  candidateOf(NEW, {
+    indexes: {
+      repo: [...repoIndexes.indexes, testOnlyIndex],
+      testOnly: [testOnlyIndex],
+      fieldOverrides: repoIndexes.fieldOverrides,
+    },
+  });
+
 describe('CA-OPS-01 planner scenarios', () => {
   it('reports NO_CHANGES when every surface is equivalent (docs-only candidate)', () => {
     const p = plan({ analysis: analysisOf({ paths: ['docs/x.md', 'tests/unit/x.test.ts'] }) });
@@ -153,22 +171,21 @@ describe('CA-OPS-01 planner scenarios', () => {
   it('adds a LIVE index first and never publishes TEST-only indexes', () => {
     const snapshot = snapshotOf();
     const removed = snapshot.indexes.shift();
-    const p = plan({ snapshot });
+    const p = plan({ snapshot, candidate: candidateWithTestOnly() });
     expect(p.phases).toEqual(['indexes']);
     expect(p.components.indexes.create).toEqual([canonicalIndex(removed)]);
     expect(p.risk).toBe('ELEVATED');
-    const testKeys = new Set(testOnly.indexes.map(indexKey));
-    expect(p.components.indexes.create.some((i: any) => testKeys.has(indexKey(i)))).toBe(false);
   });
 
   it('blocks when a TEST-only index exists in Production', () => {
     const snapshot = snapshotOf();
     snapshot.indexes.push({
-      ...canonicalIndex(testOnly.indexes[0]),
+      ...canonicalIndex(testOnlyIndex),
       name: 'projects/x/databases/(default)/collectionGroups/notifications/indexes/t',
       state: 'READY',
     });
-    expect(plan({ snapshot }).blocked.map((b) => b.code)).toContain('TEST_INDEX_IN_PRODUCTION');
+    const p = plan({ snapshot, candidate: candidateWithTestOnly() });
+    expect(p.blocked.map((b) => b.code)).toContain('TEST_INDEX_IN_PRODUCTION');
   });
 
   it('keeps unmanaged live indexes and deletes only explicitly allowed ones as CRITICAL', () => {
@@ -381,10 +398,31 @@ describe('CA-OPS-01 path policy', () => {
     );
   });
 
-  it('lists exactly the three TEST-only indexes that exist in the repository', () => {
-    const { excluded, missingTestOnly } = desiredIndexes(repoIndexes.indexes, testOnly.indexes);
-    expect(excluded).toHaveLength(3);
+  it('has no TEST-only indexes left: every repository index belongs to both environments', () => {
+    const { live, excluded, missingTestOnly } = desiredIndexes(
+      repoIndexes.indexes,
+      testOnly.indexes
+    );
+    expect(live).toHaveLength(repoIndexes.indexes.length);
+    expect(excluded).toEqual([]);
     expect(missingTestOnly).toEqual([]);
+  });
+
+  it('keeps the ten retired Production indexes until each deletion is confirmed (A6)', () => {
+    const snapshot = snapshotOf();
+    const retired = Array.from({ length: 10 }, (_, n) => ({
+      ...canonicalIndex({ ...testOnlyIndex, collectionGroup: `retired_${n}` }),
+      name: `projects/${project}/databases/(default)/collectionGroups/retired_${n}/indexes/r${n}`,
+      state: 'READY',
+    }));
+    snapshot.indexes.push(...retired);
+    expect(plan({ snapshot }).status).toBe('NO_CHANGES');
+    const options = { scope: 'indexes', allowIndexDeletion: retired.map((i) => i.name) };
+    const p = plan({ snapshot, options });
+    expect(p.phases).toEqual(['indexes']);
+    expect(p.confirmations).toEqual(['DEPLOY', 'DELETE 10 INDEXES']);
+    const kept = { ...options, allowIndexDeletion: [snapshot.indexes[0].name] };
+    expect(plan({ snapshot, options: kept }).status).toBe('BLOCKED');
   });
 });
 
@@ -516,7 +554,7 @@ describe('CA-OPS-01 guard: planned release scope', () => {
     const p = plan({ snapshot: s });
     const approval = releaseApproval(p, s);
     expect(() => validatePlan(approval)).not.toThrow();
-    const test = { ...approval, indexDelta: [canonicalIndex(testOnly.indexes[0])] };
+    const test = { ...approval, indexDelta: [canonicalIndex(testOnlyIndex)] };
     expect(() => validatePlan(test)).toThrow(/index delta/);
     const deleteUnconfirmed = { ...approval, indexDeletes: [s.indexes[0].name] };
     expect(() => validatePlan(deleteUnconfirmed)).toThrow(/index delta/);

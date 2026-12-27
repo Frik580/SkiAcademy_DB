@@ -175,9 +175,11 @@ export async function seedTestStorageIsolationFixtures(testEnv: RulesTestEnviron
     await setDoc(doc(db, 'users', STORAGE_TEST_ACTOR_ID), {
       ...userProfile(STORAGE_TEST_ACTOR_ID, 'test-actor-a@example.com'),
       instructorId: 'test-instructor-a',
+      dataScope: 'test',
     });
     await setDoc(doc(db, 'users', STORAGE_TEST_ACTOR_B_ID), {
       ...userProfile(STORAGE_TEST_ACTOR_B_ID, 'test-actor-b@example.com'),
+      dataScope: 'test',
     });
     await setDoc(doc(db, 'test_actors', STORAGE_TEST_ACTOR_ID), { allowed: true });
     await setDoc(doc(db, 'test_actors', STORAGE_TEST_ACTOR_B_ID), { allowed: true });

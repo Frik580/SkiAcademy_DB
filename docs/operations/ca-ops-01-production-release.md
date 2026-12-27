@@ -58,7 +58,7 @@ Guard: новый scope `release`. Firebase CLI получает `--only functio
 
 ## 5. Индексы
 
-- `scripts/release/testOnlyIndexes.json` — явный реестр трёх TEST-only индексов (`notifications` ×2, `activity_logs`). Тест сверяет его с `firestore.indexes.json`.
+- `scripts/release/testOnlyIndexes.json` — явный реестр TEST-only индексов. С [CA-ARCH-01 A6](ca-arch-01-a6-release.md) он пуст: все индексы репозитория общие для Staging и Production. Защита осталась и проверяется тестом.
 - Delta = LIVE-набор − live. Фаза `indexes` идёт первой: создаёт индексы через Firestore Admin API, ждёт `READY` (по умолчанию до 30 мин), затем выпускается зависимый код.
 - `validatePlan` пересчитывает LIVE-набор из файлов и отклоняет любой TEST-only или неканонический индекс. Gate каждой следующей фазы, включая дочерний процесс Functions, принимает только новые индексы, совпадающие с утверждённой delta.
 - Live-индексы вне репозитория сохраняются и показываются в плане. Удаление — только `--allow-index-deletion <name>` + фраза `DELETE <n> INDEXES` (CRITICAL).

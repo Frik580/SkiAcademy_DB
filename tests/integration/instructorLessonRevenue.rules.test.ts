@@ -81,12 +81,11 @@ describeEmulator('instructor revenue sanitized exact-document permissions', () =
     await assertFails(getDoc(doc(db, ownPath)));
   });
 
-  it('separates live/product_test and rechecks assignment, actor allowlist and active session', async () => {
+  it('keeps a restored TEST total closed even with its registry, assignment and session', async () => {
     const db = env.authenticatedContext('coach_account').firestore();
     await assertFails(getDoc(doc(db, testPath)));
     await env.withSecurityRulesDisabled(async (c) => {
       const admin = c.firestore();
-      await setDoc(doc(admin, 'users/coach_account'), { ...profile, dataScope: 'test' });
       await setDoc(doc(admin, 'test_actors/coach_account'), {
         accountId: 'coach_account',
         allowed: true,
@@ -98,19 +97,13 @@ describeEmulator('instructor revenue sanitized exact-document permissions', () =
       });
       await setDoc(doc(admin, 'test_sessions/test_revenue'), { status: 'active' });
     });
-    await assertSucceeds(getDoc(doc(db, testPath)));
-    await assertFails(getDoc(doc(db, ownPath)));
-    await assertFails(
-      getDoc(doc(db, 'instructor_lesson_revenue/test_test_other/instructors/coach_1'))
-    );
+    await assertFails(getDoc(doc(db, testPath)));
+    await assertSucceeds(getDoc(doc(db, ownPath)));
     await env.withSecurityRulesDisabled(async (c) =>
-      updateDoc(doc(c.firestore(), 'test_sessions/test_revenue'), { status: 'locked' })
+      setDoc(doc(c.firestore(), 'users/coach_account'), { ...profile, dataScope: 'test' })
     );
     await assertFails(getDoc(doc(db, testPath)));
-    await env.withSecurityRulesDisabled(async (c) => {
-      await updateDoc(doc(c.firestore(), 'test_sessions/test_revenue'), { status: 'active' });
-      await updateDoc(doc(c.firestore(), 'test_actors/coach_account'), { allowed: false });
-    });
-    await assertFails(getDoc(doc(db, testPath)));
+    await assertFails(getDoc(doc(db, ownPath)));
+    await assertFails(getDoc(doc(db, 'instructor_lesson_revenue/state')));
   });
 });

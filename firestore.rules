@@ -30,15 +30,8 @@ service cloud.firestore {
     }
     function bootstrapLivePrincipal() {
       let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      return !isRegisteredTestActor() && (profile == null ||
-        (!('lifecycle' in profile) && profile.get('role', '') == 'user' && isLiveResource(profile)));
-    }
-    function ownAccountScopeAllowed() {
-      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      return isRegisteredTestActor()
-        ? profile.dataScope == 'test' && revenueScopeAllowed('test_' +
-          get(/databases/$(database)/documents/test_actor_assignments/$(request.auth.uid)).data.activeTestSessionId)
-        : isLiveResource(profile);
+      return profile == null ||
+        (!('lifecycle' in profile) && profile.get('role', '') == 'user' && isLiveResource(profile));
     }
     function rolePrincipalIsActive() {
       let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
@@ -46,6 +39,8 @@ service cloud.firestore {
     }
 
     // Mirrors parseAccountDocument's active Account projection (profile extras are ignored).
+    // Only LIVE Accounts qualify: a former TestActor restored from an old backup is refused
+    // by its own record, no registry is consulted (CA-ARCH-01 A6).
     function canonicalId(value) {
       return value is string && value.matches('^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$');
     }
@@ -79,33 +74,23 @@ service cloud.firestore {
           'createdByCommandId', 'lastChangedByCommandId', 'correlationId'
         ]) && canonicalId(profile.audit.createdByCommandId) &&
         canonicalId(profile.audit.lastChangedByCommandId) && canonicalId(profile.audit.correlationId) &&
-        (!('dataScope' in profile) || profile.dataScope in ['live', 'test']) &&
-        (!('testSessionId' in profile) || canonicalId(profile.testSessionId));
+        isLiveResource(profile);
     }
 
     function accountAuthorizationFieldsAreActive(profile) {
       return canonicalActiveAccount(profile);
     }
 
-    function isRegisteredTestActor() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/test_actors/$(request.auth.uid));
-    }
-
-    // Preserve the existing legacy LIVE scope contract, but reject malformed scopes.
+    // Preserve the existing legacy LIVE scope contract, but reject TEST and malformed scopes.
+    // TEST records can return only from an old backup and must stay unreachable.
     function isLiveResource(data) {
       return data.get('dataScope', 'live') == 'live' && !('testSessionId' in data);
     }
 
-    function activePrincipalExists() {
+    function livePrincipalAllowed() {
       return isAuthenticated() &&
         exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
         rolePrincipalIsActive();
-    }
-
-    function livePrincipalAllowed() {
-      return activePrincipalExists() && !isRegisteredTestActor() &&
-        isLiveResource(get(/databases/$(database)/documents/users/$(request.auth.uid)).data);
     }
 
     function administratorSessionAllowed(profile) {
@@ -185,8 +170,8 @@ service cloud.firestore {
     // Signup may read its own presentation profile for bootstrap, but protected
     // operations require server-provisioned Account identity and active lifecycle.
     function accountLifecycleAllowsSelfService() {
-      return activePrincipalExists() && resource.data.lifecycle.status == 'active' &&
-        (request.auth.uid == resource.id ? ownAccountScopeAllowed() : livePrincipalAllowed() && isLiveResource(resource.data));
+      return livePrincipalAllowed() && resource.data.lifecycle.status == 'active' &&
+        isLiveResource(resource.data);
     }
 
     function selfServiceAccountCreateHasNoCanonicalAuthority() {
@@ -208,7 +193,6 @@ service cloud.firestore {
     function validSelfServiceAccountCreate(userId) {
       return request.resource.data.uid == userId &&
         request.auth.uid == userId &&
-        !isRegisteredTestActor() &&
         explicitlyScopedLiveClientCreate() &&
         request.auth.token.email_verified == true &&
         tokenEmailMatches(request.resource.data.email) &&
@@ -218,9 +202,7 @@ service cloud.firestore {
     }
 
     function isInstructor() {
-      return isAuthenticated() &&
-        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-        rolePrincipalIsActive() &&
+      return livePrincipalAllowed() &&
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.instructorId is string;
     }
 
@@ -229,38 +211,9 @@ service cloud.firestore {
         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.lifecycle.status == 'active';
     }
 
-    function revenueScopeAllowed(scopeKey) {
-      let account = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      let actorPath = /databases/$(database)/documents/test_actors/$(request.auth.uid);
-      return !exists(actorPath)
-        ? scopeKey == 'live' && account.get('dataScope', 'live') == 'live' &&
-          !('testSessionId' in account)
-        : revenueTestScopeAllowed(scopeKey, account, get(actorPath).data);
-    }
-
-    function revenueTestScopeAllowed(scopeKey, account, actor) {
-      let assignment = get(/databases/$(database)/documents/test_actor_assignments/$(request.auth.uid)).data;
-      let sessionId = assignment.activeTestSessionId;
-      return actor.accountId == request.auth.uid && actor.allowed == true &&
-        account.lifecycle.status == 'active' &&
-        actor.dataScope == 'test' && assignment.accountId == request.auth.uid &&
-        sessionId is string && scopeKey == 'test_' + sessionId &&
-        account.get('dataScope', 'test') == 'test' &&
-        (!('testSessionId' in account) || account.testSessionId == sessionId) &&
-        get(/databases/$(database)/documents/test_sessions/$(sessionId)).data.status == 'active';
-    }
-
     function walletScopeAllowed(userId) {
-      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
-      let walletPath = /databases/$(database)/documents/users/$(userId)/wallet/state;
-      return !isRegisteredTestActor() && isLiveResource(profile)
-        ? (!exists(walletPath) || isLiveResource(resource.data))
-        : (exists(walletPath)
-          ? resource.data.dataScope == 'test' &&
-            resource.data.testSessionId is string &&
-            revenueScopeAllowed('test_' + resource.data.testSessionId)
-          : revenueScopeAllowed('test_' +
-            get(/databases/$(database)/documents/test_actor_assignments/$(request.auth.uid)).data.activeTestSessionId));
+      return !exists(/databases/$(database)/documents/users/$(userId)/wallet/state) ||
+        isLiveResource(resource.data);
     }
 
     function isAssignedInstructor(booking) {
@@ -371,7 +324,7 @@ service cloud.firestore {
       let booking = exists(bookingPath) ? get(bookingPath).data : null;
       let administrator = profile.get('role', '') == 'admin' && administratorSessionAllowed(profile);
       // The server chat path handles parties that exceed the Rules read budget.
-      return accountAuthorizationFieldsAreActive(profile) && isLiveResource(profile) && !isRegisteredTestActor() && (
+      return accountAuthorizationFieldsAreActive(profile) && (
         booking != null
           ? isLiveResource(booking) && (administrator || canAccessBookingChat(booking))
           : isCourseGroupChatThread(threadId) &&
@@ -523,9 +476,8 @@ service cloud.firestore {
           !exists(/databases/$(database)/documents/users/$(userId)) ||
           (!('lifecycle' in resource.data) && resource.data.role == 'user' &&
             isLiveResource(resource.data))
-        )) || (isAuthenticated() && (request.auth.uid == userId
-          ? activePrincipalExists() && ownAccountScopeAllowed()
-          : livePrincipalAllowed() && isLiveResource(resource.data) && (isOwner(userId) || hasAdminRole())));
+        )) || (livePrincipalAllowed() && isLiveResource(resource.data) &&
+          (isOwner(userId) || hasAdminRole()));
       allow list: if false;
 
       allow create: if isOwner(userId) && validSelfServiceAccountCreate(userId);
@@ -555,7 +507,7 @@ service cloud.firestore {
       // reads go through callables, not direct browser access to other accounts' wallets.
       match /wallet/{walletDocId} {
         allow get: if (walletDocId == 'state') && isOwner(userId) &&
-          activePrincipalExists() && walletScopeAllowed(userId);
+          livePrincipalAllowed() && walletScopeAllowed(userId);
         allow list: if false;
         allow create, update, delete: if false;
       }
@@ -617,10 +569,9 @@ service cloud.firestore {
     match /instructor_lesson_revenue/state {
       allow get: if revenuePrincipalIsActive();
     }
-    match /instructor_lesson_revenue/{scopeKey}/instructors/{instructorId} {
+    match /instructor_lesson_revenue/live/instructors/{instructorId} {
       allow get: if revenuePrincipalIsActive() &&
-        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.instructorId == instructorId &&
-        revenueScopeAllowed(scopeKey);
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.instructorId == instructorId;
     }
 
     match /participant_progress/{participantId} {
@@ -743,11 +694,8 @@ service cloud.firestore {
 
     // Notifications
     function notificationOwnerScopeAllowed(data) {
-      return isAuthenticated() && data.userId == request.auth.uid && (
-        isLiveResource(data) ? livePrincipalAllowed() :
-          data.dataScope == 'test' && canonicalId(data.testSessionId) && activePrincipalExists() &&
-          revenueScopeAllowed('test_' + data.testSessionId)
-      );
+      return isAuthenticated() && data.userId == request.auth.uid &&
+        isLiveResource(data) && livePrincipalAllowed();
     }
 
     match /notifications/{notificationId} {
@@ -821,15 +769,8 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    match /test_actor_assignments/{accountId} {
-      allow get: if isAuthenticated() && request.auth.uid == accountId &&
-        activePrincipalExists() &&
-        get(/databases/$(database)/documents/test_actors/$(accountId)).data.allowed == true &&
-        get(/databases/$(database)/documents/test_actors/$(accountId)).data.accountId == accountId &&
-        get(/databases/$(database)/documents/users/$(accountId)).data.dataScope == 'test' &&
-        (resource == null || resource.data.accountId == accountId);
-    }
-
+    // Retired Test Session paths (test_actors, test_actor_assignments, test_sessions,
+    // client_read_runtime/test/**) have no rules: the default deny closes them.
     match /client_read_runtime/live/collections/{collectionId} {
       allow get: if (collectionId in ['instructors', 'courses', 'course_catalog_content', 'availability_slots', 'availability_hour_locks'] &&
         (!isAuthenticated() || livePrincipalAllowed() || bootstrapLivePrincipal())) || (collectionId == 'users' && isAdmin());
@@ -837,17 +778,9 @@ service cloud.firestore {
     match /client_read_runtime/live/accounts/{accountId}/collections/{collectionId} {
       allow get: if isAuthenticated() && request.auth.uid == accountId && livePrincipalAllowed();
     }
-    match /client_read_runtime/test/sessions/{sessionId}/collections/{collectionId} {
-      allow get: if activePrincipalExists() && (revenueScopeAllowed('test_' + sessionId) ||
-        (isAdmin() && get(/databases/$(database)/documents/test_sessions/$(sessionId)).data.status == 'active'));
-    }
-    match /client_read_runtime/test/sessions/{sessionId}/accounts/{accountId}/collections/{collectionId} {
-      allow get: if isAuthenticated() && request.auth.uid == accountId && activePrincipalExists() &&
-        (revenueScopeAllowed('test_' + sessionId) || (isAdmin() && get(/databases/$(database)/documents/test_sessions/$(sessionId)).data.status == 'active'));
-    }
 
     // CA-PERF-02: server-built public home projection. Guests read single documents
-    // only. Signed-in accounts and TestActors keep their scoped callables.
+    // only. Signed-in accounts keep their scoped callables.
     match /public_read_models/home {
       allow get: if !isAuthenticated();
       allow list, write: if false;

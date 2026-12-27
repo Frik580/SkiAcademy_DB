@@ -37,16 +37,6 @@
       ]
     },
     {
-      "collectionGroup": "participant_progress",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "levelState.request.status", "order": "ASCENDING" },
-        { "fieldPath": "__name__", "order": "ASCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "guest_confirmation_reconciliation_work",
       "queryScope": "COLLECTION",
       "fields": [
@@ -378,36 +368,6 @@
       ]
     },
     {
-      "collectionGroup": "notifications",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "userId", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "DESCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "notifications",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "userId", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "activity_logs",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "userId", "order": "ASCENDING" },
-        { "fieldPath": "timestamp", "order": "DESCENDING" }
-      ]
-    },
-    {
       "collectionGroup": "wallet_ledger",
       "queryScope": "COLLECTION",
       "fields": [
@@ -421,24 +381,6 @@
       "fields": [
         { "fieldPath": "subject.courseId", "order": "ASCENDING" },
         { "fieldPath": "dataScope", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "attendance",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "subject.courseId", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "admin_issues",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "subjectRef.enrollmentId", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" }
       ]
     },
     {
@@ -477,16 +419,6 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "courseId", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "courseId", "order": "ASCENDING" },
         { "fieldPath": "dataScope", "order": "ASCENDING" }
       ]
     },
@@ -497,83 +429,6 @@
         { "fieldPath": "courseId", "order": "ASCENDING" },
         { "fieldPath": "dataScope", "order": "ASCENDING" },
         { "fieldPath": "lifecycle.status", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "courseId", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "attribution.bookingOrigin", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "courseId", "order": "ASCENDING" },
-        { "fieldPath": "attribution.bookingOrigin", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
-      ]
-    },
-    {
-      "collectionGroup": "course_enrollments",
-      "queryScope": "COLLECTION",
-      "fields": [
-        { "fieldPath": "courseId", "order": "ASCENDING" },
-        { "fieldPath": "lifecycle.status", "order": "ASCENDING" },
-        { "fieldPath": "dataScope", "order": "ASCENDING" },
-        { "fieldPath": "testSessionId", "order": "ASCENDING" },
-        { "fieldPath": "updatedAt.seconds", "order": "DESCENDING" },
-        { "fieldPath": "updatedAt.nanoseconds", "order": "DESCENDING" },
-        { "fieldPath": "enrollmentId", "order": "ASCENDING" }
       ]
     },
     {

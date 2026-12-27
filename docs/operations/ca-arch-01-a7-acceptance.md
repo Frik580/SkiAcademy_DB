@@ -159,5 +159,5 @@ Production, журналы Cloud Run, одни и те же экраны под 
 
 ## 8. Не относится к CA-ARCH-01
 
-- CA-SEC-08, [отказ Storage из-за времени входа администратора](storage-admin-session-auth-time.md), — отдельная открытая задача.
+- CA-SEC-08, [отказ Storage из-за времени входа администратора](storage-admin-session-auth-time.md), — отдельная задача, закрыта 27.12.2026: DONE / PRODUCTION_VERIFIED.
 - Отмена курса ребёнка из кабинета родителя отклонялась сервером. Исправлено отдельной задачей, [принято на Staging и выпущено в Production 27.12.2026](child-course-cancellation-release.md), `65990627`.

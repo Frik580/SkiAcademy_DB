@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { join, posix, win32 } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { E2E_PROJECT_ID } from '../../e2e/emulator-config';
 import {
@@ -333,9 +334,6 @@ describe('deployment provenance', () => {
     };
     const hosting = JSON.parse(readFileSync('firebase.json', 'utf8')) as {
       functions: Array<{ codebase: string; predeploy: string[] }>;
-      hosting: {
-        headers: Array<{ source: string; headers: Array<{ key: string; value: string }> }>;
-      };
     };
     // CA-OPS-01: Production npm commands go through the planned release runner.
     expect(pkg.scripts['deploy:prod']).toBe(
@@ -376,9 +374,80 @@ describe('deployment provenance', () => {
     expect(hosting.functions.find(({ codebase }) => codebase === 'default')?.predeploy[0]).toBe(
       'node scripts/stagingFunctionsDeploy.cjs --check-predeploy'
     );
-    const buildInfo = hosting.hosting.headers.find((entry) => entry.source === '/build-info.json');
-    expect(buildInfo?.headers).toEqual([
-      { key: 'Cache-Control', value: 'no-cache, no-store, must-revalidate' },
-    ]);
+  });
+});
+
+describe('Hosting headers', () => {
+  const NO_STORE = 'no-cache, no-store, must-revalidate';
+  const IMMUTABLE = 'public, max-age=31536000, immutable';
+  const SECURITY_KEYS = [
+    'Content-Security-Policy-Report-Only',
+    'X-Frame-Options',
+    'X-Content-Type-Options',
+    'Referrer-Policy',
+    'Permissions-Policy',
+  ];
+  const { hosting } = JSON.parse(readFileSync('firebase.json', 'utf8')) as {
+    hosting: {
+      headers: Array<{
+        source?: string;
+        regex?: string;
+        headers: Array<{ key: string; value: string }>;
+      }>;
+    };
+  };
+  // Resolve the emulator's own matcher through firebase-tools, its actual owner.
+  const requireFirebaseTools = createRequire(
+    createRequire(import.meta.url).resolve('firebase-tools/package.json')
+  );
+  const { configMatcher } = createRequire(requireFirebaseTools.resolve('superstatic'))(
+    './utils/patterns'
+  ) as { configMatcher: (path: string, rule: { source?: string; regex?: string }) => boolean };
+
+  // Superstatic runs both the URL and `source` through glob-slash, i.e. the platform's
+  // path.normalize. On Windows that yields backslashes, which globs read as escapes, so
+  // `source` rules silently never match there. Check both path styles on every platform.
+  const resolveHeaders = (url: string, style: typeof posix) => {
+    const slash = (value: string) => style.normalize(style.join('/', value));
+    return Object.fromEntries(
+      hosting.headers
+        .filter(({ source, regex }) =>
+          configMatcher(slash(url), { source: source && slash(source), regex })
+        )
+        .flatMap(({ headers }) => headers.map(({ key, value }) => [key, value]))
+    );
+  };
+
+  describe.each([
+    ['posix', posix],
+    ['win32', win32],
+  ])('%s paths', (_name, style) => {
+    it.each([
+      ['/', NO_STORE],
+      ['/index.html', NO_STORE],
+      ['/cabinet', NO_STORE],
+      ['/cabinet/', NO_STORE],
+      ['/cabinet/training', NO_STORE],
+      ['/admin', NO_STORE],
+      ['/admin/', NO_STORE],
+      ['/instructor', NO_STORE],
+      ['/email-verified', NO_STORE],
+      ['/build-info.json', NO_STORE],
+      ['/assets/app.js', IMMUTABLE],
+      ['/assets/media/photo.avif', IMMUTABLE],
+      ['/api/img', undefined],
+      ['/robots.txt', undefined],
+      ['/administrator', undefined],
+      ['/cabinets', undefined],
+      ['/indexAhtml', undefined],
+    ])('%s has Cache-Control %s and every security header', (url, cacheControl) => {
+      const headers = resolveHeaders(url, style);
+      expect(headers['Cache-Control']).toBe(cacheControl);
+      expect(Object.keys(headers)).toEqual(expect.arrayContaining(SECURITY_KEYS));
+    });
+
+    it('adds no headers to reserved Firebase URLs', () => {
+      expect(resolveHeaders('/__/auth/iframe', style)).toEqual({});
+    });
   });
 });

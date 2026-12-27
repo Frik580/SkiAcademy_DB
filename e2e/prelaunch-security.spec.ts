@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { createHash } from 'node:crypto';
+import { readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 
 const requireFunctions = createRequire(new URL('../functions/package.json', import.meta.url));
@@ -24,22 +25,52 @@ test(
       process.env.CARVE_TEST_HOSTING !== 'true',
       'Requires local Hosting emulator and CARVE_TEST_HOSTING=true'
     );
-    for (const path of ['/', '/index.html', '/courses']) {
+    const noStore = 'no-cache, no-store, must-revalidate';
+    const immutable = 'public, max-age=31536000, immutable';
+    const script = readdirSync('dist/assets').find((name) => name.endsWith('.js'));
+    if (!script) throw new Error('dist/assets has no built JavaScript; run the build first');
+    const publicFile = readdirSync('public/assets/media')[0];
+    const targets: Array<{ path: string; type: string; cacheControl?: string }> = [
+      ...[
+        '/',
+        '/index.html',
+        '/cabinet',
+        '/cabinet/training',
+        '/admin',
+        '/instructor',
+        '/email-verified',
+      ].map((path) => ({ path, type: 'text/html', cacheControl: noStore })),
+      { path: '/courses', type: 'text/html' },
+      { path: '/build-info.json', type: 'application/json', cacheControl: noStore },
+      { path: `/assets/${script}`, type: 'javascript', cacheControl: immutable },
+      { path: `/assets/media/${publicFile}`, type: 'image/', cacheControl: immutable },
+      // Known residual risk of OBS-07G-07: the SPA fallback answers for a missing asset.
+      { path: '/assets/missing-obs-07g-07.js', type: 'text/html', cacheControl: immutable },
+    ];
+    for (const { path, type, cacheControl } of targets) {
       const response = await request.get(`http://127.0.0.1:5000${path}`);
-      expect(response.status()).toBe(200);
       const headers = response.headers();
-      expect(headers['x-frame-options']).toBe('DENY');
-      expect(headers['x-content-type-options']).toBe('nosniff');
-      expect(headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
-      expect(headers['permissions-policy']).toContain('camera=()');
-      expect(headers['content-security-policy-report-only']).toContain("object-src 'none'");
-      expect(headers['content-security-policy-report-only']).not.toMatch(
+      const details = `GET ${path} -> ${response.status()} ${JSON.stringify(headers, null, 2)}`;
+      expect(response.status(), details).toBe(200);
+      expect(headers['content-type'], details).toContain(type);
+      expect(headers['cache-control'], details).toBe(cacheControl);
+      expect(headers['x-frame-options'], details).toBe('DENY');
+      expect(headers['x-content-type-options'], details).toBe('nosniff');
+      expect(headers['referrer-policy'], details).toBe('strict-origin-when-cross-origin');
+      expect(headers['permissions-policy'], details).toContain('camera=()');
+      expect(headers['content-security-policy-report-only'], details).toContain(
+        "object-src 'none'"
+      );
+      expect(headers['content-security-policy-report-only'], details).not.toMatch(
         /unsafe-inline|unsafe-eval/
       );
-      expect(headers['content-security-policy']).toBeUndefined();
+      expect(headers['content-security-policy'], details).toBeUndefined();
     }
     const reserved = await request.get('http://127.0.0.1:5000/__/auth/iframe', { maxRedirects: 0 });
-    expect(reserved.headers()['x-frame-options']).not.toBe('DENY');
+    expect(
+      reserved.headers()['x-frame-options'],
+      `GET /__/auth/iframe -> ${reserved.status()} ${JSON.stringify(reserved.headers(), null, 2)}`
+    ).not.toBe('DENY');
   }
 );
 

@@ -83,7 +83,7 @@ export default defineConfig({
     // Bound CPU-heavy jsdom/V8 work on large hosts while retaining Vitest's
     // usual one-CPU reserve on smaller runners.
     maxWorkers: Math.max(1, Math.min(4, availableParallelism() - 1)),
-    exclude: [...configDefaults.exclude, '.scratch/**', '**/.worktrees/**'],
+    exclude: [...configDefaults.exclude, '.scratch/**', '.claude/worktrees/**', '**/.worktrees/**'],
     environment: 'jsdom',
     projects: [
       {

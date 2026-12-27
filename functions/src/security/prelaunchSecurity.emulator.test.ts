@@ -131,6 +131,27 @@ describe('prelaunch server security', () => {
     await expect(claim()(request())).rejects.toMatchObject({ code: 'permission-denied' });
   });
 
+  it('never exceeds the limit when two instances admit a burst for one counter', async () => {
+    const otherApp = initializeApp({ projectId: 'demo-prelaunch-security' }, 'second-instance');
+    try {
+      const results = await Promise.allSettled(
+        [db, getFirestore(otherApp)].flatMap((instance) =>
+          Array.from({ length: 75 }, () => admitRequest(instance, 'burst', 120, 1000))
+        )
+      );
+      expect(results.filter((result) => result.status === 'fulfilled')).toHaveLength(120);
+      for (const result of results)
+        if (result.status === 'rejected')
+          expect(result.reason).toMatchObject({ code: 'resource-exhausted' });
+      expect((await db.doc('security_request_limits/burst').get()).data()).toMatchObject({
+        count: 120,
+        resetAt: 61_000,
+      });
+    } finally {
+      await deleteApp(otherApp);
+    }
+  }, 30_000);
+
   it('limits concurrent attempts atomically, permits recovery and separates signed-in users sharing an IP', async () => {
     const results = await Promise.allSettled(
       Array.from({ length: 8 }, () => admitRequest(db, 'quota', 3, 1000))

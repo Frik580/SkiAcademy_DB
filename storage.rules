@@ -55,11 +55,14 @@ service firebase.storage {
       );
     }
 
+    // Unlike Firestore Rules and the emulator, live Storage Rules pass auth_time as a float,
+    // so "is int" refuses every sign-in. The value must still be a whole number.
     function administratorSessionAllowed(profile) {
       let revokedThrough = profile.get('adminSessionsRevokedThrough', null);
       let totpRequired = profile.get('adminTotpRequired', false);
       return (!('adminSessionsRevokedThrough' in profile) ||
-          (revokedThrough is int && request.auth.token.auth_time is int &&
+          (revokedThrough is int &&
+            canonicalInteger(request.auth.token.auth_time, 0, 253402300799) &&
             request.auth.token.auth_time > revokedThrough)) &&
         (totpRequired == false ||
           (totpRequired == true &&

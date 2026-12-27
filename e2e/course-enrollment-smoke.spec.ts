@@ -1,16 +1,24 @@
-import { test } from '@playwright/test';
+import { test, type Page, type TestInfo } from '@playwright/test';
 import {
   expect,
   isolatedCourseId,
   isolatedCourseDayOffset,
   loadRuntimeConfig,
+  openMyLessons,
   signInStudent,
   signInAccount,
   watchBrowserFailures,
   captureBrowserFailure,
 } from './fixtures';
-import { getParticipantProfile, hasCourseEnrollment, seedE2ECourse } from './firestore-admin';
+import {
+  ensureFirestore,
+  getParticipantProfile,
+  hasCourseEnrollment,
+  seedE2ECourse,
+} from './firestore-admin';
+import { attemptAuthenticatedCourseEnrollmentCancellation } from './callable-client';
 import { waitForFunctionsEmulatorReady } from './global-setup';
+import { translations } from '../src/lib/i18n/translations';
 
 const GUEST_COURSE_SESSION_STORAGE_KEY = 'ski_academy_guest_course_session_identity';
 
@@ -411,4 +419,153 @@ test('guest course request appears live for admin and cancellation refreshes bot
   } finally {
     await adminContext.close();
   }
+});
+
+/** Enrolls the child through the UI and opens the child's enrollment under My Lessons. */
+async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOffset: number) {
+  const config = loadRuntimeConfig();
+  const courseId = `${isolatedCourseId('enrollment', testInfo)}_attempt${testInfo.retry}_child_${dayOffset}`;
+  const title = `E2E Child Course ${courseId}`;
+  await seedE2ECourse({
+    courseId,
+    title,
+    instructorId: config.instructorId,
+    discipline: 'ski',
+    dayOffset,
+  });
+  await waitForFunctionsEmulatorReady();
+  const db = ensureFirestore();
+  const read = async (path: string) => (await db.doc(path).get()).data();
+  const balance = async () => (await read(`users/${config.studentUid}/wallet/state`))?.balance;
+  const startBalance = await balance();
+
+  await signInStudent(page, config);
+  await page.goto('/cabinet/courses', { waitUntil: 'domcontentloaded' });
+  const card = page
+    .getByRole('article')
+    .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  await card.getByRole('button', { name: 'Enroll', exact: true }).click({ timeout: 60_000 });
+  const modal = page.getByRole('dialog', { name: 'Course Enrollment' });
+  await modal.getByRole('button', { name: new RegExp(config.studentChildDisplayName) }).click();
+  const created = page.waitForResponse(
+    (response) => response.request().postDataJSON()?.data?.kind === 'create_course_enrollments'
+  );
+  await modal.getByRole('button', { name: 'Enroll', exact: true }).click();
+  expect((await (await created).json()).result.status).toBe('success');
+  await expect
+    .poll(() => hasCourseEnrollment(courseId, config.studentChildParticipantId))
+    .toBe(true);
+  const enrollments = await db
+    .collection('course_enrollments')
+    .where('courseId', '==', courseId)
+    .get();
+  expect(enrollments.size).toBe(1);
+  const enrollmentId = enrollments.docs[0]!.id;
+  expect(await balance()).toBe(startBalance - 20_000);
+
+  await page.goto('/cabinet/training', { waitUntil: 'domcontentloaded' });
+  await page
+    .locator('[data-testid="navbar-participant-switcher"]:visible')
+    .locator(`[data-participant-id="${config.studentChildParticipantId}"]`)
+    .click({ timeout: 60_000 });
+  await openMyLessons(page);
+  const refunds = async () =>
+    (await db.collection('monetary_events').where('eventKind', '==', 'refund_to_wallet').get()).docs
+      .map((doc) => doc.data())
+      .filter((event) => JSON.stringify(event).includes(enrollmentId));
+  return {
+    config,
+    enrollmentId,
+    startBalance,
+    balance,
+    refunds,
+    enrollment: () => read(`course_enrollments/${enrollmentId}`),
+    seats: async () => (await read(`courses/${courseId}`))?.capacity.availableSeats,
+  };
+}
+
+async function confirmChildCourseCancellation(page: Page) {
+  await page.getByTestId('cancel-course-enrollment').click({ timeout: 60_000 });
+  const cancelled = page.waitForResponse(
+    (response) =>
+      response.request().postDataJSON()?.data?.kind === 'request_course_enrollment_cancellation'
+  );
+  const confirm = page.locator('.ui-modal-overlay').filter({ hasText: 'Confirm Action' });
+  await confirm.getByRole('button', { name: 'Confirm', exact: true }).click();
+  const response = await cancelled;
+  expect(response.request().postDataJSON().data.exercisedCapability).toBe('parent_guardian');
+  expect((await response.json()).result?.status).toBe('success');
+  await expect(confirm).toHaveCount(0);
+  return response.request();
+}
+
+test('parent cancels a child course enrollment for a single 50% refund', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const assertHealthy = watchBrowserFailures(page);
+  const child = await enrollChildAndOpenTraining(page, testInfo, 4);
+  await expect(page.getByTestId('cancel-course-enrollment')).toBeVisible({ timeout: 60_000 });
+
+  for (const exercisedCapability of ['account_owner', 'parent_guardian'] as const) {
+    expect(
+      await attemptAuthenticatedCourseEnrollmentCancellation({
+        email: child.config.studentBEmail,
+        password: child.config.studentBPassword,
+        enrollmentId: child.enrollmentId,
+        expectedRevision: 1,
+        exercisedCapability,
+      })
+    ).toMatchObject({ ok: false, errorCode: 'forbidden' });
+  }
+  expect((await child.enrollment())?.lifecycle.status).toBe('confirmed');
+  expect(await child.seats()).toBe(7);
+
+  const command = await confirmChildCourseCancellation(page);
+  const assertRefundedOnce = async () => {
+    expect((await child.enrollment())?.lifecycle.status).toBe('cancelled');
+    expect(await child.balance()).toBe(child.startBalance - 10_000);
+    expect(await child.seats()).toBe(8);
+    expect(await child.refunds()).toHaveLength(1);
+  };
+  await assertRefundedOnce();
+
+  const replay = await page.request.post(command.url(), {
+    headers: {
+      authorization: (await command.allHeaders()).authorization!,
+      'content-type': 'application/json',
+    },
+    data: command.postDataJSON(),
+  });
+  expect((await replay.json()).result.status).toBe('success');
+  await assertRefundedOnce();
+  assertHealthy();
+});
+
+test('parent withdraws a late cancellation request for a child course', async ({
+  page,
+}, testInfo) => {
+  test.setTimeout(180_000);
+  const assertHealthy = watchBrowserFailures(page);
+  const child = await enrollChildAndOpenTraining(page, testInfo, 1);
+  await confirmChildCourseCancellation(page);
+  expect((await child.enrollment())?.lifecycle.status).toBe('pending_cancellation');
+
+  const withdrawn = page.waitForResponse(
+    (response) => response.request().postDataJSON()?.data?.kind === 'withdraw_course_enrollment'
+  );
+  await page
+    .getByRole('button', {
+      name: translations.en.collabWithdrawCancellation,
+      exact: true,
+    })
+    .click();
+  const response = await withdrawn;
+  expect(response.request().postDataJSON().data.exercisedCapability).toBe('parent_guardian');
+  expect((await response.json()).result?.status).toBe('success');
+  expect((await child.enrollment())?.lifecycle.status).toBe('confirmed');
+  expect(await child.balance()).toBe(child.startBalance - 20_000);
+  expect(await child.seats()).toBe(7);
+  expect(await child.refunds()).toHaveLength(0);
+  assertHealthy();
 });

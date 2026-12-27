@@ -238,6 +238,37 @@ const criticalIndexContracts: Array<{ name: string; index: CompositeIndex }> = [
   },
 ];
 
+// CA-ARCH-01 A6: the only runtime queries that still filter by `dataScope`.
+const dataScopeIndexContracts: CompositeIndex[] = [
+  // participantProgressReadModels.ts: pending level requests
+  ['participant_progress', 'dataScope', 'levelState.request.status', '__name__'],
+  // readModelRequestContext.ts: TEST attendance subtracted from the course count
+  ['attendance', 'subject.courseId', 'dataScope'],
+  // adminCourseReadModels.ts: TEST enrollments subtracted from the course counts
+  ['course_enrollments', 'courseId', 'dataScope'],
+  ['course_enrollments', 'courseId', 'dataScope', 'lifecycle.status'],
+].map(([collectionGroup, ...fields]) => ({
+  collectionGroup,
+  queryScope: 'COLLECTION',
+  fields: fields.map((fieldPath) => ({ fieldPath, order: 'ASCENDING' })),
+}));
+
+describe('Firestore scope index contracts', () => {
+  const uses = (index: CompositeIndex, field: string) =>
+    index.fields.some(({ fieldPath }) => fieldPath === field);
+
+  it('keeps exactly the indexes of the live dataScope queries', () => {
+    const actual = firestoreIndexes.indexes.filter((index) => uses(index, 'dataScope'));
+    expect(actual.map(canonicalIndex).sort()).toEqual(
+      dataScopeIndexContracts.map(canonicalIndex).sort()
+    );
+  });
+
+  it('has no testSessionId index: LIVE documents lack the field and never enter one', () => {
+    expect(firestoreIndexes.indexes.filter((index) => uses(index, 'testSessionId'))).toEqual([]);
+  });
+});
+
 describe('Firestore composite index contracts', () => {
   it.each(criticalIndexContracts)('includes $name', ({ index }) => {
     expectCompositeIndex(firestoreIndexes.indexes, index);

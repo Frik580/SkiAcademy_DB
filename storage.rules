@@ -11,6 +11,8 @@ service firebase.storage {
     }
 
     // Mirrors parseAccountDocument's active Account projection (profile extras are ignored).
+    // Only LIVE Accounts qualify: a former TestActor restored from an old backup is refused
+    // by its own record, no registry is consulted (CA-ARCH-01 A6).
     function canonicalId(value) {
       return value is string && value.matches('^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$');
     }
@@ -44,14 +46,13 @@ service firebase.storage {
           'createdByCommandId', 'lastChangedByCommandId', 'correlationId'
         ]) && canonicalId(profile.audit.createdByCommandId) &&
         canonicalId(profile.audit.lastChangedByCommandId) && canonicalId(profile.audit.correlationId) &&
-        (!('dataScope' in profile) || profile.dataScope in ['live', 'test']) &&
-        (!('testSessionId' in profile) || canonicalId(profile.testSessionId));
+        profile.get('dataScope', 'live') == 'live' && !('testSessionId' in profile);
     }
 
     function isLivePrincipal() {
-      let profile = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
-      return canonicalActiveAccount(profile) && profile.get('dataScope', 'live') == 'live' &&
-        !('testSessionId' in profile);
+      return canonicalActiveAccount(
+        firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data
+      );
     }
 
     function administratorSessionAllowed(profile) {
@@ -71,12 +72,7 @@ service firebase.storage {
     }
 
     function isAdmin() {
-      return isAuthenticated() && isLivePrincipal() && hasAdminSession() && !isRegisteredTestActor();
-    }
-
-    function isRegisteredTestActor() {
-      return isAuthenticated() &&
-        firestore.exists(/databases/(default)/documents/test_actors/$(request.auth.uid));
+      return isAuthenticated() && isLivePrincipal() && hasAdminSession();
     }
 
     // Historical public account avatars: reads are preserved for already stored
@@ -139,15 +135,12 @@ service firebase.storage {
       allow read, write: if false;
     }
 
-    // TEST images are served only by protectedImages with fresh canonical checks.
-    match /test-sessions/{allPaths=**} { allow read, write: if false; }
-    match /test-actors/{allPaths=**} { allow read, write: if false; }
-
     match /image-cache/{fileName} {
       allow read: if true;
       allow write: if false;
     }
 
+    // Everything else is closed, including the retired test-sessions/ and test-actors/ folders.
     match /{allPaths=**} {
       allow read, write: if false;
     }

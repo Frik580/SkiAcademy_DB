@@ -142,7 +142,7 @@ describe('public home projection (CA-PERF-02, S1-S5)', () => {
     }
   });
 
-  it('keeps signed-in accounts and TestActors on their scoped queries', async () => {
+  it('keeps signed-in accounts and a restored TestActor on their scoped queries', async () => {
     for (const uid of roles) {
       const db = testEnv.authenticatedContext(uid).firestore();
       await assertFails(getDoc(doc(db, HOME)));
@@ -375,24 +375,20 @@ describe('CA-SEC-05B direct wallet and chat scope boundaries', () => {
     await assertFails(setDoc(doc(db, `users/${uid}`), { uid, email, role: 'user', ...scope }));
   });
 
-  it.each([true, false])(
-    'denies LIVE self-signup for a registered TestActor allowed=%s',
-    async (allowed) => {
-      await seedData(async (c) =>
-        setDoc(doc(c.firestore(), `test_actors/${actorId}`), { allowed })
-      );
-      const email = 'actor@example.com';
-      const db = testEnv.authenticatedContext(actorId, { email, email_verified: true }).firestore();
-      await assertFails(
-        setDoc(doc(db, `users/${actorId}`), {
-          uid: actorId,
-          email,
-          role: 'user',
-          dataScope: 'live',
-        })
-      );
-    }
-  );
+  it('decides by the Account record, not by a leftover registry entry', async () => {
+    await seedData(async (c) => {
+      const db = c.firestore();
+      await setDoc(doc(db, `users/${actorId}`), account(actorId));
+      await setDoc(doc(db, walletPath), wallet());
+      await setDoc(doc(db, `test_actors/${actorId}`), { accountId: actorId, allowed: true });
+    });
+    const db = testEnv.authenticatedContext(actorId).firestore();
+    await assertSucceeds(getDoc(doc(db, walletPath)));
+    await seedData(async (c) =>
+      updateDoc(doc(c.firestore(), `users/${actorId}`), { dataScope: 'test' })
+    );
+    await assertFails(getDoc(doc(db, walletPath)));
+  });
 
   it('preserves LIVE own-wallet and empty-wallet reads, denies peers and raw finance', async () => {
     await seedData(async (c) => {
@@ -426,58 +422,143 @@ describe('CA-SEC-05B direct wallet and chat scope boundaries', () => {
     }
   );
 
-  it('permits assigned TEST wallet only and preserves an empty assigned wallet', async () => {
-    await seedActor();
-    const db = testEnv.authenticatedContext(actorId).firestore();
-    await assertSucceeds(getDoc(doc(db, walletPath)));
-    for (const value of [wallet('test', otherSessionId), wallet(), wallet('test')]) {
-      await seedData(async (c) => setDoc(doc(c.firestore(), walletPath), value));
-      await assertFails(getDoc(doc(db, walletPath)));
-    }
-    await seedData(async (c) => deleteDoc(doc(c.firestore(), walletPath)));
-    await assertSucceeds(getDoc(doc(db, walletPath)));
-  });
-
-  it('updates only the assigned TEST notifications', async () => {
-    await seedActor();
-    await seedData(async (context) => {
-      for (const [id, testSessionId] of [
-        ['assigned', sessionId],
-        ['other', otherSessionId],
-      ]) {
-        await setDoc(doc(context.firestore(), 'notifications', id), {
+  it.each([
+    ['Account disabled', { lifecycle: { status: 'disabled' } }],
+    ['Account stamped TEST', { dataScope: 'test' }],
+    ['Account stamped with a session', { testSessionId: sessionId }],
+    ['Account scope malformed', { dataScope: 'unknown' }],
+  ] as const)(
+    'rechecks LIVE wallet and notification authority using the same client after %s',
+    async (_label, patch) => {
+      await seedData(async (c) => {
+        const db = c.firestore();
+        await setDoc(doc(db, `users/${actorId}`), account(actorId));
+        await setDoc(doc(db, walletPath), wallet());
+        await setDoc(doc(db, 'notifications/live'), {
           userId: actorId,
-          dataScope: 'test',
-          testSessionId,
+          dataScope: 'live',
           isRead: false,
         });
-      }
-    });
-    const db = testEnv.authenticatedContext(actorId).firestore();
-    await assertSucceeds(updateDoc(doc(db, 'notifications', 'assigned'), { isRead: true }));
-    await assertFails(updateDoc(doc(db, 'notifications', 'other'), { isRead: true }));
-  });
-
-  it.each([
-    ['actor revoked', `test_actors/${actorId}`, { allowed: false }],
-    [
-      'assignment changed',
-      `test_actor_assignments/${actorId}`,
-      { activeTestSessionId: otherSessionId },
-    ],
-    ['assignment cleared', `test_actor_assignments/${actorId}`, { activeTestSessionId: null }],
-    ['session closed', `test_sessions/${sessionId}`, { status: 'closed' }],
-    ['account disabled', `users/${actorId}`, { lifecycle: { status: 'disabled' } }],
-  ] as const)(
-    'rechecks wallet authority using the same client after %s',
-    async (_label, path, patch) => {
-      await seedActor();
+      });
       const db = testEnv.authenticatedContext(actorId).firestore();
       await assertSucceeds(getDoc(doc(db, walletPath)));
-      await seedData(async (c) => updateDoc(doc(c.firestore(), path), patch));
+      await assertSucceeds(updateDoc(doc(db, 'notifications/live'), { isRead: true }));
+      await seedData(async (c) => updateDoc(doc(c.firestore(), `users/${actorId}`), patch));
       await assertFails(getDoc(doc(db, walletPath)));
+      await assertFails(updateDoc(doc(db, 'notifications/live'), { isRead: false }));
     }
   );
+
+  it.each([wallet('test', sessionId), wallet('test'), wallet('live', sessionId), wallet('unknown')])(
+    'hides a non-LIVE wallet from a LIVE owner: %j',
+    async (value) => {
+      await seedData(async (c) => {
+        await setDoc(doc(c.firestore(), `users/${actorId}`), account(actorId));
+        await setDoc(doc(c.firestore(), walletPath), value);
+      });
+      await assertFails(getDoc(doc(testEnv.authenticatedContext(actorId).firestore(), walletPath)));
+    }
+  );
+
+  // CA-ARCH-01 A6: a historical backup can bring back the whole mechanism at once: the
+  // registry, the assignment, an active session and the TEST records. Nothing may open.
+  describe('restored Test Session backup', () => {
+    const scoped = { userId: actorId, dataScope: 'test', testSessionId: sessionId };
+    const signals = `client_read_runtime/test/sessions/${sessionId}`;
+    const revenue = `instructor_lesson_revenue/test_${sessionId}/instructors/coach_restored`;
+    const mechanism = [
+      `test_actors/${actorId}`,
+      `test_actor_assignments/${actorId}`,
+      `test_sessions/${sessionId}`,
+      `test_sessions/${sessionId}/membership/${OWNER_ID}`,
+      `${signals}/collections/courses`,
+      `${signals}/accounts/${actorId}/collections/notifications`,
+      `${signals}/accounts/${OWNER_ID}/collections/notifications`,
+      revenue,
+    ];
+    const records = [
+      'courses',
+      'course_catalog_content',
+      'instructors',
+      'availability_slots',
+      'availability_hour_locks',
+      'bookings',
+      'notifications',
+      'activity_logs',
+      'wallet_ledger',
+    ].map((name) => `${name}/restored`);
+    const liveOnly = [
+      'client_read_runtime/live/collections/courses',
+      `client_read_runtime/live/accounts/${actorId}/collections/notifications`,
+      'instructor_lesson_revenue/state',
+      'instructor_lesson_revenue/live/instructors/coach_restored',
+      'courses/live',
+    ];
+
+    const seedBackup = async (profile: Record<string, unknown> = {}) => {
+      await seedActor();
+      await seedData(async (c) => {
+        const db = c.firestore();
+        await updateDoc(doc(db, `users/${actorId}`), { instructorId: 'coach_restored', ...profile });
+        for (const path of mechanism.slice(3)) await setDoc(doc(db, path), { revision: 1 });
+        for (const path of records) await setDoc(doc(db, path), scoped);
+        for (const path of liveOnly) await setDoc(doc(db, path), { dataScope: 'live' });
+        await setDoc(doc(db, 'notifications/live'), { userId: actorId, dataScope: 'live' });
+        await setDoc(doc(db, `users/${USER_ID}`), {
+          ...userProfile(USER_ID, 'coach@example.com'),
+          instructorId: 'coach_restored',
+        });
+      });
+    };
+
+    it.each([
+      ['Production shape', {}],
+      ['stamped with its session', { testSessionId: sessionId }],
+      ['LIVE with a session', { dataScope: 'live', testSessionId: sessionId }],
+      ['administrator', { role: 'admin' }],
+    ] as const)('refuses the TestActor everywhere (%s)', async (_label, profile) => {
+      await seedBackup(profile);
+      const db = testEnv.authenticatedContext(actorId).firestore();
+      for (const path of [`users/${actorId}`, walletPath, ...mechanism, ...records, ...liveOnly])
+        await assertFails(getDoc(doc(db, path)));
+      for (const path of ['notifications/restored', 'notifications/live']) {
+        await assertFails(updateDoc(doc(db, path), { isRead: true }));
+        await assertFails(deleteDoc(doc(db, path)));
+      }
+      await assertFails(updateDoc(doc(db, `users/${actorId}`), { displayName: 'Restored' }));
+      await assertFails(updateDoc(doc(db, `users/${actorId}`), { dataScope: 'live' }));
+      await assertFails(setDoc(doc(db, 'settings/restored'), { enabled: true }));
+    });
+
+    it('hides restored TEST records from LIVE accounts, administrators and guests', async () => {
+      await seedBackup();
+      const clients = [
+        testEnv.authenticatedContext(OWNER_ID).firestore(),
+        testEnv.authenticatedContext(USER_ID).firestore(),
+        testEnv.unauthenticatedContext().firestore(),
+      ];
+      for (const db of clients) {
+        for (const path of [`users/${actorId}`, walletPath, ...mechanism, ...records])
+          await assertFails(getDoc(doc(db, path)));
+        for (const path of mechanism) {
+          await assertFails(setDoc(doc(db, path), { revision: 2 }));
+          await assertFails(deleteDoc(doc(db, path)));
+        }
+        for (const name of ['test_actors', 'test_actor_assignments', 'test_sessions'])
+          await assertFails(getDocs(collection(db, name)));
+      }
+      const [admin, coach] = clients;
+      for (const path of records.slice(0, 5))
+        await assertFails(updateDoc(doc(admin, path), { dataScope: 'live' }));
+      // The same LIVE paths keep working next to the restored records.
+      await assertSucceeds(getDoc(doc(admin, 'client_read_runtime/live/collections/courses')));
+      await assertSucceeds(getDoc(doc(coach, 'instructor_lesson_revenue/state')));
+      await assertSucceeds(
+        getDoc(doc(coach, 'instructor_lesson_revenue/live/instructors/coach_restored'))
+      );
+      for (const db of clients) await assertSucceeds(getDoc(doc(db, 'courses/live')));
+    });
+  });
 
   it('does not treat a self-declared TEST Account as server assignment', async () => {
     await seedData(async (c) => {
@@ -549,29 +630,6 @@ describe('CA-SEC-05B direct wallet and chat scope boundaries', () => {
       await setDoc(doc(c.firestore(), `test_actors/${actorId}`), { allowed: false });
     });
     await assertFails(getDoc(doc(db, path)));
-  });
-
-  it('allows an active TEST actor to observe only its own assignment document', async () => {
-    const assignment = `test_actor_assignments/${actorId}`;
-    await seedData(async (context) => {
-      const db = context.firestore();
-      await setDoc(doc(db, `users/${actorId}`), { ...account(actorId), dataScope: 'test' });
-      await setDoc(doc(db, `users/${OTHER_USER_ID}`), account(OTHER_USER_ID));
-      await setDoc(doc(db, `test_actors/${actorId}`), { accountId: actorId, allowed: true });
-      await setDoc(doc(db, assignment), { accountId: actorId, activeTestSessionId: null });
-    });
-    const actorDb = testEnv.authenticatedContext(actorId).firestore();
-    const strangerDb = testEnv.authenticatedContext(OTHER_USER_ID).firestore();
-    await assertSucceeds(getDoc(doc(actorDb, assignment)));
-    await assertFails(getDoc(doc(strangerDb, assignment)));
-    await assertFails(getDocs(collection(actorDb, 'test_actor_assignments')));
-    await assertFails(
-      updateDoc(doc(actorDb, assignment), { activeTestSessionId: 'foreign_scope' })
-    );
-    await seedData(async (context) => {
-      await updateDoc(doc(context.firestore(), `test_actors/${actorId}`), { allowed: false });
-    });
-    await assertFails(getDoc(doc(actorDb, assignment)));
   });
 
   it('routes eight-participant chat reads through server authorization without exhausting the Rules budget', async () => {

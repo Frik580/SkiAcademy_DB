@@ -18,6 +18,19 @@ describe('firestore.rules guardrails', () => {
     }
   });
 
+  it('has one LIVE scope and never consults the retired Test Session registry (CA-ARCH-01 A6)', () => {
+    for (const source of [rulesSource, readRepoFile('storage.rules')]) {
+      const code = source.replace(/^\s*\/\/.*$/gm, '');
+      expect(code).not.toMatch(/test_actor|test_session|TestActor|test-sessions|test-actors/);
+      expect(code).not.toMatch(/dataScope[^\n]*'test'/);
+    }
+    // The default deny is what closes restored TEST paths.
+    expect(rulesSource).toMatch(/match \/\{document=\*\*\} \{\s*allow read, write: if false;\s*\}/);
+    expect(rulesSource).toMatch(
+      /function canonicalActiveAccount\(profile\) \{[\s\S]*?isLiveResource\(profile\);\s*\}/
+    );
+  });
+
   it('defines course enrollment reactivation validation', () => {
     expect(rulesSource).not.toContain('function validCourseEnrollmentReactivation');
   });

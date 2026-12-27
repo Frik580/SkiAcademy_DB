@@ -1658,5 +1658,167 @@ describe.sequential.runIf(runsOnFirestoreEmulator)(
       expect(state.availableSeats).toBe(7);
       expect(state.refundEvents).toBe(0);
     }, 30_000);
+
+    describe('dependent child cancelled by the parent account', () => {
+      const foreignAccountId = AccountIdSchema.parse('account_course_lifecycle_foreign_01');
+
+      async function enrollChild(key: string) {
+        await clearCollections(firestore);
+        await seedBase(WALLET_START_KZT, 8, { includeParticipantB: true });
+        await firestore
+          .doc(`participant_management/${managementIdB}`)
+          .update({ authority: 'parent_guardian' });
+        await firestore.doc(`users/${foreignAccountId}`).set(seedAccountRecord(foreignAccountId));
+        await firestore
+          .doc(`users/${foreignAccountId}/wallet/state`)
+          .set(seedWallet(0, foreignAccountId));
+        const envelope: CommandEnvelope<'create_course_enrollments'> = {
+          kind: 'create_course_enrollments',
+          context: accountContext(key, accountId, 'parent_guardian'),
+          intent: { courseId, participantIds: [participantIdB] },
+        };
+        const result = await createCommands().execute(envelope);
+        expect(result.status).toBe('success');
+        const enrollmentId = courseEnrollmentIdFromCommandParticipant({
+          commandId: resolveCommandIdempotencyIdentity(envelope).commandKey,
+          participantId: participantIdB,
+        });
+        return { enrollmentId, paymentId: paymentIdFromCourseEnrollmentId(enrollmentId) };
+      }
+
+      const asActor = <T extends CommandEnvelope>(
+        envelope: T,
+        capability: 'account_owner' | 'parent_guardian',
+        actorAccountId = accountId
+      ): T => ({
+        ...envelope,
+        context: {
+          ...envelope.context,
+          actor: accountCommandActor(actorAccountId),
+          exercisedCapability: capability,
+        },
+      });
+
+      it('refunds 50% once, releases the seat and ignores a repeated command', async () => {
+        const child = await enrollChild('child-cancel-enroll');
+        const commands = createCommands(between2dAnd7dBeforeStart);
+        const cancel = asActor(
+          cancelEnvelope({
+            enrollmentId: child.enrollmentId,
+            idempotencyKey: 'child-cancel',
+            expectedRevision: 1,
+          }),
+          'parent_guardian'
+        );
+        expect((await commands.execute(cancel)).status).toBe('success');
+
+        const refund = COURSE_PRICE_KZT / 2;
+        const assertRefundedOnce = async () => {
+          const state = await durableCounts();
+          const payment = (await firestore.doc(`payments/${child.paymentId}`).get()).data();
+          expect((await readEnrollment(child.enrollmentId))?.lifecycle.status).toBe('cancelled');
+          expect(payment?.refundedAmount).toBe(refund);
+          expect(state.walletBalance).toBe(WALLET_START_KZT - COURSE_PRICE_KZT + refund);
+          expect(state.refundEvents).toBe(1);
+          expect(state.availableSeats).toBe(8);
+        };
+        await assertRefundedOnce();
+
+        expect((await commands.execute(cancel)).status).toBe('success');
+        await assertRefundedOnce();
+
+        const secondCommand = await commands.execute(
+          asActor(
+            cancelEnvelope({
+              enrollmentId: child.enrollmentId,
+              idempotencyKey: 'child-cancel-again',
+              expectedRevision: 2,
+            }),
+            'parent_guardian'
+          )
+        );
+        expect(secondCommand).toMatchObject({
+          status: 'error',
+          error: { code: 'invalid_transition' },
+        });
+        await assertRefundedOnce();
+      }, 30_000);
+
+      it('rejects a mismatched capability and a foreign account without any change', async () => {
+        const child = await enrollChild('child-forbidden-enroll');
+        const commands = createCommands(between2dAnd7dBeforeStart);
+        const before = await durableCounts();
+        const attempts = [
+          ['account_owner', accountId],
+          ['account_owner', foreignAccountId],
+          ['parent_guardian', foreignAccountId],
+        ] as const;
+        for (const [index, [capability, actorAccountId]] of attempts.entries()) {
+          const result = await commands.execute(
+            asActor(
+              cancelEnvelope({
+                enrollmentId: child.enrollmentId,
+                idempotencyKey: `child-forbidden-${index}`,
+                expectedRevision: 1,
+              }),
+              capability,
+              actorAccountId
+            )
+          );
+          expect(result).toMatchObject({ status: 'error', error: { code: 'forbidden' } });
+        }
+        expect(await durableCounts()).toEqual(before);
+        expect((await readEnrollment(child.enrollmentId))?.lifecycle.status).toBe('confirmed');
+
+        // A rejected attempt must not block the corrected client reusing the same key.
+        const corrected = await commands.execute(
+          asActor(
+            cancelEnvelope({
+              enrollmentId: child.enrollmentId,
+              idempotencyKey: 'child-forbidden-0',
+              expectedRevision: 1,
+            }),
+            'parent_guardian'
+          )
+        );
+        expect(corrected.status).toBe('success');
+        expect((await durableCounts()).refundEvents).toBe(1);
+      }, 30_000);
+
+      it('withdraws a pending request only with the guardian capability', async () => {
+        const child = await enrollChild('child-withdraw-enroll');
+        const commands = createCommands(within2dBeforeStart);
+        const pending = await commands.execute(
+          asActor(
+            cancelEnvelope({
+              enrollmentId: child.enrollmentId,
+              idempotencyKey: 'child-pending',
+              expectedRevision: 1,
+            }),
+            'parent_guardian'
+          )
+        );
+        expect(pending.status).toBe('success');
+        expect((await readEnrollment(child.enrollmentId))?.lifecycle.status).toBe(
+          'pending_cancellation'
+        );
+        const withdraw = withdrawEnvelope({
+          enrollmentId: child.enrollmentId,
+          idempotencyKey: 'child-withdraw',
+          expectedRevision: 2,
+        });
+        expect(await commands.execute(asActor(withdraw, 'account_owner'))).toMatchObject({
+          status: 'error',
+          error: { code: 'forbidden' },
+        });
+        expect((await commands.execute(asActor(withdraw, 'parent_guardian'))).status).toBe(
+          'success'
+        );
+        const after = await durableCounts();
+        expect((await readEnrollment(child.enrollmentId))?.lifecycle.status).toBe('confirmed');
+        expect(after.availableSeats).toBe(7);
+        expect(after.refundEvents).toBe(0);
+      }, 30_000);
+    });
   }
 );

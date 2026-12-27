@@ -19,11 +19,14 @@ import {
   selectLessonBookingItems,
   useLessonBookingCommands,
   useLessonBookingStore,
+  type ManagedParticipantOption,
 } from '../../features/lesson-bookings';
+import { useManagedParticipantsStore } from '../../features/lesson-bookings/managedParticipantsStore';
 import {
   buildMixedCabinetSessionItems,
   deriveRequestCancellationIdempotencyKey,
   deriveWithdrawEnrollmentIdempotencyKey,
+  resolveCourseEnrollmentClientExercisedCapability,
   selectCourseEnrollmentItems,
   useCourseEnrollmentCommands,
   useCourseEnrollmentStore,
@@ -38,6 +41,8 @@ import {
 import { presentCancellationError } from '../../features/student-cabinet/presentCancellationError';
 import { useAccountCourseSessionStore } from '../../features/course-enrollments/accountCourseSessionStore';
 import { refreshAccountCourseSessions } from '../../features/course-enrollments/useAccountCourseSessionSync';
+
+const NO_MANAGED_PARTICIPANTS: readonly ManagedParticipantOption[] = [];
 
 /** Connects personal cabinet UI to profile, bookings, courses, wallet and UI state. */
 export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
@@ -54,6 +59,10 @@ export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
   const activityLogs = useProfileStore((state) => state.activityLogs);
   const lessonBookings = useLessonBookingStore(selectLessonBookingItems);
   const courseEnrollments = useCourseEnrollmentStore(selectCourseEnrollmentItems);
+  // Loaded by the cabinet shell for the participant switcher; no extra read here.
+  const managedParticipants = useManagedParticipantsStore((state) =>
+    state.accountId === userProfile?.uid ? state.participants : NO_MANAGED_PARTICIPANTS
+  );
   const accountCourseEnrollments = useAccountCourseSessionStore((state) => state.items);
   const accountCourseSessionError = useAccountCourseSessionStore((state) => state.error);
   const reviews = useBookingsStore((state) => state.reviews);
@@ -195,7 +204,10 @@ export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
             enrollment.enrollmentId,
             enrollment.revision
           ),
-          exercisedCapability: 'account_owner',
+          exercisedCapability: resolveCourseEnrollmentClientExercisedCapability(
+            managedParticipants,
+            enrollment.participantId
+          ),
         });
         addNotification(
           'success',
@@ -214,7 +226,14 @@ export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
         addNotification('error', t('requestFailed'), presented.message);
       }
     },
-    [addNotification, courseEnrollments, refetchAccountHotEnrollments, t, withdrawEnrollment]
+    [
+      addNotification,
+      courseEnrollments,
+      managedParticipants,
+      refetchAccountHotEnrollments,
+      t,
+      withdrawEnrollment,
+    ]
   );
 
   const handleCourseCancellationRequest = useCallback(
@@ -232,7 +251,10 @@ export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
             enrollment.enrollmentId,
             enrollment.revision
           ),
-          exercisedCapability: 'account_owner',
+          exercisedCapability: resolveCourseEnrollmentClientExercisedCapability(
+            managedParticipants,
+            enrollment.participantId
+          ),
         });
         notifyCancellationOutcome('course', outcome);
       } catch (error) {
@@ -249,6 +271,7 @@ export const CabinetRouteContainer: React.FC<AppRoutesProps> = ({
     [
       addNotification,
       courseEnrollments,
+      managedParticipants,
       notifyCancellationOutcome,
       refetchAccountHotEnrollments,
       requestCourseCancellation,

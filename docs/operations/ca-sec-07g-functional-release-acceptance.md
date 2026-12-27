@@ -602,19 +602,33 @@ Scope перед запуском перепроверен: `hosting:staging` = 
 - Entry `index-BLZV8aRV.js` и `index-OjSdtGDp.css`: HTTP 200, `text/javascript` / `text/css`. `/cabinet` HTTP 200 `text/html`.
 - Браузер под сохранённой сессией `staging-instructor` на новой сборке: авторизация сохранена, workspace показывает «Лыжный инструктор», 1 завершено, «Посещаемость: Присутствует», Revenue 1 ₸. 33 assets HTTP 200 без MIME и console errors.
 
-**OBS-07G-07 · P3, существующая конфигурация.** `no-cache` в `firebase.json` применяется только к `/index.html`. Для `/` и SPA-маршрутов (`/instructor`, `/admin`) Hosting отдаёт `Cache-Control: max-age=3600`. Открытая до deployment вкладка продолжила работу на прежнем `index-DlxBUhus.js` из кеша браузера. Этот URL на новой версии отдаёт `text/html` через SPA rewrite. Клиент с HTML старше deployment до часа может получить ошибку загрузки lazy chunk, пока не перезагрузит страницу. Конфигурация заголовков в том релизе не менялась.
+**OBS-07G-07 · P3 config — DONE / PRODUCTION_VERIFIED 27.12.2026.** На момент этого выпуска (12 декабря) `no-cache` в `firebase.json` применялся только к `/index.html`. Для `/` и SPA-маршрутов (`/instructor`, `/admin`) Hosting отдавал `Cache-Control: max-age=3600`. Открытая до deployment вкладка продолжила работу на прежнем `index-DlxBUhus.js` из кеша браузера. Этот URL на новой версии отдаёт `text/html` через SPA rewrite. Клиент с HTML старше deployment до часа может получить ошибку загрузки lazy chunk, пока не перезагрузит страницу. Конфигурация заголовков в том релизе не менялась.
 
-**27.12.2026 — исправление готово к коммиту, не выпущено.**
+**27.12.2026 — исправлено в [PR 289](https://github.com/Frik580/SkiAcademy_DB/pull/289), коммит `89c823cc21cfe57bb8e149b8d6410af64f583531`, выпущено на Staging и Production.**
 
 - **Правила.** `no-cache, no-store, must-revalidate` получают `/`, `/index.html`, `/cabinet`, `/cabinet/**`, `/admin`, `/instructor`, `/email-verified` — все production-маршруты `AppRoutes.tsx`. Годовой immutable-кеш `/assets/**`, запрет для `/build-info.json`, `/api/img`, заголовки безопасности, `/__/*` и rewrites не изменены.
 - **Почему `regex`, а не `source`.** Superstatic (Hosting-эмулятор) пропускает URL и `source` через `glob-slash`, то есть через `path.normalize`. На Windows оба получают обратные слэши, в glob это экранирование, и правило с `source` молча не совпадает. Поэтому на Windows не действовали `/index.html`, `/build-info.json` и `/assets/**`; на Linux и в реальном Hosting `source` работает. Все правила `Cache-Control` переведены на `regex` с `[\\/]`, как уже сделано для заголовков безопасности. Новые правила headers в `firebase.json` писать так же.
 - **Порядок.** По [документации Firebase](https://firebase.google.com/docs/hosting/full-config) headers сопоставляются с исходным URL до rewrites. Правила `Cache-Control` не пересекаются, поэтому порядок между ними не важен.
-- **Проверено на Windows 27.12.2026.** `npm run test:hosting-security` — 2/2, Firestore egress 0; unit — 80/80, матчер Superstatic проверяется с путями posix и win32; curl к Hosting-эмулятору с production-сборкой — заголовки верны для всех перечисленных URL. Staging и Production не проверялись.
-- **Остаточный риск 1.** Отсутствующий файл в `/assets/**` по-прежнему возвращает HTML с HTTP 200 и годовым immutable-кешем через SPA fallback. Поведение намеренно не менялось.
-- **Остаточный риск 2.** Неизвестные URL (например, `/courses`) получают HTML через fallback с кешем Hosting по умолчанию, до часа. Действующих маршрутов среди них нет: клиент перенаправляет на `/`.
-- **Остаточный риск 3.** HTML, закешированный до выпуска исправления, может использоваться ещё до часа.
+- **Локальные проверки (Windows).** Обязательные unit-тесты 80/80, остальные тесты, читающие `firebase.json`, 221/221, `npm run test:hosting-security` 2/2, Firestore egress 0, `tsc` PASS. Регрессионный unit-тест прогоняет матчер Superstatic с путями posix и win32 и на прежней конфигурации падает. Замечание независимого ревью (`staticMedia.test.tsx` искал правило по `source`) устранено. CI на `89c823cc` — [PASS](https://github.com/Frik580/SkiAcademy_DB/actions/runs/52124288660).
 
-Не включать изменение в релиз отмены курса без решения владельца.
+| Приёмка 27.12.2026 | Staging | Production |
+| --- | --- | --- |
+| `build-info.json` | `89c823cc`, `dirty=false`, сборка `14:41:31.714Z` | `89c823cc`, `dirty=false`, сборка `14:56:39.221Z`, одинаково на `ski-school-8f3ca.web.app`, `carveacademy.web.app` и `carve.academy` |
+| `deploy:verify`, только Hosting | MATCH | MATCH на обоих сайтах, `Production Hosting Sync: PASS` |
+| Семь HTML-маршрутов и `/build-info.json` | 200, `no-cache, no-store, must-revalidate` | то же на всех трёх адресах |
+| `/assets/media/about-dd5122440b-640.webp` | 200, `public, max-age=31536000, immutable` | то же на всех трёх адресах |
+| Заголовки безопасности | сохранены | сохранены |
+
+- **Кто проверял Production.** Владелец через curl в 20:05 по Алматы (`15:05Z`), затем повторно read-only в `15:06Z` на всех трёх адресах.
+- **Область выпуска Production — только Hosting.** Журнал `20261227T145354Z-89c823cc`: старт `14:54:58Z`, итог `DEPLOYED_AND_VERIFIED` в `15:04:17Z`, наблюдение 5 минут PASS, новых ошибок 0. Hosting versions: `ski-school-8f3ca` `9b2e46073c1beaa9` → `a5de7753cffe4c81`, `carveacademy` `fef66fc656e0e8c6` → `32be14c354608b56`. До выпуска оба сайта были на `65990627`. Functions, Rules, индексы, Scheduler и IAM не менялись.
+- **Первая попытка** (`20261227T144852Z-89c823cc`) остановлена до выпуска: проверка CI «Functions emulator suite» ещё выполнялась и завершилась успешно в `14:49:53Z`. Ничего не выпускалось.
+
+Остаточные риски не устранялись, изменения — только по отдельному согласованию:
+
+- Отсутствующий файл в `/assets/**` по-прежнему возвращает HTML с HTTP 200 и годовым immutable-кешем через SPA fallback. Подтверждено на Production.
+- Неизвестные URL (например, `/courses`) получают HTML с `max-age=3600`, как раньше. Действующих маршрутов среди них нет: клиент перенаправляет на `/`.
+- HTML, закешированный до выпуска, может использоваться до истечения прежнего срока, то есть до часа.
+- Уже открытые вкладки не обновляются автоматически.
 
 ### Post-deployment verification · PASS
 
@@ -822,7 +836,7 @@ DEF-07G-01 — CLOSED. DEF-07G-02 — CLOSED. Новых обязательны�
 | OBS-07G-04 | OPEN | Единичный HTTP 503 при загрузке страницы, причина не установлена |
 | OBS-07G-05 | P3 | `MaxListenersExceededWarning` в `optimizeimage-00054-seb` |
 | OBS-07G-06 | P3 UI | Метка роли «Инструктор по сноуборду» до загрузки профиля |
-| OBS-07G-07 | P3 config — исправление готово, не выпущено | Запрет кеширования HTML для всех действующих SPA-маршрутов проверен на Hosting-эмуляторе (Windows). Нужны выпуск Hosting и приёмка на Staging и Production. SPA fallback для отсутствующих `/assets/**` не изменён |
+| OBS-07G-07 | **DONE / PRODUCTION_VERIFIED** 27.12.2026 | HTML действующих SPA-маршрутов больше не кешируется, `89c823cc` на Staging и Production. Детали и остаточные риски — в E12 |
 | OBS-07G-08 | P3 fixture/UI | «Лыжи • undefinedЛ» в карточке synthetic Instructor без стажа |
 | — | Product gap | Self-service link guest Booking/Enrollment есть на сервере, клиентский UI его не вызывает |
 

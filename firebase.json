@@ -59,7 +59,7 @@
                                ],
                     "headers":  [
                                     {
-                                        "source":  "/index.html",
+                                        "regex": "^[\\\\/](index\\.html|(admin|instructor|email-verified)[\\\\/]?|cabinet([\\\\/].*)?)?$",
                                         "headers":  [
                                                         {
                                                             "key":  "Cache-Control",
@@ -68,7 +68,7 @@
                                                     ]
                                     },
                                     {
-                                        "source":  "/build-info.json",
+                                        "regex": "^[\\\\/]build-info\\.json$",
                                         "headers":  [
                                                         {
                                                             "key":  "Cache-Control",
@@ -77,7 +77,7 @@
                                                     ]
                                     },
                                     {
-                                        "source":  "/assets/**",
+                                        "regex": "^[\\\\/]assets[\\\\/].*$",
                                         "headers":  [
                                                         {
                                                             "key":  "Cache-Control",

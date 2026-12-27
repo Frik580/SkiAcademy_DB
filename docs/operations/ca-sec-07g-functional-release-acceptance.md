@@ -602,7 +602,19 @@ Scope перед запуском перепроверен: `hosting:staging` = 
 - Entry `index-BLZV8aRV.js` и `index-OjSdtGDp.css`: HTTP 200, `text/javascript` / `text/css`. `/cabinet` HTTP 200 `text/html`.
 - Браузер под сохранённой сессией `staging-instructor` на новой сборке: авторизация сохранена, workspace показывает «Лыжный инструктор», 1 завершено, «Посещаемость: Присутствует», Revenue 1 ₸. 33 assets HTTP 200 без MIME и console errors.
 
-**OBS-07G-07 · P3, существующая конфигурация.** `no-cache` в `firebase.json` применяется только к `/index.html`. Для `/` и SPA-маршрутов (`/instructor`, `/admin`) Hosting отдаёт `Cache-Control: max-age=3600`. Открытая до deployment вкладка продолжила работу на прежнем `index-DlxBUhus.js` из кеша браузера. Этот URL на новой версии отдаёт `text/html` через SPA rewrite. Клиент с HTML старше deployment до часа может получить ошибку загрузки lazy chunk, пока не перезагрузит страницу. Конфигурация заголовков в релизе не менялась, исправление не выполнялось.
+**OBS-07G-07 · P3, существующая конфигурация.** `no-cache` в `firebase.json` применяется только к `/index.html`. Для `/` и SPA-маршрутов (`/instructor`, `/admin`) Hosting отдаёт `Cache-Control: max-age=3600`. Открытая до deployment вкладка продолжила работу на прежнем `index-DlxBUhus.js` из кеша браузера. Этот URL на новой версии отдаёт `text/html` через SPA rewrite. Клиент с HTML старше deployment до часа может получить ошибку загрузки lazy chunk, пока не перезагрузит страницу. Конфигурация заголовков в том релизе не менялась.
+
+**27.12.2026 — исправление готово к коммиту, не выпущено.**
+
+- **Правила.** `no-cache, no-store, must-revalidate` получают `/`, `/index.html`, `/cabinet`, `/cabinet/**`, `/admin`, `/instructor`, `/email-verified` — все production-маршруты `AppRoutes.tsx`. Годовой immutable-кеш `/assets/**`, запрет для `/build-info.json`, `/api/img`, заголовки безопасности, `/__/*` и rewrites не изменены.
+- **Почему `regex`, а не `source`.** Superstatic (Hosting-эмулятор) пропускает URL и `source` через `glob-slash`, то есть через `path.normalize`. На Windows оба получают обратные слэши, в glob это экранирование, и правило с `source` молча не совпадает. Поэтому на Windows не действовали `/index.html`, `/build-info.json` и `/assets/**`; на Linux и в реальном Hosting `source` работает. Все правила `Cache-Control` переведены на `regex` с `[\\/]`, как уже сделано для заголовков безопасности. Новые правила headers в `firebase.json` писать так же.
+- **Порядок.** По [документации Firebase](https://firebase.google.com/docs/hosting/full-config) headers сопоставляются с исходным URL до rewrites. Правила `Cache-Control` не пересекаются, поэтому порядок между ними не важен.
+- **Проверено на Windows 27.12.2026.** `npm run test:hosting-security` — 2/2, Firestore egress 0; unit — 80/80, матчер Superstatic проверяется с путями posix и win32; curl к Hosting-эмулятору с production-сборкой — заголовки верны для всех перечисленных URL. Staging и Production не проверялись.
+- **Остаточный риск 1.** Отсутствующий файл в `/assets/**` по-прежнему возвращает HTML с HTTP 200 и годовым immutable-кешем через SPA fallback. Поведение намеренно не менялось.
+- **Остаточный риск 2.** Неизвестные URL (например, `/courses`) получают HTML через fallback с кешем Hosting по умолчанию, до часа. Действующих маршрутов среди них нет: клиент перенаправляет на `/`.
+- **Остаточный риск 3.** HTML, закешированный до выпуска исправления, может использоваться ещё до часа.
+
+Не включать изменение в релиз отмены курса без решения владельца.
 
 ### Post-deployment verification · PASS
 
@@ -810,7 +822,7 @@ DEF-07G-01 — CLOSED. DEF-07G-02 — CLOSED. Новых обязательны�
 | OBS-07G-04 | OPEN | Единичный HTTP 503 при загрузке страницы, причина не установлена |
 | OBS-07G-05 | P3 | `MaxListenersExceededWarning` в `optimizeimage-00054-seb` |
 | OBS-07G-06 | P3 UI | Метка роли «Инструктор по сноуборду» до загрузки профиля |
-| OBS-07G-07 | P3 config | SPA-маршруты кешируются `max-age=3600`, stale clients до перезагрузки запрашивают удалённые chunks |
+| OBS-07G-07 | P3 config — исправление готово, не выпущено | Запрет кеширования HTML для всех действующих SPA-маршрутов проверен на Hosting-эмуляторе (Windows). Нужны выпуск Hosting и приёмка на Staging и Production. SPA fallback для отсутствующих `/assets/**` не изменён |
 | OBS-07G-08 | P3 fixture/UI | «Лыжи • undefinedЛ» в карточке synthetic Instructor без стажа |
 | — | Product gap | Self-service link guest Booking/Enrollment есть на сервере, клиентский UI его не вызывает |
 

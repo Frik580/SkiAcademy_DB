@@ -20,10 +20,14 @@ describe('staticStill', () => {
       }
     }
     const { hosting } = JSON.parse(readFileSync('firebase.json', 'utf8'));
-    expect(
-      hosting.headers.find((rule: { source?: string }) => rule.source === '/assets/**').headers[0]
-        .value
-    ).toContain('immutable');
+    const mediaUrl = staticStill(CARVE + Object.keys(manifest)[0])!.src;
+    const cacheRules = hosting.headers.filter(
+      (rule: { regex: string; headers: Array<{ key: string }> }) =>
+        new RegExp(rule.regex, 'u').test(mediaUrl) &&
+        rule.headers.some(({ key }) => key === 'Cache-Control')
+    );
+    expect(cacheRules).toHaveLength(1);
+    expect(cacheRules[0].headers[0].value).toContain('immutable');
   });
 
   it('has the compressed copy of the hero video, smaller than its source', () => {

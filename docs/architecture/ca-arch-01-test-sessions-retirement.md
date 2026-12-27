@@ -1,6 +1,6 @@
 # CA-ARCH-01 — Вывод Test Sessions из эксплуатации
 
-Статус: **план утверждён владельцем 25.12.2026**. A0 выполнен, A1 и A2 [выпущены в Production 26.12.2026, `db626525`](../operations/ca-arch-01-a1-a2-release.md#7-итоги-production-26122026). A3 — **DONE 26.12.2026**: TEST-данные Production удалены, LIVE-данные не пострадали. A4 — **DONE 26.12.2026**: две функции удалены на Staging и в Production, осталось 67. A5 — **DONE на Staging 26.12.2026**, `ecb968f4` ([итоги](../operations/ca-arch-01-a5-release.md#итоги-staging-26122026)); в Production — **DONE 26.12.2026**, `b0619a7e` и `c6709fc4` ([итоги](../operations/ca-arch-01-a5-release.md#итоги-production-26122026)). A6 — **DONE 27.12.2026** на Staging, `a78658ae`, и в Production, `702efb25` ([итоги](../operations/ca-arch-01-a6-release.md#итоги-production-27122026)). A7 не начат. Разделы 2, 3 и 6 описывают состояние до A1, состояние после A5 — в [разделе A5](#a5-упрощение).
+Статус: **DONE / PRODUCTION_VERIFIED, 27.12.2026**. План утверждён владельцем 25.12.2026. A0 выполнен, A1 и A2 [выпущены в Production 26.12.2026, `db626525`](../operations/ca-arch-01-a1-a2-release.md#7-итоги-production-26122026). A3 — **DONE 26.12.2026**: TEST-данные Production удалены, LIVE-данные не пострадали. A4 — **DONE 26.12.2026**: две функции удалены на Staging и в Production, осталось 67. A5 — **DONE на Staging 26.12.2026**, `ecb968f4` ([итоги](../operations/ca-arch-01-a5-release.md#итоги-staging-26122026)); в Production — **DONE 26.12.2026**, `b0619a7e` и `c6709fc4` ([итоги](../operations/ca-arch-01-a5-release.md#итоги-production-26122026)). A6 — **DONE 27.12.2026** на Staging, `a78658ae`, и в Production, `702efb25` ([итоги](../operations/ca-arch-01-a6-release.md#итоги-production-27122026)). A7 — **DONE 27.12.2026** ([итоги и цифры](../operations/ca-arch-01-a7-acceptance.md)). Разделы 2, 3 и 6 описывают состояние до A1, состояние после A5 — в [разделе A5](#a5-упрощение).
 
 База: `fe794522`, 25.12.2026. Данные прочитаны в тот же день в `ski-school-8f3ca` (Production) и `ski-school-staging` (Staging) запросами, которые только читают.
 
@@ -399,6 +399,8 @@ SHA-256 манифеста: `f0ae519f09b0f7d0a71aafb0650b7f86a9c323fa0d0142c46dd
 ### A7. Приёмка
 
 Полная регрессия LIVE на Staging: запись, курс, оплата, посещаемость, чат, уведомления, гость, администратор. Затем проверка Production только чтением, повторная инвентаризация, закрытие документов. После этого можно начинать CA-PERF-05.
+
+[Результаты, итоги в цифрах и список намеренно оставленных проверок TEST](../operations/ca-arch-01-a7-acceptance.md).
 
 ### Server impact
 

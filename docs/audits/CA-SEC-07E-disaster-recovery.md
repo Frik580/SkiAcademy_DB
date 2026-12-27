@@ -415,6 +415,71 @@ Staging PITR в целевой конфигурации выключен. Чте
 | Rules / Configuration | В репозитории есть Firestore/Storage Rules, индексы и `firebase.json`. IAM project policy, TTL и индексы видны | Отдельно сохранить развернутые Rules, индексы и overrides, TTL, IAM, approved domains, App Check и Hosting metadata. Локальные файлы сами по себе не удостоверяют активный cloud release | Без новых ресурсов в Phase A. Хранение небольших манифестов по выбранному тарифу |
 | Secret Manager | В каждом проекте видны 1 secret resource, 1 ENABLED version и 1 привязка `secretAccessor` на ресурсе | Сохранить ссылки на версии и конфигурацию доступа. При утрате версии восстановить у владельца исходного секрета по отдельному разрешению. Содержимое не считывалось | Публичный тариф активной версии — `$0.06` за версию на локацию, плюс операции, до учёта бесплатного лимита. Существующие версии учтены в текущей нагрузке. [Secret Manager pricing](https://cloud.google.com/secret-manager/pricing) |
 
+## ОБЯЗАТЕЛЬНАЯ ПРОВЕРКА СТАРЫХ TEST-ДАННЫХ ПОСЛЕ ВОССТАНОВЛЕНИЯ
+
+Добавлено 27.12.2026, CA-ARCH-01 A6. Копии Production, снятые до 26.12.2026, содержат TEST-данные, удалённые на этапе A3. **Восстановленную базу или Storage нельзя открывать пользователям, пока эта проверка не пройдена** и результат не записан в отчёт о восстановлении. Проверка нужна и при восстановлении только Firestore, только Storage или только Auth.
+
+**Почему одних Rules мало**
+
+| Что вернулось                                                  | Закрыто Rules и сервером | Что делать                                                                |
+| -------------------------------------------------------------- | ------------------------ | ------------------------------------------------------------------------- |
+| Аккаунт или документ с `dataScope: test` или `testSessionId`   | да                       | найти и удалить                                                           |
+| Аккаунт из `test_actors`, но его `users/{uid}` LIVE или без `dataScope` | **нет**                  | не открывать доступ, отключить вход, разобрать вручную                    |
+| Запись `test_actors` есть, а `users/{uid}` нет                 | **нет**: можно создать LIVE-профиль | отключить или удалить аккаунт Auth                                        |
+| Фото TEST-участника в `participant-avatars/`                   | **нет**: папка открыта для чтения по точному пути | удалить файл                                                              |
+| 13 индексов с `testSessionId`                                  | не влияют на доступ      | копия возвращает и индексы; удалить по [документу A6](../operations/ca-arch-01-a6-release.md#3-индексы) |
+
+**Известные объекты A3.** Два UID и три пути к фото записаны в манифесте A3: `.firebase/ca-arch-01-a3/manifest.json` в рабочей папке владельца. В Git его нет намеренно: репозиторий публичный, а фото открываются по точному пути. Сохраните копию манифеста в закрытом месте. Без него после восстановления одного только Storage эти фото не найти.
+
+### Порядок
+
+1. Убедиться, что действуют Rules A6 и Functions не старше A5. Более старая версия Functions при пустом реестре примет TEST-аккаунт за LIVE.
+2. Из корня репозитория, в PowerShell 7, указать проект, базу и bucket и выполнить команду целиком. Она только читает: считает документы, проверяет реестр, аккаунты и файлы. Содержимое документов и токен не выводит, но печатает UID и ID участников: вывод не публиковать.
+
+   ```powershell
+   $project = 'ski-school-staging'; $database = '(default)'; $bucket = "$project.firebasestorage.app"
+   $h = @{ Authorization = "Bearer $(gcloud auth print-access-token)"; 'x-goog-user-project' = $project }
+   $docs = "https://firestore.googleapis.com/v1/projects/$project/databases/$database/documents"
+   $manifest = Get-Content '.firebase/ca-arch-01-a3/manifest.json' -Raw -ErrorAction Stop
+   $knownUids = @([regex]::Matches($manifest, 'test_actors/([\w-]+)"') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+   $knownPhotos = @([regex]::Matches($manifest, 'participant-avatars/([\w-]+)/avatar\.jpg') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+   if ($knownUids.Count -ne 2 -or $knownPhotos.Count -ne 3) { throw 'Манифест A3 не тот: нужны 2 аккаунта и 3 фото' }
+   function Send-Json($url, $body) { Invoke-RestMethod $url -Method Post -Headers $h -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 12) -MaximumRetryCount 3 -RetryIntervalSec 2 -ErrorAction Stop }
+   function Get-State($url) { try { $null = Invoke-RestMethod $url -Headers $h -MaximumRetryCount 0 -ErrorAction Stop; 'ЕСТЬ' } catch { if ([int]$_.Exception.Response.StatusCode -eq 404) { 'нет' } else { throw } } }
+   function Find-Ids($collection, $field, $op, $value) {
+     $query = @{ from = @(@{ collectionId = $collection }); select = @{ fields = @(@{ fieldPath = '__name__' }) } }
+     if ($field) { $query.where = @{ fieldFilter = @{ field = @{ fieldPath = $field }; op = $op; value = @{ stringValue = $value } } } }
+     @((Send-Json "${docs}:runQuery" @{ structuredQuery = $query }) | ForEach-Object { $_ } | Where-Object document | ForEach-Object { ($_.document.name -split '/')[-1] })
+   }
+   $collections = @(); $page = ''
+   do { $r = Send-Json "${docs}:listCollectionIds" @{ pageSize = 300; pageToken = $page }; $collections += $r.collectionIds; $page = $r.nextPageToken } while ($page)
+   "Коллекций проверено: $($collections.Count)"
+   foreach ($c in $collections) { $ids = @(Find-Ids $c 'dataScope' 'EQUAL' 'test') + @(Find-Ids $c 'testSessionId' 'GREATER_THAN_OR_EQUAL' '') | Sort-Object -Unique; if ($ids) { "TEST-документы: $c = $($ids.Count)" } }
+   foreach ($c in 'test_actors', 'test_actor_assignments', 'test_sessions', 'test_session_manifests') { "Реестр ${c}: $(@(Find-Ids $c).Count)" }
+   foreach ($uid in @($knownUids) + @(Find-Ids 'test_actors') | Sort-Object -Unique) {
+     $auth = (Send-Json "https://identitytoolkit.googleapis.com/v1/projects/$project/accounts:lookup" @{ localId = @($uid) }).users
+     "Аккаунт ${uid}: users — $(Get-State "$docs/users/$uid"), Auth — $(if ($auth) { 'ЕСТЬ' } else { 'нет' })"
+   }
+   foreach ($id in @($knownPhotos) + @(Find-Ids 'participants' 'dataScope' 'EQUAL' 'test') | Sort-Object -Unique) { "Фото ${id}: $(Get-State "https://storage.googleapis.com/storage/v1/b/$bucket/o/$([uri]::EscapeDataString("participant-avatars/$id/avatar.jpg"))")" }
+   foreach ($p in 'test-sessions/', 'test-actors/') { "Файлов в ${p}: $(@((Invoke-RestMethod "https://storage.googleapis.com/storage/v1/b/$bucket/o?maxResults=1000&prefix=$p" -Headers $h).items).Where({ $_ }).Count)" }
+   ```
+
+3. Сравнить с допустимым результатом:
+
+   | Строка                                       | Допустимо                                                                     |
+   | -------------------------------------------- | ----------------------------------------------------------------------------- |
+   | TEST-документы                               | нет строк; в Production — только `admin_maintenance_events = 2`, это история  |
+   | Реестр                                       | везде 0                                                                       |
+   | Аккаунты                                     | `users` — нет, Auth — нет                                                     |
+   | Фото                                         | везде «нет»                                                                   |
+   | Файлы `test-sessions/`, `test-actors/`       | 0                                                                             |
+
+4. При любом другом результате восстановление не принимать. Сначала отключить найденные аккаунты в Firebase Auth. Затем составить список на удаление и получить отдельное разрешение владельца. Удалять вместе с вложенными записями (`wallet`, `days`) и связями без отметки TEST: `participant_management`, `participant_management_active_owner`, `instructor_relationships`, `participant_blocks`. Как это делалось на A3 — [CA-ARCH-01](../architecture/ca-arch-01-test-sessions-retirement.md), инструмент — `git show 58f27495:scripts/caArch01TestDataCleanup.cjs`. Его ожидаемые количества рассчитаны на состояние 26.12.2026, поэтому без новой инвентаризации запускать его нельзя.
+5. После удаления фото проверить, что прямая ссылка на файл отвечает 404. Удалённый файл остаётся в soft delete 7 дней и по ссылке не открывается.
+6. Повторить шаг 2 и приложить вывод к отчёту о восстановлении.
+
+**Ограничение.** Команда ищет отметку TEST в корневых коллекциях. Вложенные записи без TEST-родителя она не найдёт.
+
 ## MONITORING PLAN
 
 В обоих проектах Cloud Monitoring доступен. Списки alert policies и notification channels пусты. Billing notifications через бюджеты не проверены из-за HTTP 403 Billing Budgets API. На первом этапе владелец ежедневно сверяет READY snapshot, UID, `snapshotTime`, `expireTime`, ежедневное расписание и retention. Допустимый начальный порог предупреждения — 36 часов с последнего пригодного snapshot, затем скорректировать по фактической регулярности. Отдельно проверяет изменение PITR и delete protection по Admin Activity. Ошибки расписания искать в доступных Operations/Logging и сигнале по возрасту READY backup. Gauge backup storage показывает объём и не устанавливает свежесть. Для расходов проверять существующий Billing workspace по Firestore PITR/Backup/Restore SKU. Подключение уведомлений или автоматических проверок требует отдельного согласования. [Firestore Audit Logs](https://docs.cloud.google.com/firestore/native/docs/audit-logging) · [Метрики Google Cloud](https://cloud.google.com/monitoring/api/metrics_gcp_d_h)

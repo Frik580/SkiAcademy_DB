@@ -5,23 +5,11 @@ import { z } from 'zod';
 import { isLiveCanonicalRecord, normalizeFirestoreDocument } from '@ski-academy/shared-domain';
 import { scopedReadCursor } from './scopedReadCursor';
 import { requireActiveAccount } from './activeAccount';
+import { PRIVATE_CLIENT_COLLECTIONS, PUBLIC_CLIENT_COLLECTIONS } from './clientCollections';
 import { requireLiveAccountRecord } from '../canonical/scope/liveAccount';
 import { rejectRequestedTestSession } from '../canonical/scope/retiredTestSessions';
 
-export const PUBLIC_CLIENT_COLLECTIONS = [
-  'instructors',
-  'courses',
-  'course_catalog_content',
-  'availability_slots',
-  'availability_hour_locks',
-] as const;
-export const PRIVATE_CLIENT_COLLECTIONS = [
-  'users',
-  'bookings',
-  'notifications',
-  'activity_logs',
-  'wallet_ledger',
-] as const;
+export { PRIVATE_CLIENT_COLLECTIONS, PUBLIC_CLIENT_COLLECTIONS };
 const collections = [...PUBLIC_CLIENT_COLLECTIONS, ...PRIVATE_CLIENT_COLLECTIONS] as const;
 const fields = ['userId', 'instructorId', 'status', 'timestamp', 'date', '__name__'] as const;
 const Input = z

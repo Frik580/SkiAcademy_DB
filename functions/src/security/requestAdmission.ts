@@ -8,10 +8,12 @@ export async function admitRequest(
   firestore: Firestore,
   key: string,
   limit: number,
-  now = Date.now()
+  now = Date.now(),
+  onAttempt?: () => void
 ): Promise<void> {
   const ref = firestore.doc(`security_request_limits/${key}`);
   const allowed = await firestore.runTransaction(async (tx) => {
+    onAttempt?.();
     const snap = await tx.get(ref);
     const data = snap.data();
     const sameWindow = typeof data?.resetAt === 'number' && data.resetAt > now;

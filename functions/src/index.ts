@@ -7,6 +7,8 @@ import {
   type CallableOptions,
   type CallableRequest,
 } from 'firebase-functions/v2/https';
+import { traceCallable } from './observability/callableTrace';
+import { markModulesLoaded } from './observability/moduleStartup';
 import { admitRequest, requestPrincipalKey } from './security/requestAdmission';
 import { createClaimGuestProfileHandler } from './security/claimGuestProfile';
 import { createRevokeOwnAdministratorSessionsHandler } from './security/administratorSession';
@@ -119,22 +121,30 @@ function onCall<T = CallableRequest['data'], R = unknown>(
   handler: (request: CallableRequest<T>) => Promise<R>
 ) {
   const { guestAttempts, ...firebaseOptions } = options;
-  return firebaseOnCall(firebaseOptions, async (request: CallableRequest<T>) => {
-    refuseRequestedTestSession(endpoint, request);
-    const secret = guestActionTokenSecret.value();
-    const principal = requestPrincipalKey(request, secret);
-    await admitRequest(
-      getAdminFirestore(),
-      `callable_${endpoint}_${principal}`,
-      request.auth ? 120 : 300
-    );
-    if (guestAttempts) {
-      // Guest actors cannot escape their network limit by rotating Auth accounts.
-      const network = requestPrincipalKey({ ...request, auth: undefined }, secret);
-      await admitRequest(getAdminFirestore(), `guest_attempt_${network}`, 30);
-    }
-    return handler(request);
-  });
+  return firebaseOnCall(firebaseOptions, (request: CallableRequest<T>) =>
+    traceCallable(endpoint, request.data, async (trace) => {
+      refuseRequestedTestSession(endpoint, request);
+      const secret = guestActionTokenSecret.value();
+      const principal = requestPrincipalKey(request, secret);
+      await trace.admission((onAttempt) =>
+        admitRequest(
+          getAdminFirestore(),
+          `callable_${endpoint}_${principal}`,
+          request.auth ? 120 : 300,
+          undefined,
+          onAttempt
+        )
+      );
+      if (guestAttempts) {
+        // Guest actors cannot escape their network limit by rotating Auth accounts.
+        const network = requestPrincipalKey({ ...request, auth: undefined }, secret);
+        await trace.admission((onAttempt) =>
+          admitRequest(getAdminFirestore(), `guest_attempt_${network}`, 30, undefined, onAttempt)
+        );
+      }
+      return trace.handler(() => handler(request));
+    })
+  );
 }
 
 const GUEST_SECRET_CALLABLE_OPTIONS = {
@@ -751,3 +761,5 @@ export const syncCourseEnrollmentOutcomeWork = onDocumentWritten(
     console.log('CourseEnrollment outcome work synchronized.', { outcome });
   }
 );
+
+markModulesLoaded();

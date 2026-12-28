@@ -38,6 +38,8 @@ import { type ReadModelRequestContext } from './readModelRequestContext';
 import { parseIfLive } from './readModelScope';
 
 const MANAGED_PARTICIPANTS_LIMIT = 50;
+/** Participants whose Bookings are searched for access evidence at the same time. */
+const PROGRESS_EVIDENCE_BATCH_SIZE = 10;
 
 function toReadModel(
   participantId: ParticipantId,
@@ -169,72 +171,89 @@ async function assertManagedAccess(
   }
 }
 
+/**
+ * Which of the given Participants the instructor may see. Access records are read
+ * in one batch, each Participant is still decided on its own records only.
+ */
+async function loadInstructorProgressAccess(
+  firestore: Firestore,
+  instructorId: InstructorId,
+  participants: readonly Participant[],
+  at: ReturnType<typeof timestampFromDate>
+): Promise<ReadonlySet<ParticipantId>> {
+  const allowed = new Set<ParticipantId>();
+  if (participants.length === 0) return allowed;
+  const candidates = participants.map((participant) => {
+    const pair = { participantId: participant.participantId, instructorId };
+    return {
+      participant,
+      relationship: firestore.doc(
+        instructorRelationshipPath(instructorRelationshipIdFromPair(pair))
+      ),
+      blocks: (['participant_manager', 'instructor'] as const).map((createdByKind) =>
+        firestore.doc(
+          participantBlockPath(participantBlockIdFromDirection({ ...pair, createdByKind }))
+        )
+      ),
+      management:
+        participant.management.kind === 'managed'
+          ? firestore
+              .collection('participant_management')
+              .doc(participant.management.participantManagementId)
+          : undefined,
+    };
+  });
+  const refs = candidates.flatMap(({ relationship, blocks, management }) => [
+    relationship,
+    ...blocks,
+    ...(management ? [management] : []),
+  ]);
+  const snapshots = await firestore.getAll(...refs);
+  const dataByRef = new Map(refs.map((ref, index) => [ref, snapshots[index]?.data()]));
+
+  const decide = async (candidate: (typeof candidates)[number]): Promise<boolean> => {
+    const { participant, relationship, blocks, management } = candidate;
+    const topology = buildParticipantAccessTopology({
+      participant,
+      management: management
+        ? parseIfLive(dataByRef.get(management), parseParticipantManagement)
+        : undefined,
+      instructorRelationship: parseIfLive(dataByRef.get(relationship), parseInstructorRelationship),
+      additionalBlocks: blocks
+        .map((ref) => parseIfLive(dataByRef.get(ref), parseParticipantBlock))
+        .filter((block): block is ParticipantBlock => block !== undefined),
+    });
+    const request = { instructorId, participantId: participant.participantId, at };
+    const byRelationship = evaluateInstructorParticipantAccess(topology, {
+      ...request,
+      bookingScopedEvidence: [],
+    });
+    if (byRelationship.allowed) return true;
+    const bookingScopedEvidence = await loadInstructorProgressReadBookingScopedEvidence(
+      firestore,
+      request
+    );
+    return evaluateInstructorParticipantAccess(topology, { ...request, bookingScopedEvidence })
+      .allowed;
+  };
+  for (let offset = 0; offset < candidates.length; offset += PROGRESS_EVIDENCE_BATCH_SIZE) {
+    const batch = candidates.slice(offset, offset + PROGRESS_EVIDENCE_BATCH_SIZE);
+    const decisions = await Promise.all(batch.map(decide));
+    batch.forEach(({ participant }, index) => {
+      if (decisions[index]) allowed.add(participant.participantId);
+    });
+  }
+  return allowed;
+}
+
 export async function instructorHasProgressAccess(
   firestore: Firestore,
   instructorId: InstructorId,
   participant: Participant,
   at: ReturnType<typeof timestampFromDate>
 ): Promise<boolean> {
-  const relationshipId = instructorRelationshipIdFromPair({
-    participantId: participant.participantId,
-    instructorId,
-  });
-  const relationshipSnap = await firestore.doc(instructorRelationshipPath(relationshipId)).get();
-  const instructorRelationship = parseIfLive(relationshipSnap.data(), parseInstructorRelationship);
-  const managerBlockId = participantBlockIdFromDirection({
-    participantId: participant.participantId,
-    instructorId,
-    createdByKind: 'participant_manager',
-  });
-  const instructorBlockId = participantBlockIdFromDirection({
-    participantId: participant.participantId,
-    instructorId,
-    createdByKind: 'instructor',
-  });
-  const [managerBlockSnap, instructorBlockSnap] = await Promise.all([
-    firestore.doc(participantBlockPath(managerBlockId)).get(),
-    firestore.doc(participantBlockPath(instructorBlockId)).get(),
-  ]);
-  const participantBlocks = [
-    parseIfLive(managerBlockSnap.data(), parseParticipantBlock),
-    parseIfLive(instructorBlockSnap.data(), parseParticipantBlock),
-  ].filter((block): block is ParticipantBlock => block !== undefined);
-
-  let management;
-  if (participant.management.kind === 'managed') {
-    const snapshot = await firestore
-      .collection('participant_management')
-      .doc(participant.management.participantManagementId)
-      .get();
-    management = parseIfLive(snapshot.data(), parseParticipantManagement);
-  }
-
-  const topology = buildParticipantAccessTopology({
-    participant,
-    management,
-    instructorRelationship,
-    additionalBlocks: participantBlocks,
-  });
-  const relationshipAccess = evaluateInstructorParticipantAccess(topology, {
-    instructorId,
-    participantId: participant.participantId,
-    at,
-    bookingScopedEvidence: [],
-  });
-  if (relationshipAccess.allowed) return true;
-
-  const bookingScopedEvidence = await loadInstructorProgressReadBookingScopedEvidence(firestore, {
-    instructorId,
-    participantId: participant.participantId,
-    at,
-  });
-  const access = evaluateInstructorParticipantAccess(topology, {
-    instructorId,
-    participantId: participant.participantId,
-    at,
-    bookingScopedEvidence,
-  });
-  return access.allowed;
+  const allowed = await loadInstructorProgressAccess(firestore, instructorId, [participant], at);
+  return allowed.has(participant.participantId);
 }
 
 export class ParticipantProgressReadDeniedError extends Error {
@@ -342,14 +361,14 @@ export async function queryParticipantProgressReadModels(
     )
   );
   const at = timestampFromDate(options.now?.() ?? new Date());
-  const authorized: ParticipantId[] = [];
-  for (let index = 0; index < uniqueRequested.length; index += 1) {
-    const participant = parseIfLive(participantSnaps[index]?.data(), parseParticipant);
-    if (!participant || participant.lifecycle.status !== 'active') continue;
-    if (await instructorHasProgressAccess(firestore, instructorId, participant, at)) {
-      authorized.push(participant.participantId);
-    }
-  }
+  const participants = participantSnaps.flatMap((snapshot) => {
+    const participant = parseIfLive(snapshot.data(), parseParticipant);
+    return participant?.lifecycle.status === 'active' ? [participant] : [];
+  });
+  const allowed = await loadInstructorProgressAccess(firestore, instructorId, participants, at);
+  const authorized = participants
+    .map((participant) => participant.participantId)
+    .filter((participantId) => allowed.has(participantId));
   if (authorized.length === 0) {
     throw new ParticipantProgressReadDeniedError();
   }

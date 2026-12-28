@@ -47,7 +47,7 @@ export function createQueryBookingChangeRequestReadModelsHandler(firestore: Fire
       const administratorActor = isAdminScope
         ? await resolveCallableAdministratorActor(firestore, request.auth.uid, readContext)
         : undefined;
-      await requireLiveAccount(firestore, parsedAccountId.data);
+      await requireLiveAccount(firestore, parsedAccountId.data, readContext);
       if (administratorActor) {
         requireAdministratorAccountSessionPolicy(
           (await readContext.account(administratorActor.accountId)).data(), request.auth?.token

@@ -146,6 +146,8 @@ function createRosterPaginationFirestore(courseCount: number): Firestore {
         return chain;
       },
     }),
+    getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+      Promise.all(refs.map((ref) => ref.get())),
   } as unknown as Firestore;
 }
 
@@ -243,9 +245,9 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
                 rosterIndex = index < 0 ? rosterDocs.length : index + 1;
                 return chain;
               },
-              limit: () => ({
+              limit: (size: number) => ({
                 get: async () => ({
-                  docs: rosterDocs.slice(rosterIndex, rosterIndex + 1),
+                  docs: rosterDocs.slice(rosterIndex, rosterIndex + size),
                 }),
               }),
             };
@@ -437,7 +439,7 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
           };
         }
         if (name === `courses/${activeCourseId}/days`) {
-          return { get: async () => ({ docs: [{ data: () => activeDay.data() }] }) };
+          return { get: async () => ({ docs: [{ id: activeDayId, data: () => activeDay.data() }] }) };
         }
         throw new Error(`Unexpected collection: ${name}`);
       },
@@ -451,13 +453,15 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
               dayIndex = found < 0 ? days.length : found + 1;
               return chain;
             },
-            limit: () => ({
-              get: async () => ({ docs: days.slice(dayIndex, dayIndex + 1) }),
+            limit: (size: number) => ({
+              get: async () => ({ docs: days.slice(dayIndex, dayIndex + size) }),
             }),
           };
           return chain;
         },
       }),
+      getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+        Promise.all(refs.map((ref) => ref.get())),
     } as unknown as Firestore;
 
     const first = await queryInstructorCourseAssignmentReadModels(

@@ -3,10 +3,9 @@ import {
   canonicalPaths,
   normalizeFirestoreDocument,
   readAggregateRevision,
-  type Booking,
   type BookingChangeRequest,
 } from '@ski-academy/shared-domain';
-import type { Firestore } from 'firebase-admin/firestore';
+import type { QueryDocumentSnapshot } from 'firebase-admin/firestore';
 
 export const BOOKING_CHANGE_REQUEST_PLANNING_ESTIMATES = {
   requestBytes: 768,
@@ -47,18 +46,11 @@ export function isOpenBookingChangeRequest(changeRequest: BookingChangeRequest):
   return changeRequest.lifecycle.status === 'open';
 }
 
-export async function loadOpenChangeRequestsForBooking(
-  firestore: Firestore,
-  bookingId: Booking['bookingId']
-): Promise<BookingChangeRequest[]> {
-  const snapshot = await firestore
-    .collection('booking_change_requests')
-    .where('bookingId', '==', bookingId)
-    .limit(10)
-    .get();
-
+export function openChangeRequestsFromDocs(
+  docs: readonly QueryDocumentSnapshot[]
+): BookingChangeRequest[] {
   const requests: BookingChangeRequest[] = [];
-  for (const doc of snapshot.docs) {
+  for (const doc of docs) {
     const parsed = parseBookingChangeRequest(doc.data() as Record<string, unknown>);
     if (parsed && isOpenBookingChangeRequest(parsed)) {
       requests.push(parsed);

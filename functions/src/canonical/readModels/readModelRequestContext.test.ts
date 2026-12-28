@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   AccountIdSchema,
+  BookingIdSchema,
   CourseEnrollmentIdSchema,
   CourseIdSchema,
   InstructorIdSchema,
@@ -9,6 +10,7 @@ import {
   PaymentIdSchema,
 } from '@ski-academy/shared-domain';
 import { createReadModelRequestContext } from './readModelRequestContext';
+import { requireLiveAccount } from '../scope/liveAccount';
 
 const ATTENDANCES_FOR_ENROLLMENTS_CONTRACT_VIOLATION =
   'ReadModelRequestContext.attendancesForEnrollments internal contract violation: enrollmentIds must be non-empty and at most 30';
@@ -61,7 +63,92 @@ function countingFirestore() {
   return { firestore, reads };
 }
 
+function accountFirestore(extra: Record<string, unknown> = {}) {
+  const at = { seconds: 1_767_225_600, nanoseconds: 0 };
+  const profile = {
+    accountId: 'account_shared_read',
+    role: 'user',
+    lifecycle: { status: 'active' },
+    revision: 1,
+    createdAt: at,
+    updatedAt: at,
+    audit: {
+      createdByCommandId: 'command_shared_read',
+      lastChangedByCommandId: 'command_shared_read',
+      correlationId: 'correlation_shared_read',
+    },
+    ...extra,
+  };
+  let reads = 0;
+  const firestore = {
+    collection: () => ({
+      doc: (id: string) => ({
+        get: async () => {
+          reads += 1;
+          return { id, exists: true, data: () => profile };
+        },
+      }),
+    }),
+  } as unknown as Firestore;
+  return { firestore, reads: () => reads };
+}
+
 describe('ReadModelRequestContext', () => {
+  it('uses one Account read for the live check and for the profile', async () => {
+    const accountId = AccountIdSchema.parse('account_shared_read');
+    const { firestore, reads } = accountFirestore();
+    const context = createReadModelRequestContext(firestore);
+    await requireLiveAccount(firestore, accountId, context);
+    expect((await context.account(accountId)).data()).toMatchObject({ accountId });
+    expect(reads()).toBe(1);
+  });
+
+  it('refuses a former TestActor on the shared Account read, whatever was read first', async () => {
+    const accountId = AccountIdSchema.parse('account_shared_read');
+    const { firestore, reads } = accountFirestore({
+      dataScope: 'test',
+      testSessionId: 'test_session_shared_read',
+    });
+    const context = createReadModelRequestContext(firestore);
+    // Every other check sees such an Account as a missing one.
+    expect((await context.account(accountId)).exists).toBe(false);
+    await expect(requireLiveAccount(firestore, accountId, context)).rejects.toMatchObject({
+      code: 'permission-denied',
+    });
+    expect(reads()).toBe(1);
+  });
+
+  it('gives the error of a failed batch to every reader', async () => {
+    const failure = new Error('firestore unavailable');
+    const query = {
+      where: () => query,
+      limit: () => query,
+      get: async () => Promise.reject(failure),
+    };
+    const firestore = {
+      collection: () => ({ ...query, doc: (id: string) => ({ id }) }),
+      getAll: async () => Promise.reject(failure),
+    } as unknown as Firestore;
+    const context = createReadModelRequestContext(firestore);
+    const ids = ['a', 'b'].map((id) => PaymentIdSchema.parse(`payment_failed_${id}`));
+    await expect(context.loadPayments(ids)).rejects.toBe(failure);
+    await expect(context.payment(ids[1]!)).rejects.toBe(failure);
+    const bookingIds = ['a', 'b'].map((id) => BookingIdSchema.parse(`booking_failed_${id}`));
+    await expect(context.loadBookingChangeRequests(bookingIds)).rejects.toBe(failure);
+    await expect(context.loadBookingChangeRequests([bookingIds[0]!])).rejects.toBe(failure);
+  });
+
+  it('loads a list with one getAll and reuses it for single documents', async () => {
+    const { firestore, reads } = countingFirestore();
+    const context = createReadModelRequestContext(firestore);
+    const ids = ['a', 'b', 'c'].map((id) => PaymentIdSchema.parse(`payment_batch_${id}`));
+    await context.payment(ids[0]!);
+    const snapshots = await context.loadPayments([...ids, ids[1]!]);
+    await Promise.all(ids.map((id) => context.payment(id)));
+    expect(snapshots.map((snapshot) => snapshot.id)).toEqual(ids);
+    expect(ids.map((id) => reads.get(`doc:payments/${id}`))).toEqual([1, 1, 1]);
+  });
+
   it('memoizes concurrent semantic document and CourseDays reads by exact id', async () => {
     const { firestore, reads } = countingFirestore();
     const context = createReadModelRequestContext(firestore);

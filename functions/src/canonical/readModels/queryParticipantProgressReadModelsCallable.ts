@@ -37,25 +37,24 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    const accountSnapshot = await firestore.collection('users').doc(accountId).get();
+    const readContext = createReadModelRequestContext(firestore);
+    const accountSnapshot = await readContext.accountRecord(accountId);
     const account = parseAccount(accountSnapshot.data() as Record<string, unknown> | undefined);
     if (!account || account.lifecycle.status !== 'active') {
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
 
     try {
-      const liveContext = createReadModelRequestContext(firestore);
       const administratorActor =
         input.scope === 'admin'
-          ? await resolveCallableAdministratorActor(firestore, request.auth?.uid, liveContext)
+          ? await resolveCallableAdministratorActor(firestore, request.auth?.uid, readContext)
           : undefined;
-      await requireLiveAccount(firestore, accountId);
+      await requireLiveAccount(firestore, accountId, readContext);
       if (administratorActor) {
         requireAdministratorAccountSessionPolicy(
-          (await liveContext.account(administratorActor.accountId)).data(), request.auth?.token
+          (await readContext.account(administratorActor.accountId)).data(), request.auth?.token
         );
       }
-      const readContext = createReadModelRequestContext(firestore);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor') {

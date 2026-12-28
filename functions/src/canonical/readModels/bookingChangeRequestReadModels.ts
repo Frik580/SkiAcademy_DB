@@ -4,6 +4,7 @@ import {
   type AccountId,
   type AdminBookingChangeRequestDetailReadModel,
   type AdminBookingChangeRequestInboxItem,
+  type Booking,
   type BookingChangeRequest,
   type BookingChangeRequestReadModel,
   type InstructorId,
@@ -16,7 +17,7 @@ import {
 import type { Firestore } from 'firebase-admin/firestore';
 import {
   isOpenBookingChangeRequest,
-  loadOpenChangeRequestsForBooking,
+  openChangeRequestsFromDocs,
   parseBookingChangeRequest,
 } from '../bookings/bookingChangeRequestStore';
 import { parseBooking, parseInstructorCatalog } from '../bookings/bookingStore';
@@ -62,6 +63,40 @@ function collaborationItem(
     authorizedActions,
     updatedAt: changeRequest.updatedAt,
   };
+}
+
+/** Open LIVE change requests of the given Bookings, in the order of the Bookings. */
+async function loadOpenChangeRequests(
+  readContext: ReadModelRequestContext,
+  bookings: readonly Booking[]
+): Promise<readonly { booking: Booking; changeRequests: BookingChangeRequest[] }[]> {
+  const docs = await readContext.loadBookingChangeRequests(
+    bookings.map((booking) => booking.bookingId)
+  );
+  return bookings.map((booking, index) => ({
+    booking,
+    changeRequests: openChangeRequestsFromDocs(docs[index] ?? []).filter((changeRequest) =>
+      isLiveCanonicalRecord(changeRequest)
+    ),
+  }));
+}
+
+/** Fills the request context with everything `buildAdminInboxItem` reads. */
+async function preloadAdminInbox(
+  readContext: ReadModelRequestContext,
+  changeRequests: readonly BookingChangeRequest[]
+): Promise<void> {
+  const snapshots = await readContext.loadBookings(
+    changeRequests.map((changeRequest) => changeRequest.bookingId)
+  );
+  const bookings = snapshots.flatMap((snapshot) => {
+    const booking = parseBooking(snapshot.data() as Record<string, unknown> | undefined);
+    return booking ? [booking] : [];
+  });
+  await Promise.all([
+    readContext.loadInstructors(bookings.map((booking) => booking.occurrence.instructorId)),
+    readContext.loadParticipants(bookings.flatMap((booking) => booking.party.participantIds)),
+  ]);
 }
 
 async function buildAdminInboxItem(
@@ -218,10 +253,13 @@ export async function queryBookingChangeRequestReadModels(
       .limit(ADMIN_OPEN_CHANGE_REQUEST_LIMIT)
       .get();
 
-    const items: AdminBookingChangeRequestInboxItem[] = [];
-    for (const doc of snapshot.docs) {
+    const changeRequests = snapshot.docs.flatMap((doc) => {
       const parsed = parseIfLive(doc.data(), parseBookingChangeRequest);
-      if (!parsed) continue;
+      return parsed ? [parsed] : [];
+    });
+    await preloadAdminInbox(readContext, changeRequests);
+    const items: AdminBookingChangeRequestInboxItem[] = [];
+    for (const parsed of changeRequests) {
       const item = await buildAdminInboxItem(firestore, actor, parsed, readContext);
       if (item) items.push(item);
     }
@@ -244,13 +282,10 @@ export async function queryBookingChangeRequestReadModels(
     });
     const items: BookingChangeRequestReadModel[] = [];
 
-    for (const booking of authorizedBookings) {
-      if (!canAccountViewLessonBookingService(authContext, options.accountId, booking)) {
-        continue;
-      }
-      const changeRequests = (await loadOpenChangeRequestsForBooking(firestore, booking.bookingId)).filter(
-        (changeRequest) => isLiveCanonicalRecord(changeRequest)
-      );
+    const visibleBookings = authorizedBookings.filter((booking) =>
+      canAccountViewLessonBookingService(authContext, options.accountId, booking)
+    );
+    for (const { changeRequests } of await loadOpenChangeRequests(readContext, visibleBookings)) {
       for (const changeRequest of changeRequests) {
         items.push(collaborationItem(changeRequest, { canWithdraw: false }));
       }
@@ -268,10 +303,10 @@ export async function queryBookingChangeRequestReadModels(
   const instructorBookings = await loadInstructorHotBookings(firestore, instructorId);
   const items: BookingChangeRequestReadModel[] = [];
 
-  for (const booking of instructorBookings) {
-    const changeRequests = (await loadOpenChangeRequestsForBooking(firestore, booking.bookingId)).filter(
-      (changeRequest) => isLiveCanonicalRecord(changeRequest)
-    );
+  for (const { booking, changeRequests } of await loadOpenChangeRequests(
+    readContext,
+    instructorBookings
+  )) {
     for (const changeRequest of changeRequests) {
       const authorizedActions = evaluateBookingChangeRequestAuthorizedActions({
         actor: {

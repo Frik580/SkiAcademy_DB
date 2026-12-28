@@ -241,6 +241,8 @@ describe('adminBookingMonitorMapping', () => {
     expect(context).toContain('refreshAllProjections');
     const monitor = readRepoFile('src/features/admin/operations/useAdminMonitorReadModels.ts');
     expect(monitor).not.toContain('lessonsHistory.list.items');
+    // No screen shows the enrollment history of the monitor, so it is not requested.
+    expect(monitor).not.toContain("useAdminCourseEnrollmentReadModels({ view: 'history'");
     expect(monitor).toContain('unionAdminMonitorCourseEnrollments');
     expect(monitor).toContain('mergeAdminBookingMonitorRows');
   });

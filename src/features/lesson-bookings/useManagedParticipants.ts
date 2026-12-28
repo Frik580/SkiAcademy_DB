@@ -54,10 +54,23 @@ export function useManagedParticipants(accountId: string | undefined) {
             import('../../lib/canonical/canonicalReadModelClient'),
           ]);
         if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
-        await ensureCanonicalSelfParticipant(requestAccountId);
+        // The server refuses the list until the command has initialized a new Account.
+        // A ready Account does not wait: the command does not change its listed Participants.
+        const accountReady =
+          useProfileStore.getState().canonicalReadyAccountId === requestAccountId;
+        if (!accountReady) {
+          await ensureCanonicalSelfParticipant(requestAccountId);
+          if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
+        }
+        let result = await queryManagedParticipantPickerReadModels({});
         if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
-        const result = await queryManagedParticipantPickerReadModels({});
-        if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
+        if (accountReady && !result.items.some((item) => item.authority === 'self')) {
+          // The first run of the command also creates a missing self Participant.
+          await ensureCanonicalSelfParticipant(requestAccountId);
+          if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
+          result = await queryManagedParticipantPickerReadModels({});
+          if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
+        }
         useManagedParticipantsStore.getState().replaceParticipants({
           ...scope,
           participants: result.items.map((item) => ({

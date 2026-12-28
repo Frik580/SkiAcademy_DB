@@ -20,20 +20,11 @@ describe('Account bootstrap after Starter Credit retirement', () => {
     );
   });
 
-  it('only provisions the self Participant on initial and repeated bootstrap', async () => {
+  it('only provisions the self Participant, once for repeated bootstrap', async () => {
     await ensureCanonicalSelfParticipant('account-new');
     await ensureCanonicalSelfParticipant('account-new');
 
     expect(execute.mock.calls).toEqual([
-      [
-        'account-new',
-        {
-          kind: 'provision_self_participant',
-          intent: {},
-          idempotencyKey: 'provision-self-participant-v2',
-          exercisedCapability: 'account_owner',
-        },
-      ],
       [
         'account-new',
         {
@@ -49,8 +40,8 @@ describe('Account bootstrap after Starter Credit retirement', () => {
   it('reuses the self Participant idempotency key after a temporary failure', async () => {
     const unavailable = new Error('Temporary callable failure');
     execute.mockRejectedValueOnce(unavailable);
-    await expect(ensureCanonicalSelfParticipant('account-new')).rejects.toBe(unavailable);
-    await expect(ensureCanonicalSelfParticipant('account-new')).resolves.toBeUndefined();
+    await expect(ensureCanonicalSelfParticipant('account-retry')).rejects.toBe(unavailable);
+    await expect(ensureCanonicalSelfParticipant('account-retry')).resolves.toBeUndefined();
     expect(execute).toHaveBeenCalledTimes(2);
     expect(execute.mock.lastCall).toEqual(execute.mock.calls[0]);
     expect(execute.mock.lastCall?.[1]).toMatchObject({

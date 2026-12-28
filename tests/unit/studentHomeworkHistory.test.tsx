@@ -1,15 +1,18 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Booking, Instructor, UserProfile } from '../../src/types';
 import { translations } from '../../src/lib/i18n/translations';
 import { StudentCoachPanel } from '../../src/features/student-cabinet/components/student/StudentCoachPanel';
 import { StudentHomeworkDashboardSection } from '../../src/features/student-cabinet/components/student/StudentHomeworkDashboardSection';
 import { getStudentHomeworkSources } from '../../src/features/student-cabinet/components/student/studentHomeworkSources';
 import type { CabinetSessionItem } from '../../src/features/course-enrollments';
+import { useAccountParticipantLessonStatsStore } from '../../src/features/lesson-bookings/accountParticipantLessonStatsStore';
+import { useProfileStore } from '../../src/features/profile/profileStore';
 import type { LessonBookingCabinetItem } from '../../src/features/lesson-bookings/lessonBookingContracts';
 import { formatMessageTimestamp } from '../../src/features/student-cabinet/components/student/coachUtils';
 
 const fixture = vi.hoisted(() => ({
+  syncLessonHistory: vi.fn(),
   getIdToken: vi.fn().mockResolvedValue('student-id-token'),
   language: 'en' as 'en' | 'ru',
   history: {
@@ -39,6 +42,9 @@ vi.mock('../../src/infrastructure/firebase', async (original) => ({
     },
   },
   auth: { currentUser: { getIdToken: fixture.getIdToken } },
+}));
+vi.mock('../../src/features/lesson-bookings/syncAccountParticipantLessonStats', () => ({
+  syncAccountParticipantLessonStatsFromServer: fixture.syncLessonHistory,
 }));
 vi.mock('../../src/app/providers/LanguageContext', () => ({
   useLanguage: () => ({
@@ -91,8 +97,15 @@ function show() {
     />
   );
 }
+beforeEach(() => {
+  useAccountParticipantLessonStatsStore.setState({ accountId: 'account', loaded: true });
+  useProfileStore.setState({ canonicalReadyAccountId: 'account' });
+});
 afterEach(() => {
   cleanup();
+  useAccountParticipantLessonStatsStore.getState().reset();
+  useProfileStore.setState({ canonicalReadyAccountId: null });
+  fixture.syncLessonHistory.mockClear();
   vi.unstubAllGlobals();
   fixture.history.messages = [];
   fixture.history.loading = false;
@@ -137,6 +150,33 @@ describe('student homework history UI', () => {
     const buttons = screen.getAllByRole('button');
     expect(buttons.some((button) => button.hasAttribute('disabled'))).toBe(true);
     expect(screen.queryByText(translations[fixture.language].scCoachNoHomework)).toBeNull();
+  });
+  it.each([
+    ['has not started', { accountId: undefined, loaded: false }],
+    ['is loading', { accountId: 'account', loaded: false, loading: true }],
+    ['belongs to another account', { accountId: 'other', loaded: true }],
+  ])('does not claim that there is no homework while the lesson history %s', (_name, state) => {
+    fixture.history.hasMore = false;
+    useAccountParticipantLessonStatsStore.setState(state);
+    show();
+    expect(screen.getByText(translations[fixture.language].loading)).toBeTruthy();
+    expect(screen.queryByText(translations[fixture.language].scCoachNoHomework)).toBeNull();
+  });
+  it('offers to load the lesson history again when it failed', () => {
+    fixture.history.hasMore = false;
+    useAccountParticipantLessonStatsStore.setState({ loaded: false, error: 'offline' });
+    show();
+    expect(screen.queryByText(translations[fixture.language].scCoachNoHomework)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: translations[fixture.language].retry }));
+    expect(fixture.syncLessonHistory).toHaveBeenCalledExactlyOnceWith('account');
+    expect(fixture.history.loadMore).not.toHaveBeenCalled();
+  });
+  it('keeps the loaded history when a later refresh fails', () => {
+    fixture.history.hasMore = false;
+    useAccountParticipantLessonStatsStore.setState({ error: 'offline' });
+    show();
+    expect(screen.getByText(translations[fixture.language].scCoachNoHomework)).toBeTruthy();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
   it('shows a safe error with retry', () => {
     fixture.history.error = true;
@@ -260,6 +300,35 @@ describe('student homework dashboard tile', () => {
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
     expect(screen.queryByText(/^Page \\d+$/)).toBeNull();
+  });
+
+  it('waits for the lesson history before it says there is no homework', () => {
+    const retry = vi.fn();
+    const withHistory = (state: { pending: boolean; error: boolean }) => (
+      <StudentHomeworkDashboardSection
+        accountId="account"
+        participantId="child"
+        sources={[]}
+        lessonHistory={{ ...state, retry }}
+      />
+    );
+    const view = render(withHistory({ pending: true, error: false }));
+    expect(screen.getByRole('status')).toHaveTextContent(translations.en.loading);
+    expect(screen.queryByText(translations.en.scCoachNoHomework)).toBeNull();
+
+    // Homework of the upcoming lessons does not wait for the finished ones.
+    fixture.dashboardHistory.items = [item(1)];
+    view.rerender(withHistory({ pending: true, error: false }));
+    expect(screen.getByText('Assignment 1')).toBeVisible();
+
+    fixture.dashboardHistory.items = [];
+    view.rerender(withHistory({ pending: false, error: true }));
+    expect(screen.queryByText(translations.en.scCoachNoHomework)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: translations.en.retry }));
+    expect(retry).toHaveBeenCalledOnce();
+
+    view.rerender(withHistory({ pending: false, error: false }));
+    expect(screen.getByText(translations.en.scCoachNoHomework)).toBeVisible();
   });
 
   it('navigates five at a time without page labels and preserves sender and source', () => {

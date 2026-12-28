@@ -37,6 +37,7 @@ import { canonicalTimestampToEpochMs } from '@ski-academy/shared-domain/canonica
 import type { ManagedRecommendation } from '@ski-academy/shared-domain';
 import type { LessonBookingReadModel } from '@ski-academy/shared-domain';
 import { useAccountParticipantLessonStatsStore } from '../../src/features/lesson-bookings/accountParticipantLessonStatsStore';
+import { useManagedParticipantsStore } from '../../src/features/lesson-bookings/managedParticipantsStore';
 import { useLessonBookingStore } from '../../src/features/lesson-bookings/lessonBookingStore';
 import { useAccountCourseSessionStore } from '../../src/features/course-enrollments/accountCourseSessionStore';
 
@@ -252,6 +253,7 @@ beforeEach(() => {
   recommendationsForHome = [];
   homeworkHistoryCalls.sources = [];
   useAccountParticipantLessonStatsStore.getState().reset();
+  useManagedParticipantsStore.getState().reset();
   useSettingsStore.getState().setStudentDashboardLayout(undefined);
   vi.mocked(usePresentedParticipantAchievements).mockClear();
   useCabinetProgressParticipantSelectionStore.getState().reset();
@@ -274,6 +276,38 @@ beforeEach(() => {
 });
 
 describe('Student Home dashboard historical homework sources', () => {
+  it('does not say there is no homework until the account history has arrived', () => {
+    const home = (selected: string) => (
+      <MemoryRouter>
+        <StudentCabinetHome {...input(selected)} nextSessionItems={[]} />
+      </MemoryRouter>
+    );
+    render(home('alice'));
+    const tile = () => within(screen.getByRole('region', { name: 'scCoachHomework' }));
+    expect(tile().getByRole('status')).toHaveTextContent('loading');
+    expect(tile().queryByText('scCoachNoHomework')).toBeNull();
+    act(() =>
+      useAccountParticipantLessonStatsStore.setState({
+        accountId: accountProfile.uid,
+        loaded: true,
+      })
+    );
+    expect(tile().getByText('scCoachNoHomework')).toBeVisible();
+  });
+
+  it('shows an error when the account could not be prepared and has no Participant yet', () => {
+    useManagedParticipantsStore.setState({ accountId: accountProfile.uid, error: 'unavailable' });
+    render(
+      <MemoryRouter>
+        <StudentCabinetHome {...input('', [])} nextSessionItems={[]} />
+      </MemoryRouter>
+    );
+    const tile = within(screen.getByRole('region', { name: 'scCoachHomework' }));
+    expect(tile.getByRole('alert')).toHaveTextContent('requestFailed');
+    expect(tile.getByRole('button', { name: 'retry' })).toBeVisible();
+    expect(tile.queryByText('scCoachNoHomework')).toBeNull();
+  });
+
   it('uses completed lessons from account history and switches scope with the selected participant', () => {
     const start = { seconds: 1_767_000_000, nanoseconds: 0 };
     const end = { seconds: 1_767_003_600, nanoseconds: 0 };

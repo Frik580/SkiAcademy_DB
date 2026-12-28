@@ -43,6 +43,7 @@ import { LazySkillRadarChart } from './LazySkillRadarChart';
 import { StudentCoachSkillCommentsSection } from './StudentCoachSkillCommentsSection';
 import { StudentHomeworkDashboardSection } from './StudentHomeworkDashboardSection';
 import { useStudentHomeworkSources } from './useStudentHomeworkSources';
+import { useAccountLessonHistoryState } from '../../../lesson-bookings/useAccountLessonHistoryState';
 import { useAccountParticipantLessonStatsStore } from '../../../lesson-bookings/accountParticipantLessonStatsStore';
 import { mapLessonBookingReadModelToCabinetItem } from '../../../lesson-bookings/lessonBookingViewModel';
 import { useLessonBookingStore } from '../../../lesson-bookings/lessonBookingStore';
@@ -178,6 +179,7 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
     historicalHomeworkLessons,
     userProfile.uid
   );
+  const lessonHistory = useAccountLessonHistoryState(userProfile.uid);
   const schoolTimeZone = useSchoolTimeZone();
   // Each of these adds or removes tiles, so they appear together.
   const loading = useCabinetFirstLoading(
@@ -515,6 +517,7 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
           scopeParticipant={scopeParticipant}
           sources={homework.sources}
           sourceFeedback={homework.feedback}
+          lessonHistory={lessonHistory}
         />
       </StudentDashboardTile>
     ),

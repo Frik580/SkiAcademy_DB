@@ -4,7 +4,9 @@ import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestor
 import {
   encodeInstructorCourseAssignmentReadModelCursor,
   INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING,
+  participantBlockIdFromDirection,
   ParticipantIdSchema,
+  timestampFromDate,
 } from '@ski-academy/shared-domain';
 import {
   addChangeRequest,
@@ -16,6 +18,7 @@ import {
   cabinetInstructorId,
   cabinetNow,
   cabinetParticipantId,
+  cabinetPayerId,
   cabinetRelationshipParticipantId,
   clearCabinetDocuments,
   recordCabinetRequests,
@@ -23,7 +26,11 @@ import {
 } from './cabinetReadEmulatorFixtures';
 import { queryBookingChangeRequestReadModels } from './bookingChangeRequestReadModels';
 import { queryInstructorCourseAssignmentReadModels } from './instructorCourseAssignmentReadModels';
-import { queryLessonBookingReadModels } from './lessonBookingReadModels';
+import {
+  buildLessonBookingReadModel,
+  loadAuthorizedAccountBookings,
+  queryLessonBookingReadModels,
+} from './lessonBookingReadModels';
 import {
   ParticipantProgressReadDeniedError,
   queryParticipantProgressReadModels,
@@ -51,6 +58,32 @@ const adminHistory = (pageSize: number, cursor?: string) =>
     { scope: 'admin_history', pageSize, ...(cursor ? { cursor } : {}) },
     { accountId: cabinetAdminAccountId, administratorActor, now: cabinetNow }
   );
+const familyAccountId = cabinetPayerId(0);
+const accountLessons = (
+  scope: 'account_history' | 'account_hot',
+  pageSize: number,
+  cursor?: string
+) =>
+  queryLessonBookingReadModels(
+    firestore,
+    { scope, pageSize, ...(cursor ? { cursor } : {}) },
+    { accountId: familyAccountId, now: cabinetNow }
+  );
+/**
+ * One Account manages the Participants of every lesson but the guest ones and
+ * lesson 7; the second Participant of lesson 6 belongs to somebody else.
+ */
+function familyDocuments(size: Parameters<typeof cabinetDocuments>[0]) {
+  const documents = cabinetDocuments(size);
+  for (const [path, data] of documents) {
+    if (!path.startsWith('participant_management/')) continue;
+    const participantId = String(data.participantId);
+    if (participantId === cabinetParticipantId(7) || participantId === cabinetParticipantId(6, 'b'))
+      continue;
+    documents.set(path, { ...data, accountId: familyAccountId });
+  }
+  return documents;
+}
 const instructorChangeRequests = () =>
   queryBookingChangeRequestReadModels(
     firestore,
@@ -110,6 +143,110 @@ describeEmulator('cabinet reads in batches (CA-PERF-05-3A)', () => {
     }
     const requests = await recordCabinetRequests(firestore, DELAY_MS, instructorChangeRequests);
     expect(requests.requests).toBeLessThanOrEqual(3);
+  }, 30_000);
+
+  it('sends the same number of requests for 4 and for 20 lessons of an Account', async () => {
+    await writeCabinetDocuments(firestore, familyDocuments({ lessons: 27, upcomingLessons: 27 }));
+    for (const scope of ['account_history', 'account_hot'] as const) {
+      const small = await recordCabinetRequests(firestore, DELAY_MS, () =>
+        accountLessons(scope, 4)
+      );
+      const large = await recordCabinetRequests(firestore, DELAY_MS, () =>
+        accountLessons(scope, 20)
+      );
+      expect(small.result.items).toHaveLength(4);
+      expect(large.result.items).toHaveLength(20);
+      expect(large.requests).toBeLessThanOrEqual(small.requests + 1);
+      expect(large.waves).toBe(small.waves);
+    }
+  }, 30_000);
+
+  it('returns the lessons of an Account exactly as one by one', async () => {
+    const documents = familyDocuments({ lessons: 17, upcomingLessons: 6 });
+    // Two instructors; one is blocked for the Participant of an upcoming lesson.
+    const second = 'instructor_cabinet_second';
+    documents.set(`instructors/${second}`, {
+      ...documents.get(`instructors/${cabinetInstructorId}`)!,
+      id: second,
+      name: 'Second Coach',
+    });
+    for (const index of [1, 2, 18]) {
+      const path = `bookings/${cabinetBookingId(index)}`;
+      const booking = documents.get(path)!;
+      documents.set(path, {
+        ...booking,
+        occurrence: { ...(booking.occurrence as Record<string, unknown>), instructorId: second },
+      });
+    }
+    // A lesson whose instructor is gone is left out.
+    const lost = `bookings/${cabinetBookingId(3)}`;
+    documents.set(lost, {
+      ...documents.get(lost)!,
+      occurrence: {
+        ...(documents.get(lost)!.occurrence as Record<string, unknown>),
+        instructorId: 'instructor_cabinet_missing',
+      },
+    });
+    const pair = { participantId: cabinetParticipantId(17), instructorId: cabinetInstructorId };
+    const participantBlockId = participantBlockIdFromDirection({
+      ...pair,
+      createdByKind: 'instructor',
+    });
+    documents.set(`participant_blocks/${participantBlockId}`, {
+      participantBlockId,
+      ...pair,
+      createdBy: { kind: 'instructor', instructorId: cabinetInstructorId },
+      reason: 'Blocked',
+      status: 'active',
+      revision: 1,
+      createdAt: timestampFromDate(new Date('2026-01-01T00:00:00.000Z')),
+      updatedAt: timestampFromDate(new Date('2026-01-01T00:00:00.000Z')),
+      audit: documents.get(lost)!.audit,
+    });
+    await writeCabinetDocuments(firestore, documents);
+
+    const bookings = await loadAuthorizedAccountBookings(firestore, familyAccountId);
+    const single = [];
+    for (const booking of bookings) {
+      // Without a shared context nothing is loaded in advance.
+      const item = await buildLessonBookingReadModel(firestore, familyAccountId, booking, {
+        now: timestampFromDate(cabinetNow),
+      });
+      if (item) single.push(item);
+    }
+    const history = await readAllPages((cursor) => accountLessons('account_history', 5, cursor));
+    const hot = await readAllPages((cursor) => accountLessons('account_hot', 5, cursor));
+    const own = (index: number) => index % 5 !== 4 && index !== 7 && index !== 3;
+    const ids = (items: readonly { bookingId: string }[]) =>
+      items.map((item) => item.bookingId).sort();
+    expect(ids(history)).toEqual(range(0, 17).filter(own).map(cabinetBookingId));
+    expect(ids(hot)).toEqual(range(17, 23).filter(own).map(cabinetBookingId));
+    const byId = (left: { bookingId: string }, right: { bookingId: string }) =>
+      left.bookingId.localeCompare(right.bookingId);
+    expect([...history, ...hot].sort(byId)).toEqual(single.sort(byId));
+    // The attendance of a Participant of another Account is not in the answer.
+    const shared = history.find((item) => item.bookingId === cabinetBookingId(6))!;
+    expect(shared.managedParticipantAttendance.map((item) => item.participantId)).toEqual([
+      cabinetParticipantId(6),
+    ]);
+  }, 60_000);
+
+  it('does not read the attendance of a Participant of another Account', async () => {
+    await writeCabinetDocuments(firestore, familyDocuments({ lessons: 7 }));
+    const read: string[] = [];
+    const getAll = firestore.getAll;
+    firestore.getAll = ((...refs: Parameters<typeof getAll>) => {
+      refs.forEach((ref) => 'path' in ref && read.push(ref.path));
+      return getAll.apply(firestore, refs);
+    }) as typeof getAll;
+    try {
+      await accountLessons('account_history', 25);
+    } finally {
+      firestore.getAll = getAll;
+    }
+    // Lessons 0 and 3 have two own Participants, 1, 2, 5 one, 6 one of two.
+    expect(new Set(read.filter((path) => path.startsWith('attendance/'))).size).toBe(8);
+    expect(read).toHaveLength(new Set(read).size);
   }, 30_000);
 
   it('returns every lesson once, in order and with its own records', async () => {

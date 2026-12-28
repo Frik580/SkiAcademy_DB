@@ -66,12 +66,13 @@ export async function seedE2ECourse(input: {
   title: string;
   instructorId: string;
   dayOffset: number;
+  startHourUtc?: number;
   discipline?: 'ski' | 'snowboard';
 }): Promise<void> {
   const firestore = ensureFirestore();
   const startsAt = new Date();
   startsAt.setUTCDate(startsAt.getUTCDate() + input.dayOffset);
-  startsAt.setUTCHours(9, 0, 0, 0);
+  startsAt.setUTCHours(input.startHourUtc ?? 9, 0, 0, 0);
   const endsAt = new Date(startsAt.getTime() + 2 * 60 * 60 * 1000);
   const decidedAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
   const metadata = {

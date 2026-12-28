@@ -375,6 +375,17 @@ export class ReadModelRequestContext {
     );
   }
 
+  loadParticipantBlocks(
+    participantBlockIds: readonly ParticipantBlock['participantBlockId'][]
+  ): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.participantBlockById,
+      participantBlockIds,
+      (id) => this.firestore.doc(participantBlockPath(id)),
+      (snapshot) => snapshot
+    );
+  }
+
   courseDays(courseId: CourseId): Promise<QuerySnapshot> {
     return this.memoize(this.courseDaysByCourseId, courseId, async () =>
       liveQuerySnapshot(await this.firestore.collection(courseDaysCollectionPath(courseId)).get())

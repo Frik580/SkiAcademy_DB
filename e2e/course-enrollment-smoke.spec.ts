@@ -1,4 +1,4 @@
-import { test, type Page, type TestInfo } from '@playwright/test';
+import { test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import {
   expect,
   isolatedCourseId,
@@ -426,12 +426,17 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   const config = loadRuntimeConfig();
   const courseId = `${isolatedCourseId('enrollment', testInfo)}_attempt${testInfo.retry}_child_${dayOffset}`;
   const title = `E2E Child Course ${courseId}`;
+  // A withdrawn cancellation leaves the child enrolled. Reserve a distinct
+  // two-hour slot per attempt without moving the cancellation policy date.
+  const slot = testInfo.repeatEachIndex * (testInfo.project.retries + 1) + testInfo.retry;
+  if (slot >= 12) throw new Error('No free two-hour child course slot on the fixture day.');
   await seedE2ECourse({
     courseId,
     title,
     instructorId: config.instructorId,
     discipline: 'ski',
     dayOffset,
+    startHourUtc: (9 + 2 * slot) % 24,
   });
   await waitForFunctionsEmulatorReady();
   const db = ensureFirestore();
@@ -440,7 +445,15 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   const startBalance = await balance();
 
   await signInStudent(page, config);
-  await page.goto('/cabinet/courses', { waitUntil: 'domcontentloaded' });
+  // Navigate inside the cabinet so a reload cannot abandon in-flight reads
+  // and start another set of subscriptions against the same account.
+  const cabinetDocument = await page.evaluate(() => performance.timeOrigin);
+  const training = page.locator('[data-student-tab-bar]').getByRole('button', {
+    name: translations.en.scNavTraining,
+    exact: true,
+  });
+  await training.click();
+  await page.getByRole('button', { name: /^Courses\b/ }).click();
   const card = page
     .getByRole('article')
     .filter({ has: page.getByRole('heading', { name: title, exact: true }) });
@@ -448,10 +461,16 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   const modal = page.getByRole('dialog', { name: 'Course Enrollment' });
   await modal.getByRole('button', { name: new RegExp(config.studentChildDisplayName) }).click();
   const created = page.waitForResponse(
-    (response) => response.request().postDataJSON()?.data?.kind === 'create_course_enrollments'
+    (response) =>
+      response.url().endsWith('/executeCanonicalCommand') &&
+      response.request().postDataJSON()?.data?.kind === 'create_course_enrollments' &&
+      response.request().postDataJSON()?.data?.intent?.courseId === courseId
   );
   await modal.getByRole('button', { name: 'Enroll', exact: true }).click();
-  expect((await (await created).json()).result.status).toBe('success');
+  const creation = await created;
+  const body = await creation.json();
+  expect(creation.ok(), body.error?.details?.code ?? body.error?.status).toBe(true);
+  expect(body.result?.status).toBe('success');
   await expect
     .poll(() => hasCourseEnrollment(courseId, config.studentChildParticipantId))
     .toBe(true);
@@ -463,12 +482,13 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   const enrollmentId = enrollments.docs[0]!.id;
   expect(await balance()).toBe(startBalance - 20_000);
 
-  await page.goto('/cabinet/training', { waitUntil: 'domcontentloaded' });
+  await training.click();
   await page
     .locator('[data-testid="navbar-participant-switcher"]:visible')
     .locator(`[data-participant-id="${config.studentChildParticipantId}"]`)
     .click({ timeout: 60_000 });
   await openMyLessons(page);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(cabinetDocument);
   const refunds = async () =>
     (await db.collection('monetary_events').where('eventKind', '==', 'refund_to_wallet').get()).docs
       .map((doc) => doc.data())
@@ -476,6 +496,9 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   return {
     config,
     enrollmentId,
+    card: page.locator(
+      `[data-testid="course-enrollment-card"][data-enrollment-id="${enrollmentId}"]`
+    ),
     startBalance,
     balance,
     refunds,
@@ -484,8 +507,8 @@ async function enrollChildAndOpenTraining(page: Page, testInfo: TestInfo, dayOff
   };
 }
 
-async function confirmChildCourseCancellation(page: Page) {
-  await page.getByTestId('cancel-course-enrollment').click({ timeout: 60_000 });
+async function confirmChildCourseCancellation(page: Page, card: Locator) {
+  await card.getByTestId('cancel-course-enrollment').click({ timeout: 60_000 });
   const cancelled = page.waitForResponse(
     (response) =>
       response.request().postDataJSON()?.data?.kind === 'request_course_enrollment_cancellation'
@@ -505,7 +528,7 @@ test('parent cancels a child course enrollment for a single 50% refund', async (
   test.setTimeout(180_000);
   const assertHealthy = watchBrowserFailures(page);
   const child = await enrollChildAndOpenTraining(page, testInfo, 4);
-  await expect(page.getByTestId('cancel-course-enrollment')).toBeVisible({ timeout: 60_000 });
+  await expect(child.card.getByTestId('cancel-course-enrollment')).toBeVisible({ timeout: 60_000 });
 
   for (const exercisedCapability of ['account_owner', 'parent_guardian'] as const) {
     expect(
@@ -521,7 +544,7 @@ test('parent cancels a child course enrollment for a single 50% refund', async (
   expect((await child.enrollment())?.lifecycle.status).toBe('confirmed');
   expect(await child.seats()).toBe(7);
 
-  const command = await confirmChildCourseCancellation(page);
+  const command = await confirmChildCourseCancellation(page, child.card);
   const assertRefundedOnce = async () => {
     expect((await child.enrollment())?.lifecycle.status).toBe('cancelled');
     expect(await child.balance()).toBe(child.startBalance - 10_000);
@@ -548,13 +571,13 @@ test('parent withdraws a late cancellation request for a child course', async ({
   test.setTimeout(180_000);
   const assertHealthy = watchBrowserFailures(page);
   const child = await enrollChildAndOpenTraining(page, testInfo, 1);
-  await confirmChildCourseCancellation(page);
+  await confirmChildCourseCancellation(page, child.card);
   expect((await child.enrollment())?.lifecycle.status).toBe('pending_cancellation');
 
   const withdrawn = page.waitForResponse(
     (response) => response.request().postDataJSON()?.data?.kind === 'withdraw_course_enrollment'
   );
-  await page
+  await child.card
     .getByRole('button', {
       name: translations.en.collabWithdrawCancellation,
       exact: true,

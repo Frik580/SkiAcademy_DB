@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app';
-import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import { ParticipantIdSchema } from '@ski-academy/shared-domain';
+import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
+import {
+  encodeInstructorCourseAssignmentReadModelCursor,
+  INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING,
+  ParticipantIdSchema,
+} from '@ski-academy/shared-domain';
 import {
   addChangeRequest,
   cabinetAdminAccountId,
@@ -256,10 +260,127 @@ describeEmulator('cabinet reads in batches (CA-PERF-05-3A)', () => {
     );
     expect(whole.waves).toBeLessThanOrEqual(8);
     const byPages = await readAllPages((cursor) => courseAssignments(7, cursor));
-    expect(byPages).toEqual(whole.result.items);
+    // A page is sorted by title; between pages the Courses of the roster come first.
+    const byTitle = [...byPages].sort((left, right) => left.title.localeCompare(right.title));
+    expect(byTitle).toEqual(whole.result.items);
   }, 30_000);
 
-  it('does not read the CourseDays of Courses that earlier pages have passed', async () => {
+  it.each([
+    ['titles against the order of the days', (index: number) => `Course ${(index * 7) % 101}`],
+    ['one title for all', () => 'Same title'],
+    [
+      'titles in mixed case and alphabets',
+      (index: number) =>
+        `${['Zeta', 'alpha', 'Бета', 'beta', 'ёлка', 'Ärger'][index % 6]} ${index}`,
+    ],
+  ])(
+    'returns every assigned Course exactly once: %s',
+    async (_name, courseTitle) => {
+      const documents = cabinetDocuments({ archivedCourses: 5, courses: 20, courseTitle });
+      await writeCabinetDocuments(firestore, documents);
+      const expected = range(5, 25).map(cabinetCourseId);
+      for (const pageSize of [1, 3, 7, 25]) {
+        const items = await readAllPages((cursor) => courseAssignments(pageSize, cursor));
+        expect(items.map((item) => item.courseId).sort(), `page size ${pageSize}`).toEqual(
+          expected
+        );
+      }
+    },
+    60_000
+  );
+
+  it('returns a Course whose first CourseDay is not a day of this instructor', async () => {
+    const documents = cabinetDocuments({ courses: 9 });
+    const changeFirstDay = (index: number, change: Record<string, unknown>) => {
+      const path = [...documents.keys()].find((key) =>
+        key.startsWith(`courses/${cabinetCourseId(index)}/days/`)
+      )!;
+      documents.set(path, { ...documents.get(path)!, ...change });
+    };
+    const foreign = { actualInstructorIds: ['instructor_cabinet_foreign'] };
+    changeFirstDay(1, foreign); // on the roster
+    changeFirstDay(2, foreign);
+    changeFirstDay(4, { dataScope: 'test', testSessionId: 'test_session_cabinet_01' });
+    // Both CourseDays start together: then the smaller id is the first one.
+    const days = [...documents.keys()].filter((key) =>
+      key.startsWith(`courses/${cabinetCourseId(6)}/days/`)
+    );
+    documents.set(days[1]!, {
+      ...documents.get(days[1]!)!,
+      interval: documents.get(days[0]!)!.interval,
+    });
+    await writeCabinetDocuments(firestore, documents);
+    for (const pageSize of [1, 2, 25]) {
+      const items = await readAllPages((cursor) => courseAssignments(pageSize, cursor));
+      expect(items.map((item) => item.courseId).sort()).toEqual(range(0, 9).map(cabinetCourseId));
+    }
+  }, 30_000);
+
+  it('fills the first page from the roster when old CourseDays exceed the scan ceiling', async () => {
+    const archivedCourses = INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING / 2 + 5;
+    await writeCabinetDocuments(firestore, cabinetDocuments({ archivedCourses, courses: 10 }));
+    const active = range(archivedCourses, archivedCourses + 10);
+    const first = await courseAssignments(25);
+    expect(first.items.map((item) => item.courseId).sort()).toEqual(
+      active.filter((index) => index % 2 === 1).map(cabinetCourseId)
+    );
+    expect(first).toMatchObject({ hasMore: true, discoveryScanIncomplete: true });
+    const second = await courseAssignments(25, first.nextCursor);
+    expect(second.items.map((item) => item.courseId).sort()).toEqual(
+      active.filter((index) => index % 2 === 0).map(cabinetCourseId)
+    );
+    expect(second.hasMore).toBe(false);
+  }, 30_000);
+
+  it('is not confused by CourseDays with wrong identity or a native startsAt', async () => {
+    const documents = cabinetDocuments({ courses: 9 });
+    const days = (index: number) =>
+      [...documents.keys()].filter((key) =>
+        key.startsWith(`courses/${cabinetCourseId(index)}/days/`)
+      );
+    const change = (path: string, data: Record<string, unknown>) =>
+      documents.set(path, { ...documents.get(path)!, ...data });
+    // Course 0: the first day names another Course. Course 2: a native Timestamp.
+    change(days(0)[0]!, { courseId: cabinetCourseId(4) });
+    const interval = documents.get(days(2)[0]!)!.interval as {
+      startsAt: { seconds: number };
+    };
+    change(days(2)[0]!, {
+      interval: { ...interval, startsAt: new Timestamp(interval.startsAt.seconds, 0) },
+    });
+    // Course 6: both documents carry the same courseDayId.
+    change(days(6)[1]!, { courseDayId: documents.get(days(6)[0]!)!.courseDayId });
+    await writeCabinetDocuments(firestore, documents);
+    for (const pageSize of [1, 25]) {
+      const items = await readAllPages((cursor) => courseAssignments(pageSize, cursor));
+      expect(items.map((item) => item.courseId).sort()).toEqual(range(0, 9).map(cabinetCourseId));
+    }
+  }, 30_000);
+
+  it('passes stored titles with outer spaces', async () => {
+    const courseTitle = (index: number) => (index % 3 ? 'Alpha ' : ` Zed ${index}`);
+    await writeCabinetDocuments(firestore, cabinetDocuments({ courses: 12, courseTitle }));
+    for (const pageSize of [1, 5]) {
+      const items = await readAllPages((cursor) => courseAssignments(pageSize, cursor));
+      expect(items.map((item) => item.courseId).sort()).toEqual(range(0, 12).map(cabinetCourseId));
+    }
+  }, 30_000);
+
+  it('accepts a cursor of the previous version and does not skip Courses by its title', async () => {
+    await writeCabinetDocuments(firestore, cabinetDocuments({ courses: 6 }));
+    const cursor = encodeInstructorCourseAssignmentReadModelCursor({
+      instructorId: cabinetInstructorId,
+      readScope: { dataScope: 'live' },
+      roster: { exhausted: true },
+      days: { exhausted: false },
+      lastEmitted: { title: 'Course 999', courseId: cabinetCourseId(5) },
+    });
+    const { items, hasMore } = await courseAssignments(25, cursor);
+    expect(items.map((item) => item.courseId)).toEqual([0, 2, 4].map(cabinetCourseId));
+    expect(hasMore).toBe(false);
+  });
+
+  it('does not read the CourseDays of roster Courses again when their days come up', async () => {
     const courses = 24;
     await writeCabinetDocuments(
       firestore,

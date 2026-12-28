@@ -355,7 +355,8 @@ describeEmulator('instructor course assignment pagination emulator', () => {
     ]);
 
     const ids = await readAllCourseIds({ pageSize: 1, maxPages: 6 });
-    expect(ids).toEqual(['course_day_only', 'course_dual_source', 'course_roster_only']);
+    // Courses of the roster by title first, then the ones found through a CourseDay.
+    expect(ids).toEqual(['course_dual_source', 'course_roster_only', 'course_day_only']);
   });
 
   it('continues past archived courses interleaved with active assignments', async () => {

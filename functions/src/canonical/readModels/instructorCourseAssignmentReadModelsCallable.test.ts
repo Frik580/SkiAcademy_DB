@@ -168,7 +168,7 @@ function createFirestore(
       if (name === `courses/${courseId}/days`) {
         return {
           get: async () => ({
-            docs: [{ data: () => courseDayDoc }],
+            docs: [{ id: courseDayDoc.courseDayId, data: () => courseDayDoc }],
           }),
         };
       }

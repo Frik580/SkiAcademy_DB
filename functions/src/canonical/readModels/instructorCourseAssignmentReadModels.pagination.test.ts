@@ -439,7 +439,7 @@ describe('queryInstructorCourseAssignmentReadModels pagination', () => {
           };
         }
         if (name === `courses/${activeCourseId}/days`) {
-          return { get: async () => ({ docs: [{ data: () => activeDay.data() }] }) };
+          return { get: async () => ({ docs: [{ id: activeDayId, data: () => activeDay.data() }] }) };
         }
         throw new Error(`Unexpected collection: ${name}`);
       },

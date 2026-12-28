@@ -52,10 +52,7 @@ export function parseInstructorCourseAssignmentDayDocumentPath(
   if (!courseId.success || !courseDayId.success) {
     return undefined;
   }
-  const canonicalPath = instructorCourseAssignmentDayDocumentPath(
-    courseId.data,
-    courseDayId.data
-  );
+  const canonicalPath = instructorCourseAssignmentDayDocumentPath(courseId.data, courseDayId.data);
   if (canonicalPath !== documentPath) {
     return undefined;
   }
@@ -91,7 +88,8 @@ export const InstructorCourseAssignmentReadModelCursorSchema = z
     roster: z
       .object({
         exhausted: z.boolean(),
-        title: z.string().trim().min(1).max(200).optional(),
+        // The stored value, not trimmed: it is the position in the query.
+        title: z.string().min(1).max(200).optional(),
         documentId: CourseIdSchema.optional(),
       })
       .strict(),

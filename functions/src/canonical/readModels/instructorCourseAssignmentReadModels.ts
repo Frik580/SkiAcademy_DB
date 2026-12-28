@@ -1,4 +1,5 @@
 import {
+  compareCanonicalTimestamps,
   compareInstructorCourseAssignmentSortKeys,
   decodeInstructorCourseAssignmentReadModelCursor,
   encodeInstructorCourseAssignmentReadModelCursor,
@@ -14,12 +15,15 @@ import {
   type InstructorCourseAssignmentReadModelCursor,
   LIVE_CANONICAL_EXECUTION_SCOPE,
   type InstructorId,
+  type Course,
+  type CourseDayId,
   type CourseId,
   type QueryInstructorCourseAssignmentReadModelsInput,
   type QueryInstructorCourseAssignmentReadModelsResult,
 } from '@ski-academy/shared-domain';
 import {
   FieldPath,
+  Timestamp,
   type Firestore,
   type Query,
   type QueryDocumentSnapshot,
@@ -36,13 +40,6 @@ import {
 } from './readModelRequestContext';
 import { parseIfLive } from './readModelScope';
 
-type AssignmentSortKey = Readonly<{ title: string; courseId: CourseId }>;
-
-type StreamCandidate = Readonly<{
-  source: 'roster' | 'days';
-  sortKey: AssignmentSortKey;
-}>;
-
 function createInitialDiscoveryCursor(
   instructorId: InstructorId
 ): InstructorCourseAssignmentReadModelCursor {
@@ -52,16 +49,6 @@ function createInitialDiscoveryCursor(
     roster: { exhausted: false },
     days: { exhausted: false },
   };
-}
-
-function isAfterLastEmitted(
-  sortKey: AssignmentSortKey,
-  lastEmitted: AssignmentSortKey | undefined
-): boolean {
-  if (!lastEmitted) {
-    return true;
-  }
-  return compareInstructorCourseAssignmentSortKeys(sortKey, lastEmitted) > 0;
 }
 
 async function buildInstructorCourseAssignmentReadModel(
@@ -103,11 +90,6 @@ async function buildInstructorCourseAssignmentReadModel(
     updatedAt: course.updatedAt,
   };
 }
-
-type BufferedCandidate = Readonly<{
-  sortKey: AssignmentSortKey;
-  boundary: InstructorCourseAssignmentReadModelCursor['roster'] | InstructorCourseAssignmentReadModelCursor['days'];
-}>;
 
 function dayBoundaryFromDocument(
   document: QueryDocumentSnapshot
@@ -177,28 +159,65 @@ class DocumentPages {
 }
 
 /**
- * Reads what the items of the found Courses need, before they are built in order.
- * CourseDays are read only for a Course that can still give an item: not archived
- * and after `lastEmitted`, which only grows.
+ * Each Course is given by one stream only, so nothing has to be remembered
+ * between pages: the roster stream gives the Courses its query finds, the day
+ * stream gives the rest. This is the condition of the roster query, so it looks
+ * at the stored fields: a Course stored without `lifecycle` is parsed as active,
+ * but the query does not find it.
  */
-async function preloadCourses(
+function isGivenByRosterStream(
+  stored: Record<string, unknown> | undefined,
+  instructorId: InstructorId
+): boolean {
+  return (
+    stored?.lifecycle === 'active' &&
+    Array.isArray(stored.instructorRosterIds) &&
+    stored.instructorRosterIds.includes(instructorId)
+  );
+}
+
+/** A Course of the day stream: not archived and not given by the roster stream. */
+function parseDayStreamCourse(
+  stored: Record<string, unknown> | undefined,
+  instructorId: InstructorId
+): Course | undefined {
+  const course = parseCourse(stored);
+  return course && course.lifecycle !== 'archived' && !isGivenByRosterStream(stored, instructorId)
+    ? course
+    : undefined;
+}
+
+/**
+ * Path of the first CourseDay document of the instructor in the order of the day
+ * stream. Only the documents that this stream finds count: stored under their own
+ * Course and with `startsAt` as a map, not as a native Timestamp.
+ */
+async function firstAssignedCourseDayPath(
   readContext: ReadModelRequestContext,
-  courseIds: readonly CourseId[],
-  lastEmitted: () => AssignmentSortKey | undefined
-): Promise<void> {
-  const courses = (await readContext.loadCourses(courseIds)).flatMap((snapshot) => {
-    const course = parseCourse(snapshot.data() as Record<string, unknown> | undefined);
-    return course && course.lifecycle !== 'archived' && isAfterLastEmitted(course, lastEmitted())
-      ? [course]
-      : [];
-  });
-  await Promise.all(courses.map((course) => readContext.courseDays(course.courseId)));
+  courseId: CourseId,
+  instructorId: InstructorId
+): Promise<string | undefined> {
+  const [first] = (await readContext.courseDays(courseId)).docs
+    .flatMap((document) => {
+      const stored = document.data() as Record<string, unknown>;
+      const day = parseCourseDay(stored);
+      const interval = stored.interval as { startsAt?: unknown } | undefined;
+      return day &&
+        day.courseId === courseId &&
+        day.actualInstructorIds.includes(instructorId) &&
+        !(interval?.startsAt instanceof Timestamp)
+        ? [{ id: document.id as CourseDayId, startsAt: day.interval.startsAt }]
+        : [];
+    })
+    .sort(
+      (left, right) =>
+        compareCanonicalTimestamps(left.startsAt, right.startsAt) || (left.id < right.id ? -1 : 1)
+    );
+  return first && instructorCourseAssignmentDayDocumentPath(courseId, first.id);
 }
 
 class RosterDiscoveryStream {
   private scans = 0;
-  private buffer: BufferedCandidate | undefined;
-  private bufferLoaded = false;
   private readonly pages: DocumentPages;
 
   constructor(
@@ -206,8 +225,7 @@ class RosterDiscoveryStream {
     private readonly instructorId: InstructorId,
     private readonly readContext: ReadModelRequestContext,
     private committed: InstructorCourseAssignmentReadModelCursor['roster'],
-    pageSize: number,
-    private readonly lastEmitted: () => AssignmentSortKey | undefined
+    pageSize: number
   ) {
     this.pages = new DocumentPages(pageSize);
   }
@@ -220,27 +238,12 @@ class RosterDiscoveryStream {
     return this.scans;
   }
 
-  async peek(): Promise<AssignmentSortKey | undefined> {
-    if (!this.bufferLoaded) {
-      this.buffer = await this.pull();
-      this.bufferLoaded = true;
-    }
-    return this.buffer?.sortKey;
-  }
-
-  commit(): void {
-    if (this.buffer && 'documentId' in this.buffer.boundary) {
-      this.committed = this.buffer.boundary;
-    }
-    this.buffer = undefined;
-    this.bufferLoaded = false;
-  }
-
   snapshotState(): InstructorCourseAssignmentReadModelCursor['roster'] {
     return this.committed;
   }
 
-  private async pull(): Promise<BufferedCandidate | undefined> {
+  /** The next Course of this stream; the cursor then stands right after it. */
+  async next(): Promise<CourseId | undefined> {
     while (!this.committed.exhausted) {
       if (this.scans >= INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING) {
         return undefined;
@@ -256,12 +259,14 @@ class RosterDiscoveryStream {
       }
       const document = await this.pages.next(
         () => query,
-        (documents) =>
-          preloadCourses(
-            this.readContext,
-            documents.map((item) => item.id as CourseId),
-            this.lastEmitted
-          )
+        async (documents) => {
+          // Everything the items need, before they are built one by one in order.
+          const courseIds = documents.map((item) => item.id as CourseId);
+          await Promise.all([
+            this.readContext.loadCourses(courseIds),
+            ...courseIds.map((courseId) => this.readContext.courseDays(courseId)),
+          ]);
+        }
       );
       if (!document) {
         this.committed = { exhausted: true };
@@ -273,29 +278,25 @@ class RosterDiscoveryStream {
         title: String(document.get('title')),
         documentId: document.id as CourseId,
       };
+      this.committed = boundary;
       if (legacyCourseDocumentFailsCanonicalParse(document.data() as Record<string, unknown>)) {
-        this.committed = boundary;
         continue;
       }
       const course = parseIfLive(document.data(), parseCourse);
       if (!course || course.lifecycle !== 'active') {
-        this.committed = boundary;
         continue;
       }
-      return {
-        sortKey: { title: course.title, courseId: course.courseId },
-        boundary,
-      };
+      return course.courseId;
     }
     return undefined;
   }
 }
 
+/** A Course gives one item but has several CourseDays, so more of them are read at once. */
+const COURSE_DAYS_PER_ITEM = 2;
+
 class DayDiscoveryStream {
   private scans = 0;
-  private readonly seenCourseIds = new Set<CourseId>();
-  private buffer: BufferedCandidate | undefined;
-  private bufferLoaded = false;
   private readonly pages: DocumentPages;
 
   constructor(
@@ -303,10 +304,9 @@ class DayDiscoveryStream {
     private readonly instructorId: InstructorId,
     private readonly readContext: ReadModelRequestContext,
     private committed: InstructorCourseAssignmentReadModelCursor['days'],
-    pageSize: number,
-    private readonly lastEmitted: () => AssignmentSortKey | undefined
+    pageSize: number
   ) {
-    this.pages = new DocumentPages(pageSize);
+    this.pages = new DocumentPages(pageSize * COURSE_DAYS_PER_ITEM);
   }
 
   get exhausted(): boolean {
@@ -317,27 +317,12 @@ class DayDiscoveryStream {
     return this.scans;
   }
 
-  async peek(): Promise<AssignmentSortKey | undefined> {
-    if (!this.bufferLoaded) {
-      this.buffer = await this.pull();
-      this.bufferLoaded = true;
-    }
-    return this.buffer?.sortKey;
-  }
-
-  commit(): void {
-    if (this.buffer && 'documentPath' in this.buffer.boundary) {
-      this.committed = this.buffer.boundary;
-    }
-    this.buffer = undefined;
-    this.bufferLoaded = false;
-  }
-
   snapshotState(): InstructorCourseAssignmentReadModelCursor['days'] {
     return this.committed;
   }
 
-  private async pull(): Promise<BufferedCandidate | undefined> {
+  /** The next Course of this stream; the cursor then stands right after it. */
+  async next(): Promise<CourseId | undefined> {
     while (!this.committed.exhausted) {
       if (this.scans >= INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING) {
         return undefined;
@@ -367,15 +352,17 @@ class DayDiscoveryStream {
       }
       const document = await this.pages.next(
         () => query,
-        (documents) =>
-          preloadCourses(
-            this.readContext,
-            documents.flatMap((item) => {
-              const day = parseIfLive(item.data() as Record<string, unknown>, parseCourseDay);
-              return day ? [day.courseId] : [];
-            }),
-            this.lastEmitted
-          )
+        async (documents) => {
+          const courseIds = documents.flatMap((item) => {
+            const day = parseIfLive(item.data() as Record<string, unknown>, parseCourseDay);
+            return day ? [day.courseId] : [];
+          });
+          const courses = (await this.readContext.loadCourses(courseIds)).flatMap((snapshot) => {
+            const course = parseDayStreamCourse(snapshot.data(), this.instructorId);
+            return course ? [course] : [];
+          });
+          await Promise.all(courses.map((course) => this.readContext.courseDays(course.courseId)));
+        }
       );
       if (!document) {
         this.committed = { exhausted: true };
@@ -387,9 +374,9 @@ class DayDiscoveryStream {
         this.committed = { exhausted: true };
         return undefined;
       }
+      this.committed = boundary;
       const courseDay = parseIfLive(document.data() as Record<string, unknown>, parseCourseDay);
-      if (!courseDay || this.seenCourseIds.has(courseDay.courseId)) {
-        this.committed = boundary;
+      if (!courseDay) {
         continue;
       }
       const courseSnap = await this.readContext.course(courseDay.courseId);
@@ -398,79 +385,20 @@ class DayDiscoveryStream {
           courseSnap.data() as Record<string, unknown> | undefined
         )
       ) {
-        this.committed = boundary;
         continue;
       }
-      const course = parseCourse(courseSnap.data() as Record<string, unknown> | undefined);
-      if (!course || course.lifecycle === 'archived') {
-        this.committed = boundary;
+      const course = parseDayStreamCourse(courseSnap.data(), this.instructorId);
+      if (
+        !course ||
+        boundary.documentPath !==
+          (await firstAssignedCourseDayPath(this.readContext, course.courseId, this.instructorId))
+      ) {
         continue;
       }
-      this.seenCourseIds.add(courseDay.courseId);
-      return {
-        sortKey: { title: course.title, courseId: course.courseId },
-        boundary,
-      };
+      return course.courseId;
     }
     return undefined;
   }
-}
-
-async function skipIneligible(
-  stream: RosterDiscoveryStream | DayDiscoveryStream,
-  lastEmitted: AssignmentSortKey | undefined,
-  processedCourseIds: Set<CourseId>
-): Promise<void> {
-  let guard = 0;
-  while (guard++ < INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING) {
-    const peeked = await stream.peek();
-    if (!peeked) {
-      return;
-    }
-    if (isAfterLastEmitted(peeked, lastEmitted) && !processedCourseIds.has(peeked.courseId)) {
-      return;
-    }
-    stream.commit();
-  }
-}
-
-async function pickNextCandidate(
-  rosterStream: RosterDiscoveryStream,
-  dayStream: DayDiscoveryStream,
-  lastEmitted: AssignmentSortKey | undefined,
-  processedCourseIds: Set<CourseId>
-): Promise<StreamCandidate | undefined> {
-  // The streams share nothing but `processedCourseIds`, which neither changes.
-  await Promise.all([
-    skipIneligible(rosterStream, lastEmitted, processedCourseIds),
-    skipIneligible(dayStream, lastEmitted, processedCourseIds),
-  ]);
-  const [rosterPeek, dayPeek] = await Promise.all([rosterStream.peek(), dayStream.peek()]);
-  if (!rosterPeek && !dayPeek) {
-    return undefined;
-  }
-  if (!dayPeek && rosterPeek) {
-    rosterStream.commit();
-    return { source: 'roster', sortKey: rosterPeek };
-  }
-  if (!rosterPeek && dayPeek) {
-    dayStream.commit();
-    return { source: 'days', sortKey: dayPeek };
-  }
-  if (!rosterPeek || !dayPeek) {
-    return undefined;
-  }
-  if (rosterPeek.courseId === dayPeek.courseId) {
-    rosterStream.commit();
-    dayStream.commit();
-    return { source: 'roster', sortKey: rosterPeek };
-  }
-  if (compareInstructorCourseAssignmentSortKeys(rosterPeek, dayPeek) <= 0) {
-    rosterStream.commit();
-    return { source: 'roster', sortKey: rosterPeek };
-  }
-  dayStream.commit();
-  return { source: 'days', sortKey: dayPeek };
 }
 
 export async function queryInstructorCourseAssignmentReadModels(
@@ -505,63 +433,48 @@ export async function queryInstructorCourseAssignmentReadModels(
     discoveryCursor = decoded;
   }
 
-  let lastEmitted = discoveryCursor.lastEmitted;
   const rosterStream = new RosterDiscoveryStream(
     firestore,
     instructorId,
     readContext,
     discoveryCursor.roster,
-    pageSize,
-    () => lastEmitted
+    pageSize
   );
   const dayStream = new DayDiscoveryStream(
     firestore,
     instructorId,
     readContext,
     discoveryCursor.days,
-    pageSize,
-    () => lastEmitted
+    pageSize
   );
 
+  // One stream after the other: a long history of CourseDays must not use up the
+  // scan ceiling of a page before the Courses of the roster are given.
   const items: InstructorCourseAssignmentReadModel[] = [];
-  const processedCourseIds = new Set<CourseId>();
-  let totalScans = 0;
-
-  while (items.length < pageSize && totalScans < INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING) {
-    const beforeScans = rosterStream.scanCount + dayStream.scanCount;
-    const candidate = await pickNextCandidate(
-      rosterStream,
-      dayStream,
-      lastEmitted,
-      processedCourseIds
-    );
-    totalScans += rosterStream.scanCount + dayStream.scanCount - beforeScans;
-    if (!candidate) {
-      break;
-    }
-    const item = await buildInstructorCourseAssignmentReadModel(
-      instructorId,
-      candidate.sortKey.courseId,
-      readContext
-    );
-    if (item) {
-      processedCourseIds.add(candidate.sortKey.courseId);
-      items.push(item);
-      lastEmitted = { title: item.title, courseId: item.courseId };
+  for (const stream of [rosterStream, dayStream]) {
+    while (items.length < pageSize) {
+      const courseId = await stream.next();
+      if (!courseId) break;
+      const item = await buildInstructorCourseAssignmentReadModel(
+        instructorId,
+        courseId,
+        readContext
+      );
+      if (item) items.push(item);
     }
   }
 
-  const streamsExhausted = rosterStream.exhausted && dayStream.exhausted;
-  const scanCeilingReached =
-    !streamsExhausted && totalScans >= INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING;
-  const hasMore = !streamsExhausted || scanCeilingReached;
+  const hasMore = !rosterStream.exhausted || !dayStream.exhausted;
+  const scanCeilingReached = [rosterStream, dayStream].some(
+    (stream) =>
+      !stream.exhausted && stream.scanCount >= INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING
+  );
 
   const nextCursorState: InstructorCourseAssignmentReadModelCursor = {
     instructorId,
     readScope: LIVE_CANONICAL_EXECUTION_SCOPE,
     roster: rosterStream.snapshotState(),
     days: dayStream.snapshotState(),
-    ...(lastEmitted ? { lastEmitted } : {}),
   };
 
   const nextCursor = hasMore
@@ -570,6 +483,9 @@ export async function queryInstructorCourseAssignmentReadModels(
   if (hasMore && input.cursor && nextCursor === input.cursor) {
     throw new Error('cursor_did_not_advance');
   }
+
+  // The streams have different orders, only the page itself can be sorted by title.
+  items.sort(compareInstructorCourseAssignmentSortKeys);
 
   return QueryInstructorCourseAssignmentReadModelsResultSchema.parse({
     scope: input.scope,

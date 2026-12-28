@@ -39,7 +39,15 @@ export async function drainAccountLessonBookingStatsPages(): Promise<
 export async function syncAccountParticipantLessonStatsFromServer(
   accountId: string
 ): Promise<void> {
-  if (drainInFlight && drainAccountId === accountId) {
+  // A reset of the store (sign-out, lost readiness) disowns the running drain: its answer will be
+  // dropped, so joining it would leave the store without one.
+  const owner = useAccountParticipantLessonStatsStore.getState();
+  if (
+    drainInFlight &&
+    drainAccountId === accountId &&
+    owner.accountId === accountId &&
+    owner.generation === drainGeneration
+  ) {
     return drainInFlight;
   }
 

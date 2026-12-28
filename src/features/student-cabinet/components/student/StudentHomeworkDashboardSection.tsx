@@ -98,7 +98,7 @@ export function StudentHomeworkDashboardSection({
     history.loading &&
     history.items.length <= pageIndex * STUDENT_HOMEWORK_TILE_PAGE_SIZE &&
     Boolean(threadIds.length)) || (
-    Boolean(participantId && lessonHistory?.pending) && visibleItems.length === 0);
+    Boolean(lessonHistory?.pending) && visibleItems.length === 0);
   const hasDeniedSources = history.denied.length > 0 || Boolean(sourceFeedback?.denied.length);
   const hasError = history.error || sourceFeedback?.error || lessonHistory?.error;
 

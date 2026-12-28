@@ -7,6 +7,7 @@ import { StudentHomeworkDashboardSection } from '../../src/features/student-cabi
 import { getStudentHomeworkSources } from '../../src/features/student-cabinet/components/student/studentHomeworkSources';
 import type { CabinetSessionItem } from '../../src/features/course-enrollments';
 import { useAccountParticipantLessonStatsStore } from '../../src/features/lesson-bookings/accountParticipantLessonStatsStore';
+import { useProfileStore } from '../../src/features/profile/profileStore';
 import type { LessonBookingCabinetItem } from '../../src/features/lesson-bookings/lessonBookingContracts';
 import { formatMessageTimestamp } from '../../src/features/student-cabinet/components/student/coachUtils';
 
@@ -98,10 +99,12 @@ function show() {
 }
 beforeEach(() => {
   useAccountParticipantLessonStatsStore.setState({ accountId: 'account', loaded: true });
+  useProfileStore.setState({ canonicalReadyAccountId: 'account' });
 });
 afterEach(() => {
   cleanup();
   useAccountParticipantLessonStatsStore.getState().reset();
+  useProfileStore.setState({ canonicalReadyAccountId: null });
   fixture.syncLessonHistory.mockClear();
   vi.unstubAllGlobals();
   fixture.history.messages = [];

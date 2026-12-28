@@ -22,10 +22,8 @@ export function AdminMonitorReadModelsProvider({
       monitor.lessonsHistory.retryList(),
       monitor.enrollmentsRoster.refreshList(),
       monitor.enrollmentsPending.refreshList(),
-      monitor.enrollmentsHistory.refreshList(),
     ]);
   }, [
-    monitor.enrollmentsHistory,
     monitor.enrollmentsPending,
     monitor.enrollmentsRoster,
     monitor.lessonsHistory,

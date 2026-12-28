@@ -106,17 +106,14 @@ describe('Admin monitor single owner', () => {
     );
 
     expect(lessonScopes.sort()).toEqual(['admin_history', 'admin_hot']);
-    expect(enrollmentScopes.sort()).toEqual([
-      'admin_course_roster',
-      'admin_history',
-      'admin_pending_guest',
-    ]);
+    // The enrollment history is not requested: no Operations screen shows it.
+    expect(enrollmentScopes.sort()).toEqual(['admin_course_roster', 'admin_pending_guest']);
     expect(queryLessonBookingReadModelsMock).toHaveBeenCalledTimes(2);
-    expect(queryAdminCourseEnrollmentReadModelsMock).toHaveBeenCalledTimes(3);
+    expect(queryAdminCourseEnrollmentReadModelsMock).toHaveBeenCalledTimes(2);
     expect(
       queryLessonBookingReadModelsMock.mock.calls.length +
         queryAdminCourseEnrollmentReadModelsMock.mock.calls.length
-    ).toBe(5);
+    ).toBe(4);
   });
 
   it('shared refresh issues one new monitor set, not two', async () => {
@@ -139,7 +136,7 @@ describe('Admin monitor single owner', () => {
       expect(
         queryLessonBookingReadModelsMock.mock.calls.length +
           queryAdminCourseEnrollmentReadModelsMock.mock.calls.length
-      ).toBe(5);
+      ).toBe(4);
       expect(refreshAll).toBeTypeOf('function');
     });
 
@@ -152,7 +149,7 @@ describe('Admin monitor single owner', () => {
 
     await waitFor(() => {
       expect(queryLessonBookingReadModelsMock).toHaveBeenCalledTimes(2);
-      expect(queryAdminCourseEnrollmentReadModelsMock).toHaveBeenCalledTimes(3);
+      expect(queryAdminCourseEnrollmentReadModelsMock).toHaveBeenCalledTimes(2);
     });
   });
 });

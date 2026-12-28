@@ -19,7 +19,6 @@ export function useAdminMonitorReadModels() {
   });
   const enrollmentsRoster = useAdminCourseEnrollmentReadModels({ view: 'roster' });
   const enrollmentsPending = useAdminCourseEnrollmentReadModels({ view: 'pending_guest' });
-  const enrollmentsHistory = useAdminCourseEnrollmentReadModels({ view: 'history' });
 
   const activeBookings = useMemo(() => {
     const monitorEnrollments = unionAdminMonitorCourseEnrollments(
@@ -35,6 +34,5 @@ export function useAdminMonitorReadModels() {
     lessonsHistory,
     enrollmentsRoster,
     enrollmentsPending,
-    enrollmentsHistory,
   };
 }

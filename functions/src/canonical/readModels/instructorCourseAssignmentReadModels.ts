@@ -28,17 +28,13 @@ import {
   parseCourse,
   parseCourseDay,
   parseCourseDays,
-  courseDaysCollectionPath,
 } from '../courses/courseStore';
 import { buildCourseScheduleProjectionReadModel } from './courseDayScheduleProjectionSupport';
 import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import {
-  parseIfLive,
-  liveDocs,
-} from './readModelScope';
+import { parseIfLive } from './readModelScope';
 
 type AssignmentSortKey = Readonly<{ title: string; courseId: CourseId }>;
 
@@ -69,7 +65,6 @@ function isAfterLastEmitted(
 }
 
 async function buildInstructorCourseAssignmentReadModel(
-  firestore: Firestore,
   instructorId: InstructorId,
   courseId: CourseId,
   readContext: ReadModelRequestContext
@@ -86,7 +81,7 @@ async function buildInstructorCourseAssignmentReadModel(
   }
 
   const courseDays = parseCourseDays(
-    liveDocs((await firestore.collection(courseDaysCollectionPath(course.courseId)).get()).docs).map((doc) => ({
+    (await readContext.courseDays(course.courseId)).docs.map((doc) => ({
       data: doc.data() as Record<string, unknown>,
     }))
   );
@@ -156,16 +151,66 @@ function readOrderNumber(
   return typeof current === 'number' && Number.isInteger(current) ? current : undefined;
 }
 
+/**
+ * Hands out documents one by one but reads them in pages. The streams keep
+ * their cursor and scan count per consumed document, so paging, the scan
+ * ceiling and `hasMore` do not depend on the page size.
+ */
+class DocumentPages {
+  private queue: QueryDocumentSnapshot[] = [];
+  private lastPageRead = false;
+
+  constructor(private readonly pageSize: number) {}
+
+  /** `query` must start right after the last consumed document. */
+  async next(
+    query: () => Query,
+    onPage: (documents: readonly QueryDocumentSnapshot[]) => Promise<void>
+  ): Promise<QueryDocumentSnapshot | undefined> {
+    if (this.queue.length === 0 && !this.lastPageRead) {
+      this.queue = (await query().limit(this.pageSize).get()).docs;
+      this.lastPageRead = this.queue.length < this.pageSize;
+      await onPage(this.queue);
+    }
+    return this.queue.shift();
+  }
+}
+
+/**
+ * Reads what the items of the found Courses need, before they are built in order.
+ * CourseDays are read only for a Course that can still give an item: not archived
+ * and after `lastEmitted`, which only grows.
+ */
+async function preloadCourses(
+  readContext: ReadModelRequestContext,
+  courseIds: readonly CourseId[],
+  lastEmitted: () => AssignmentSortKey | undefined
+): Promise<void> {
+  const courses = (await readContext.loadCourses(courseIds)).flatMap((snapshot) => {
+    const course = parseCourse(snapshot.data() as Record<string, unknown> | undefined);
+    return course && course.lifecycle !== 'archived' && isAfterLastEmitted(course, lastEmitted())
+      ? [course]
+      : [];
+  });
+  await Promise.all(courses.map((course) => readContext.courseDays(course.courseId)));
+}
+
 class RosterDiscoveryStream {
   private scans = 0;
   private buffer: BufferedCandidate | undefined;
   private bufferLoaded = false;
+  private readonly pages: DocumentPages;
 
   constructor(
     private readonly firestore: Firestore,
     private readonly instructorId: InstructorId,
-    private committed: InstructorCourseAssignmentReadModelCursor['roster']
-  ) {}
+    private readonly readContext: ReadModelRequestContext,
+    private committed: InstructorCourseAssignmentReadModelCursor['roster'],
+    pageSize: number,
+    private readonly lastEmitted: () => AssignmentSortKey | undefined
+  ) {
+    this.pages = new DocumentPages(pageSize);
+  }
 
   get exhausted(): boolean {
     return this.committed.exhausted;
@@ -209,13 +254,20 @@ class RosterDiscoveryStream {
       if (this.committed.title !== undefined && this.committed.documentId !== undefined) {
         query = query.startAfter(this.committed.title, this.committed.documentId);
       }
-      const snapshot = await query.limit(1).get();
-      this.scans += snapshot.docs.length;
-      if (snapshot.docs.length === 0) {
+      const document = await this.pages.next(
+        () => query,
+        (documents) =>
+          preloadCourses(
+            this.readContext,
+            documents.map((item) => item.id as CourseId),
+            this.lastEmitted
+          )
+      );
+      if (!document) {
         this.committed = { exhausted: true };
         return undefined;
       }
-      const document = snapshot.docs[0]!;
+      this.scans += 1;
       const boundary: InstructorCourseAssignmentReadModelCursor['roster'] = {
         exhausted: false,
         title: String(document.get('title')),
@@ -244,13 +296,18 @@ class DayDiscoveryStream {
   private readonly seenCourseIds = new Set<CourseId>();
   private buffer: BufferedCandidate | undefined;
   private bufferLoaded = false;
+  private readonly pages: DocumentPages;
 
   constructor(
     private readonly firestore: Firestore,
     private readonly instructorId: InstructorId,
     private readonly readContext: ReadModelRequestContext,
-    private committed: InstructorCourseAssignmentReadModelCursor['days']
-  ) {}
+    private committed: InstructorCourseAssignmentReadModelCursor['days'],
+    pageSize: number,
+    private readonly lastEmitted: () => AssignmentSortKey | undefined
+  ) {
+    this.pages = new DocumentPages(pageSize);
+  }
 
   get exhausted(): boolean {
     return this.committed.exhausted;
@@ -308,13 +365,23 @@ class DayDiscoveryStream {
           )
         );
       }
-      const snapshot = await query.limit(1).get();
-      this.scans += snapshot.docs.length;
-      if (snapshot.docs.length === 0) {
+      const document = await this.pages.next(
+        () => query,
+        (documents) =>
+          preloadCourses(
+            this.readContext,
+            documents.flatMap((item) => {
+              const day = parseIfLive(item.data() as Record<string, unknown>, parseCourseDay);
+              return day ? [day.courseId] : [];
+            }),
+            this.lastEmitted
+          )
+      );
+      if (!document) {
         this.committed = { exhausted: true };
         return undefined;
       }
-      const document = snapshot.docs[0]!;
+      this.scans += 1;
       const boundary = dayBoundaryFromDocument(document);
       if (!boundary) {
         this.committed = { exhausted: true };
@@ -373,10 +440,12 @@ async function pickNextCandidate(
   lastEmitted: AssignmentSortKey | undefined,
   processedCourseIds: Set<CourseId>
 ): Promise<StreamCandidate | undefined> {
-  await skipIneligible(rosterStream, lastEmitted, processedCourseIds);
-  await skipIneligible(dayStream, lastEmitted, processedCourseIds);
-  const rosterPeek = await rosterStream.peek();
-  const dayPeek = await dayStream.peek();
+  // The streams share nothing but `processedCourseIds`, which neither changes.
+  await Promise.all([
+    skipIneligible(rosterStream, lastEmitted, processedCourseIds),
+    skipIneligible(dayStream, lastEmitted, processedCourseIds),
+  ]);
+  const [rosterPeek, dayPeek] = await Promise.all([rosterStream.peek(), dayStream.peek()]);
   if (!rosterPeek && !dayPeek) {
     return undefined;
   }
@@ -436,21 +505,26 @@ export async function queryInstructorCourseAssignmentReadModels(
     discoveryCursor = decoded;
   }
 
+  let lastEmitted = discoveryCursor.lastEmitted;
   const rosterStream = new RosterDiscoveryStream(
     firestore,
     instructorId,
-    discoveryCursor.roster
+    readContext,
+    discoveryCursor.roster,
+    pageSize,
+    () => lastEmitted
   );
   const dayStream = new DayDiscoveryStream(
     firestore,
     instructorId,
     readContext,
-    discoveryCursor.days
+    discoveryCursor.days,
+    pageSize,
+    () => lastEmitted
   );
 
   const items: InstructorCourseAssignmentReadModel[] = [];
   const processedCourseIds = new Set<CourseId>();
-  let lastEmitted = discoveryCursor.lastEmitted;
   let totalScans = 0;
 
   while (items.length < pageSize && totalScans < INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING) {
@@ -466,7 +540,6 @@ export async function queryInstructorCourseAssignmentReadModels(
       break;
     }
     const item = await buildInstructorCourseAssignmentReadModel(
-      firestore,
       instructorId,
       candidate.sortKey.courseId,
       readContext

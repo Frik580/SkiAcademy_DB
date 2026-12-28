@@ -210,6 +210,8 @@ function createFirestore(
         },
       };
     },
+    getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+      Promise.all(refs.map((ref) => ref.get())),
   } as unknown as Firestore;
 }
 

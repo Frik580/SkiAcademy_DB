@@ -69,7 +69,7 @@ export function createQueryLessonBookingReadModelsHandler(firestore: Firestore) 
       }
 
       const principalId = accountId ?? administratorActor?.accountId;
-      if (principalId) await requireLiveAccount(firestore, principalId);
+      if (principalId) await requireLiveAccount(firestore, principalId, readContext);
       if (administratorActor) {
         requireAdministratorAccountSessionPolicy(
           (await readContext.account(administratorActor.accountId)).data(), request.auth?.token

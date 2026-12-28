@@ -1,4 +1,5 @@
 import type {
+  DocumentReference,
   DocumentSnapshot,
   Firestore,
   Query,
@@ -33,7 +34,14 @@ const ATTENDANCES_FOR_ENROLLMENTS_MAX_IDS = 30;
 export const ACTIVE_ACCOUNT_MANAGEMENT_QUERY_PAGE_SIZE = 50;
 
 /** Admin `getAll` batch size; billed read count is unchanged vs per-doc gets. */
-const PARTICIPANT_GET_ALL_MAX_IDS = 100;
+const GET_ALL_MAX_IDS = 100;
+
+/** Firestore `in` operator maximum for the per-Booking batch queries. */
+const BOOKING_IN_QUERY_MAX_IDS = 30;
+
+/** Documents considered per Booking, by document id. */
+const BOOKING_ADMIN_ISSUES_LIMIT = 50;
+const BOOKING_CHANGE_REQUESTS_LIMIT = 10;
 
 const ATTENDANCES_FOR_ENROLLMENTS_CONTRACT_VIOLATION =
   'ReadModelRequestContext.attendancesForEnrollments internal contract violation: enrollmentIds must be non-empty and at most 30';
@@ -51,6 +59,7 @@ function attendancesForEnrollmentsMemoKey(enrollmentIds: readonly CourseEnrollme
  * invocation completes.
  */
 export class ReadModelRequestContext {
+  private readonly accountRecordById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly accountById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly participantById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly participantManagementById = new Map<string, Promise<DocumentSnapshot>>();
@@ -63,6 +72,8 @@ export class ReadModelRequestContext {
   private readonly guestContactById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly attendanceById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly participantBlockById = new Map<string, Promise<DocumentSnapshot>>();
+  private readonly adminIssuesByBookingId = new Map<string, Promise<QueryDocumentSnapshot[]>>();
+  private readonly changeRequestsByBookingId = new Map<string, Promise<QueryDocumentSnapshot[]>>();
   private readonly courseDaysByCourseId = new Map<string, Promise<QuerySnapshot>>();
   private readonly courseAttendanceExistsByCourseId = new Map<string, Promise<boolean>>();
   private readonly attendancesByEnrollmentIds = new Map<string, Promise<QuerySnapshot>>();
@@ -89,9 +100,90 @@ export class ReadModelRequestContext {
     return pending;
   }
 
+  /**
+   * Batches the ids missing from a memo with getAll. Every id gets its own
+   * promise, so later single loads reuse the batch and its error.
+   */
+  private loadBatch<TId extends string>(
+    memo: Map<string, Promise<DocumentSnapshot>>,
+    ids: readonly TId[],
+    ref: (id: TId) => DocumentReference,
+    view: (snapshot: DocumentSnapshot) => DocumentSnapshot
+  ): Promise<readonly DocumentSnapshot[]> {
+    const uniqueIds = [...new Set(ids)];
+    const missingIds = uniqueIds.filter((id) => !memo.has(id));
+    for (let offset = 0; offset < missingIds.length; offset += GET_ALL_MAX_IDS) {
+      const chunk = missingIds.slice(offset, offset + GET_ALL_MAX_IDS);
+      const batch = this.firestore.getAll(...chunk.map(ref));
+      chunk.forEach((id, index) => {
+        const pending = batch.then((snapshots) => view(snapshots[index]!));
+        // The caller awaits the batch; an id nobody asks for again must not
+        // become an unhandled rejection.
+        pending.catch(() => undefined);
+        memo.set(id, pending);
+      });
+    }
+    return Promise.all(uniqueIds.map((id) => memo.get(id)!));
+  }
+
+  /**
+   * Documents of one collection grouped by Booking: one `in` query per 30
+   * Bookings instead of one query each. Keeps the per-Booking limit exactly;
+   * the result follows `bookingIds`, repeated ids included.
+   */
+  private loadBookingDocuments(
+    memo: Map<string, Promise<QueryDocumentSnapshot[]>>,
+    source: { readonly collection: string; readonly field: string; readonly limit: number },
+    bookingIds: readonly BookingId[]
+  ): Promise<readonly QueryDocumentSnapshot[][]> {
+    const { collection, field, limit } = source;
+    const loadOne = async (bookingId: BookingId) =>
+      (await this.firestore.collection(collection).where(field, '==', bookingId).limit(limit).get())
+        .docs;
+    const uniqueIds = [...new Set(bookingIds)];
+    const missingIds = uniqueIds.filter((id) => !memo.has(id));
+    for (let offset = 0; offset < missingIds.length; offset += BOOKING_IN_QUERY_MAX_IDS) {
+      const chunk = missingIds.slice(offset, offset + BOOKING_IN_QUERY_MAX_IDS);
+      const batchLimit = chunk.length * limit;
+      const batch =
+        chunk.length === 1
+          ? undefined
+          : this.firestore.collection(collection).where(field, 'in', chunk).limit(batchLimit).get();
+      for (const id of chunk) {
+        const pending = batch
+          ? batch.then((snapshot) =>
+              // A full batch may hide documents of some Bookings: ask exactly.
+              snapshot.docs.length >= batchLimit
+                ? loadOne(id)
+                : snapshot.docs.filter((doc) => doc.get(field) === id).slice(0, limit)
+            )
+          : loadOne(id);
+        pending.catch(() => undefined);
+        memo.set(id, pending);
+      }
+    }
+    return Promise.all(bookingIds.map((id) => memo.get(id)!));
+  }
+
+  /** The stored Account, TEST included: only for the check that refuses a former TestActor. */
+  accountRecord(accountId: AccountId): Promise<DocumentSnapshot> {
+    return this.memoize(this.accountRecordById, accountId, async () =>
+      this.firestore.collection('users').doc(accountId).get()
+    );
+  }
+
   account(accountId: AccountId): Promise<DocumentSnapshot> {
     return this.memoize(this.accountById, accountId, async () =>
-      hideSnapshotUnlessLive(await this.firestore.collection('users').doc(accountId).get())
+      hideSnapshotUnlessLive(await this.accountRecord(accountId))
+    );
+  }
+
+  async loadAccounts(accountIds: readonly AccountId[]): Promise<void> {
+    await this.loadBatch(
+      this.accountRecordById,
+      accountIds,
+      (id) => this.firestore.collection('users').doc(id),
+      (snapshot) => snapshot
     );
   }
 
@@ -108,36 +200,15 @@ export class ReadModelRequestContext {
    * (latency; billed read count equals one get per missing document) and stored
    * in the same memo as `participant()`, so later enrichment reuses snapshots.
    */
-  async loadParticipants(
+  loadParticipants(
     participantIds: readonly Participant['participantId'][]
   ): Promise<readonly DocumentSnapshot[]> {
-    const uniqueIds = [...new Set(participantIds)];
-    const missingIds = uniqueIds.filter((id) => !this.participantById.has(id));
-    for (let offset = 0; offset < missingIds.length; offset += PARTICIPANT_GET_ALL_MAX_IDS) {
-      const chunk = missingIds.slice(offset, offset + PARTICIPANT_GET_ALL_MAX_IDS);
-      const pending = chunk.map((id) => {
-        let resolve!: (value: DocumentSnapshot) => void;
-        let reject!: (reason: unknown) => void;
-        const promise = new Promise<DocumentSnapshot>((res, rej) => {
-          resolve = res;
-          reject = rej;
-        });
-        this.participantById.set(id, promise);
-        return { id, resolve, reject };
-      });
-      try {
-        const snapshots = await this.firestore.getAll(
-          ...chunk.map((id) => this.firestore.collection('participants').doc(id))
-        );
-        pending.forEach((item, index) => {
-          item.resolve(hideSnapshotUnlessLive(snapshots[index]!));
-        });
-      } catch (error) {
-        pending.forEach((item) => item.reject(error));
-        throw error;
-      }
-    }
-    return Promise.all(uniqueIds.map((id) => this.participant(id)));
+    return this.loadBatch(
+      this.participantById,
+      participantIds,
+      (id) => this.firestore.collection('participants').doc(id),
+      hideSnapshotUnlessLive
+    );
   }
 
   participantManagement(
@@ -148,9 +219,29 @@ export class ReadModelRequestContext {
     );
   }
 
+  loadParticipantManagements(
+    participantManagementIds: readonly ParticipantManagementId[]
+  ): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.participantManagementById,
+      participantManagementIds,
+      (id) => this.firestore.collection('participant_management').doc(id),
+      (snapshot) => snapshot
+    );
+  }
+
   instructor(instructorId: InstructorId): Promise<DocumentSnapshot> {
     return this.memoize(this.instructorById, instructorId, async () =>
       hideSnapshotUnlessLive(await this.firestore.collection('instructors').doc(instructorId).get())
+    );
+  }
+
+  loadInstructors(instructorIds: readonly InstructorId[]): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.instructorById,
+      instructorIds,
+      (id) => this.firestore.collection('instructors').doc(id),
+      hideSnapshotUnlessLive
     );
   }
 
@@ -160,9 +251,27 @@ export class ReadModelRequestContext {
     );
   }
 
+  loadCourses(courseIds: readonly CourseId[]): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.courseById,
+      courseIds,
+      (id) => this.firestore.collection('courses').doc(id),
+      hideSnapshotUnlessLive
+    );
+  }
+
   payment(paymentId: PaymentId): Promise<DocumentSnapshot> {
     return this.memoize(this.paymentById, paymentId, async () =>
       hideSnapshotUnlessLive(await this.firestore.collection('payments').doc(paymentId).get())
+    );
+  }
+
+  loadPayments(paymentIds: readonly PaymentId[]): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.paymentById,
+      paymentIds,
+      (id) => this.firestore.collection('payments').doc(id),
+      hideSnapshotUnlessLive
     );
   }
 
@@ -175,6 +284,15 @@ export class ReadModelRequestContext {
   booking(bookingId: BookingId): Promise<DocumentSnapshot> {
     return this.memoize(this.bookingById, bookingId, async () =>
       hideSnapshotUnlessLive(await this.firestore.collection('bookings').doc(bookingId).get())
+    );
+  }
+
+  loadBookings(bookingIds: readonly BookingId[]): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.bookingById,
+      bookingIds,
+      (id) => this.firestore.collection('bookings').doc(id),
+      hideSnapshotUnlessLive
     );
   }
 
@@ -193,9 +311,59 @@ export class ReadModelRequestContext {
     );
   }
 
+  loadAdminGuestContacts(
+    subjects: readonly GuestContactSubject[]
+  ): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.guestContactById,
+      subjects.map(guestContactDocumentId),
+      (id) => this.firestore.collection('guest_contacts').doc(id),
+      hideSnapshotUnlessLive
+    );
+  }
+
   attendance(attendanceId: AttendanceId): Promise<DocumentSnapshot> {
     return this.memoize(this.attendanceById, attendanceId, async () =>
       hideSnapshotUnlessLive(await this.firestore.collection('attendance').doc(attendanceId).get())
+    );
+  }
+
+  loadAttendances(attendanceIds: readonly AttendanceId[]): Promise<readonly DocumentSnapshot[]> {
+    return this.loadBatch(
+      this.attendanceById,
+      attendanceIds,
+      (id) => this.firestore.collection('attendance').doc(id),
+      hideSnapshotUnlessLive
+    );
+  }
+
+  /** Stored AdminIssues of each Booking, not filtered by scope. */
+  loadBookingAdminIssues(
+    bookingIds: readonly BookingId[]
+  ): Promise<readonly QueryDocumentSnapshot[][]> {
+    return this.loadBookingDocuments(
+      this.adminIssuesByBookingId,
+      {
+        collection: 'admin_issues',
+        field: 'subjectRef.bookingId',
+        limit: BOOKING_ADMIN_ISSUES_LIMIT,
+      },
+      bookingIds
+    );
+  }
+
+  /** Stored change requests of each Booking, open or not, not filtered by scope. */
+  loadBookingChangeRequests(
+    bookingIds: readonly BookingId[]
+  ): Promise<readonly QueryDocumentSnapshot[][]> {
+    return this.loadBookingDocuments(
+      this.changeRequestsByBookingId,
+      {
+        collection: 'booking_change_requests',
+        field: 'bookingId',
+        limit: BOOKING_CHANGE_REQUESTS_LIMIT,
+      },
+      bookingIds
     );
   }
 

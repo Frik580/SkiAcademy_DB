@@ -55,6 +55,7 @@ import {
   guestSubjectIdFromBookingId,
   resolveGuestLessonReservationExpiresAt,
   type Attendance,
+  type AttendanceId,
   type CanonicalTimestamp,
   type ParticipantId,
   isLiveCanonicalRecord,
@@ -64,7 +65,7 @@ import { parseAdminIssue } from '../adminIssues';
 import { verifyGuestActionCredentialPartsAuthoritative } from '../bookings/guestCredentialVerification';
 import { parseBooking, parseInstructorCatalog } from '../bookings/bookingStore';
 import { parseGuestContact } from '../guestContact/guestContactStore';
-import { loadOpenChangeRequestsForBooking } from '../bookings/bookingChangeRequestStore';
+import { openChangeRequestsFromDocs } from '../bookings/bookingChangeRequestStore';
 import { parseAttendance } from '../bookings/attendanceStore';
 import { parsePayment, parseWallet } from '../finance/financeStore';
 import {
@@ -423,15 +424,11 @@ function safeAdminAccountIdentity(
 }
 
 async function loadRelatedBookingAdminIssues(
-  firestore: Firestore,
+  readContext: ReadModelRequestContext,
   booking: Booking
 ): Promise<AdminIssue[]> {
-  const snapshot = await firestore
-    .collection('admin_issues')
-    .where('subjectRef.bookingId', '==', booking.bookingId)
-    .limit(50)
-    .get();
-  const issues = snapshot.docs.flatMap((document) => {
+  const [docs] = await readContext.loadBookingAdminIssues([booking.bookingId]);
+  const issues = (docs ?? []).flatMap((document) => {
     const issue = parseIfLive(document.data(), parseAdminIssue);
     if (!issue) return [];
     if (
@@ -565,6 +562,55 @@ function buildAdminAuthorizedActions(input: {
   };
 }
 
+function serviceAttendanceIds(booking: Booking): AttendanceId[] {
+  return booking.occurrence.serviceParty.participantIds.map((participantId) =>
+    attendanceIdFromBookingIdentity({
+      strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
+      subjectKind: 'booking',
+      occurrenceId: booking.occurrence.occurrenceId,
+      participantId,
+    })
+  );
+}
+
+/**
+ * Fills the request context with everything `buildAdminLessonBookingReadModel`
+ * reads for a page. The builder stays the only place that checks the records.
+ */
+async function preloadAdminLessonBookings(
+  readContext: ReadModelRequestContext,
+  actor: ReadModelAdministratorActor,
+  bookings: readonly Booking[]
+): Promise<void> {
+  if (bookings.length === 0) return;
+  const bookingIds = bookings.map((booking) => booking.bookingId);
+  const [payments] = await Promise.all([
+    readContext.loadPayments(bookings.map((booking) => booking.paymentId)),
+    readContext.loadInstructors(bookings.map((booking) => booking.occurrence.instructorId)),
+    readContext.loadParticipants(bookings.flatMap((booking) => booking.party.participantIds)),
+    readContext.loadAttendances(bookings.flatMap(serviceAttendanceIds)),
+    readContext.loadAdminGuestContacts(
+      bookings.flatMap((booking) =>
+        booking.attribution.bookingOrigin === 'guest'
+          ? [{ kind: 'booking' as const, bookingId: booking.bookingId }]
+          : []
+      )
+    ),
+    readContext.loadBookingAdminIssues(bookingIds),
+    readContext.loadBookingChangeRequests(bookingIds),
+    readContext.loadAccounts([
+      actor.accountId,
+      ...bookings.flatMap((booking) => (booking.payerAccountId ? [booking.payerAccountId] : [])),
+    ]),
+  ]);
+  await readContext.loadAccounts(
+    payments.flatMap((snapshot) => {
+      const payment = parsePayment(snapshot.data() as Record<string, unknown> | undefined);
+      return payment?.payerAccountId ? [payment.payerAccountId] : [];
+    })
+  );
+}
+
 export async function buildAdminLessonBookingReadModel(
   firestore: Firestore,
   actor: ReadModelAdministratorActor,
@@ -582,7 +628,7 @@ export async function buildAdminLessonBookingReadModel(
     paymentSnap,
     administratorSnap,
     relatedIssues,
-    relatedOpenChangeRequests,
+    relatedChangeRequestDocs,
     participantSnaps,
     attendanceSnaps,
     guestContactSnap,
@@ -590,8 +636,8 @@ export async function buildAdminLessonBookingReadModel(
     readContext.instructor(booking.occurrence.instructorId),
     readContext.payment(booking.paymentId),
     readContext.account(actor.accountId),
-    loadRelatedBookingAdminIssues(firestore, booking),
-    loadOpenChangeRequestsForBooking(firestore, booking.bookingId),
+    loadRelatedBookingAdminIssues(readContext, booking),
+    readContext.loadBookingChangeRequests([booking.bookingId]),
     Promise.all(
       booking.party.participantIds.map((participantId) => readContext.participant(participantId))
     ),
@@ -610,6 +656,7 @@ export async function buildAdminLessonBookingReadModel(
       ? readContext.adminGuestContact({ kind: 'booking', bookingId: booking.bookingId })
       : Promise.resolve(undefined),
   ]);
+  const relatedOpenChangeRequests = openChangeRequestsFromDocs(relatedChangeRequestDocs[0] ?? []);
   const guestContact = parseGuestContact(
     guestContactSnap?.data() as Record<string, unknown> | undefined
   );
@@ -1005,6 +1052,28 @@ export async function buildLessonBookingReadModel(
     ...lessonContentFromBooking(booking),
     updatedAt: booking.updatedAt,
   };
+}
+
+/** The same preload for `buildInstructorLessonBookingReadModel`. */
+async function preloadInstructorLessonBookings(
+  readContext: ReadModelRequestContext,
+  instructorId: InstructorId,
+  bookings: readonly Booking[]
+): Promise<void> {
+  if (bookings.length === 0) return;
+  const [participants] = await Promise.all([
+    readContext.loadParticipants(bookings.flatMap((booking) => booking.party.participantIds)),
+    readContext.instructor(instructorId),
+    readContext.loadAttendances(bookings.flatMap(serviceAttendanceIds)),
+  ]);
+  await readContext.loadParticipantManagements(
+    participants.flatMap((snapshot) => {
+      const participant = parseParticipant(snapshot.data() as Record<string, unknown> | undefined);
+      return participant?.management.kind === 'managed'
+        ? [participant.management.participantManagementId]
+        : [];
+    })
+  );
 }
 
 export async function buildInstructorLessonBookingReadModel(
@@ -1470,6 +1539,7 @@ export async function queryLessonBookingReadModels(
       });
       return input.scope === 'admin_hot' ? hot : !hot;
     });
+    await preloadAdminLessonBookings(readContext, actor, filtered);
     const items = (
       await Promise.all(
         filtered.map((booking) =>
@@ -1516,6 +1586,7 @@ export async function queryLessonBookingReadModels(
           booking.attribution.bookingOrigin === 'guest' &&
           booking.lifecycle.status === 'pending'
       );
+    await preloadAdminLessonBookings(readContext, actor, bookings);
     const items = (
       await Promise.all(
         bookings.map((booking) =>
@@ -1632,6 +1703,7 @@ export async function queryLessonBookingReadModels(
     }
 
     const page = matching.slice(0, pageSize);
+    await preloadInstructorLessonBookings(readContext, instructorId, page);
     const items: LessonBookingReadModel[] = [];
     for (const booking of page) {
       const readModel = await buildInstructorLessonBookingReadModel(

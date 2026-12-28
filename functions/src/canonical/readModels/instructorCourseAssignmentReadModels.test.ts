@@ -91,9 +91,9 @@ function createMixedFirestore(): Firestore {
               rosterIndex = index < 0 ? rosterDocs.length : index + 1;
               return chain;
             },
-            limit: () => ({
+            limit: (size: number) => ({
               get: async () => ({
-                docs: rosterDocs.slice(rosterIndex, rosterIndex + 1).map((entry) => ({
+                docs: rosterDocs.slice(rosterIndex, rosterIndex + size).map((entry) => ({
                   id: entry.id,
                   data: entry.data,
                   get: (field: string) =>
@@ -147,6 +147,8 @@ function createMixedFirestore(): Firestore {
         return chain;
       },
     }),
+    getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+      Promise.all(refs.map((ref) => ref.get())),
   } as unknown as Firestore;
 }
 
@@ -333,6 +335,8 @@ describe('queryInstructorCourseAssignmentReadModels day scope', () => {
           return groupChain;
         },
       }),
+      getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+        Promise.all(refs.map((ref) => ref.get())),
     } as unknown as Firestore;
   }
 

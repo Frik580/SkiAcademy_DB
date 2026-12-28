@@ -747,5 +747,6 @@
   "packages/shared-domain/src/canonical/liveOnlyScope.test.ts": "shared-domain",
   "tests/unit/cabinetCourseCancellationCapability.test.tsx": "app-unit",
   "functions/src/observability/callableTrace.test.ts": "functions-unit",
-  "functions/src/security/requestAdmission.test.ts": "functions-unit"
+  "functions/src/security/requestAdmission.test.ts": "functions-unit",
+  "functions/src/canonical/readModels/cabinetReadBatching.emulator.test.ts": "canonical-backend"
 }

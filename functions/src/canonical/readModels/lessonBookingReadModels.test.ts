@@ -194,6 +194,9 @@ function createAdminReadFirestore(input: {
         record
       );
 
+  const matchesBooking = (value: string | readonly string[], bookingId: unknown) =>
+    typeof value === 'string' ? value === bookingId : value.includes(String(bookingId));
+
   const bookingsQuery = (
     filters: ReadonlyArray<{ field: string; value: unknown }> = [],
     cursor?: readonly [number, number, string],
@@ -268,15 +271,18 @@ function createAdminReadFirestore(input: {
       }
       if (name === 'admin_issues') {
         return {
-          where: (_field: string, _operator: string, bookingIdValue: string) => ({
+          where: (_field: string, _operator: string, value: string | readonly string[]) => ({
             limit: () => ({
               get: async () => ({
                 docs: Object.entries(input.documents.admin_issues ?? {})
-                  .filter(
-                    ([, data]) =>
-                      (data.subjectRef as { bookingId?: string }).bookingId === bookingIdValue
+                  .filter(([, data]) =>
+                    matchesBooking(value, (data.subjectRef as { bookingId?: string }).bookingId)
                   )
-                  .map(([id, data]) => ({ id, data: () => data })),
+                  .map(([id, data]) => ({
+                    id,
+                    data: () => data,
+                    get: (field: string) => readNested(data, field),
+                  })),
               }),
             }),
           }),
@@ -284,12 +290,16 @@ function createAdminReadFirestore(input: {
       }
       if (name === 'booking_change_requests') {
         return {
-          where: (_field: string, _operator: string, bookingIdValue: string) => ({
+          where: (_field: string, _operator: string, value: string | readonly string[]) => ({
             limit: () => ({
               get: async () => ({
                 docs: Object.entries(input.documents.booking_change_requests ?? {})
-                  .filter(([, data]) => data.bookingId === bookingIdValue)
-                  .map(([id, data]) => ({ id, data: () => data })),
+                  .filter(([, data]) => matchesBooking(value, data.bookingId))
+                  .map(([id, data]) => ({
+                    id,
+                    data: () => data,
+                    get: (field: string) => readNested(data, field),
+                  })),
               }),
             }),
           }),
@@ -309,6 +319,8 @@ function createAdminReadFirestore(input: {
         }),
       };
     },
+    getAll: async (...refs: Array<{ get: () => Promise<unknown> }>) =>
+      Promise.all(refs.map((ref) => ref.get())),
   } as unknown as Firestore;
 }
 

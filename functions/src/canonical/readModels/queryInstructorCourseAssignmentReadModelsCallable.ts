@@ -32,8 +32,8 @@ export function createQueryInstructorCourseAssignmentReadModelsHandler(firestore
     }
 
     try {
-      await requireLiveAccount(firestore, parsedAccountId.data);
       const readContext = createReadModelRequestContext(firestore);
+      await requireLiveAccount(firestore, parsedAccountId.data, readContext);
       const userSnap = await readContext.account(parsedAccountId.data);
       const instructorId = resolveCallableInstructorId(
         readCallableAccountProfile(userSnap.data() as Record<string, unknown> | undefined)

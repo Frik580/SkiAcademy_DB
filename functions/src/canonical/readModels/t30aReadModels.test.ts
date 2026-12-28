@@ -352,6 +352,9 @@ function createT30aFirestore(): Firestore {
               const arrayField = getNestedField(data, field) as unknown[] | undefined;
               return arrayField?.includes(value) === true;
             }
+            if (op === 'in' && Array.isArray(value)) {
+              return value.includes(getNestedField(data, field));
+            }
             if (op !== '==') throw new Error(`Unsupported fixture operator: ${op}`);
             return getNestedField(data, field) === value;
           }),

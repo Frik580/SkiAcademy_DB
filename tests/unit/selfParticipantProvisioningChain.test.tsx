@@ -148,16 +148,19 @@ describe('self Participant provisioning on a screen load', () => {
     expect(mocks.executeAuthenticatedCanonicalCommand).toHaveBeenCalledTimes(failed + 1);
   });
 
-  it('waits for the command when the list of a ready Account has no self Participant', async () => {
-    mocks.queryManagedParticipantPickerReadModels
-      .mockResolvedValueOnce({ items: [item('child', 'guardian')] })
-      .mockResolvedValue({ items: [item('child', 'guardian'), item('self')] });
+  it('requests the list of a ready Account once, even if it has no self Participant', async () => {
+    // Such an Account exists on Staging: the command only replays its earlier success.
+    mocks.queryManagedParticipantPickerReadModels.mockResolvedValue({ items: [] });
     signIn(accountId, { ready: true });
     const { result } = renderScreen(accountId);
 
-    await waitFor(() => expect(result.current.participants).toHaveLength(2));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(result.current.participants).toEqual([]);
     expect(mocks.executeAuthenticatedCanonicalCommand).toHaveBeenCalledOnce();
-    expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(2);
+    expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledOnce();
   });
 
   it('sends one command per Account and never shows the previous list after a switch', async () => {

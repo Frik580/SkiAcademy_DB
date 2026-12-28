@@ -60,6 +60,7 @@ import {
   Video,
 } from 'lucide-react';
 import { safeChatLink } from '../../../chat/safeChatLink';
+import { useAccountLessonHistoryState } from '../../../lesson-bookings/useAccountLessonHistoryState';
 
 type CoachSubView = 'chat' | 'videos' | 'comments' | 'homework' | 'recommendations';
 type CoachView = 'list' | CoachSubView;
@@ -233,6 +234,8 @@ export const StudentCoachPanel: React.FC<StudentCoachPanelProps> = ({
   const videoMessages = selectedInstructor
     ? getInstructorVideoMessages(messages, selectedInstructor, instructorUserId)
     : [];
+  // Finished lessons bring their chats with them: until then the homework list may be incomplete.
+  const lessonHistory = useAccountLessonHistoryState(userProfile.uid);
   const homeworkHistory = useInstructorHomeworkHistory(
     messageThreadIds,
     JSON.stringify([userProfile.uid, selectedParticipantId, selectedInstructorId]),
@@ -516,9 +519,9 @@ export const StudentCoachPanel: React.FC<StudentCoachPanelProps> = ({
         onBack={goBackToList}
         backLabel={selectedInstructor.name}
       >
-        {homeworkHistory.loading && homeworkMessages.length === 0 ? (
+        {(homeworkHistory.loading || lessonHistory.pending) && homeworkMessages.length === 0 ? (
           <p className="type-compact text-[var(--ink-dim)]">{t('loading')}</p>
-        ) : homeworkMessages.length === 0 && !homeworkHistory.error ? (
+        ) : homeworkMessages.length === 0 && !homeworkHistory.error && !lessonHistory.error ? (
           <p className="type-compact text-[var(--ink-dim)]">
             {t(homeworkHistory.hasMore ? 'scCoachHomeworkContinue' : 'scCoachNoHomework')}
           </p>
@@ -601,10 +604,17 @@ export const StudentCoachPanel: React.FC<StudentCoachPanelProps> = ({
             })}
           </div>
         )}
-        {homeworkHistory.error && (
+        {(homeworkHistory.error || lessonHistory.error) && (
           <div role="alert" className="space-y-2">
             <p className="type-compact text-[var(--ink-dim)]">{t('requestFailed')}</p>
-            <ScTextButton onClick={homeworkHistory.loadMore}>{t('retry')}</ScTextButton>
+            <ScTextButton
+              onClick={() => {
+                if (homeworkHistory.error) homeworkHistory.loadMore();
+                if (lessonHistory.error) lessonHistory.retry();
+              }}
+            >
+              {t('retry')}
+            </ScTextButton>
           </div>
         )}
         {!homeworkHistory.error && homeworkHistory.hasMore && (

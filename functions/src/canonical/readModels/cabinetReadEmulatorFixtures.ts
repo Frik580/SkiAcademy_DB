@@ -46,7 +46,8 @@ export const cabinetParticipantId = (index: number, part = 'a'): ParticipantId =
   ParticipantIdSchema.parse(`participant_cabinet_${pad(index)}_${part}`);
 export const cabinetCourseId = (index: number) =>
   CourseIdSchema.parse(`course_cabinet_${pad(index)}`);
-const payerId = (index: number) => AccountIdSchema.parse(`account_cabinet_payer_${pad(index)}`);
+export const cabinetPayerId = (index: number) =>
+  AccountIdSchema.parse(`account_cabinet_payer_${pad(index)}`);
 const managementId = (participantId: ParticipantId) =>
   ParticipantManagementIdSchema.parse(`management_${participantId}`);
 
@@ -77,7 +78,7 @@ function addParticipant(
   if (!guest) {
     writes.set(`participant_management/${managementId(participantId)}`, {
       participantManagementId: managementId(participantId),
-      accountId: payerId(index),
+      accountId: cabinetPayerId(index),
       participantId,
       role: 'owner',
       authority: 'parent_guardian',
@@ -106,7 +107,10 @@ function addLesson(writes: Writes, index: number, upcoming: boolean) {
     ? [cabinetParticipantId(index), cabinetParticipantId(index, 'b')]
     : [cabinetParticipantId(index)];
   participantIds.forEach((participantId) => addParticipant(writes, participantId, index, guest));
-  writes.set(`users/${payerId(index)}`, account(payerId(index), { displayName: `Payer ${index}` }));
+  writes.set(
+    `users/${cabinetPayerId(index)}`,
+    account(cabinetPayerId(index), { displayName: `Payer ${index}` })
+  );
 
   const start =
     Date.parse(upcoming ? '2026-07-01T09:00:00.000Z' : '2026-02-01T09:00:00.000Z') +
@@ -123,7 +127,10 @@ function addLesson(writes: Writes, index: number, upcoming: boolean) {
           bookingOrigin: 'guest',
           bookedBy: { kind: 'guest', guestSubjectId: `guest_cabinet_${pad(index)}` },
         }
-      : { bookingOrigin: 'account', bookedBy: { kind: 'account', accountId: payerId(index) } },
+      : {
+          bookingOrigin: 'account',
+          bookedBy: { kind: 'account', accountId: cabinetPayerId(index) },
+        },
     party: { kind: pair ? 'family_group' : 'individual', participantIds },
     occurrence: {
       occurrenceId,
@@ -139,7 +146,7 @@ function addLesson(writes: Writes, index: number, upcoming: boolean) {
         ? { status: 'pending', reservationExpiresAt: startsAt }
         : { status: 'confirmed' },
     paymentId,
-    ...(guest || index % 4 === 0 ? {} : { payerAccountId: payerId(index) }),
+    ...(guest || index % 4 === 0 ? {} : { payerAccountId: cabinetPayerId(index) }),
     revision: 1,
     createdAt,
     updatedAt,
@@ -160,7 +167,7 @@ function addLesson(writes: Writes, index: number, upcoming: boolean) {
     writtenOffAmount: 0,
     outstandingAmount,
     paymentStatus: outstandingAmount ? 'partially_paid' : 'paid',
-    ...(guest ? {} : { payerAccountId: payerId(index) }),
+    ...(guest ? {} : { payerAccountId: cabinetPayerId(index) }),
     incrementalRequirements: [],
     eventRevision: 1,
     revision: 1,
@@ -296,7 +303,7 @@ function addRelationship(writes: Writes, index: number) {
     basis: {
       kind: 'guardian_permission',
       participantManagementId: managementId(participantId),
-      grantedByAccountId: payerId(index),
+      grantedByAccountId: cabinetPayerId(index),
     },
     validFrom,
     expiresAt: instructorRelationshipExpiresAt(validFrom),
@@ -315,7 +322,7 @@ function addRelationship(writes: Writes, index: number) {
       ...pair,
       createdBy: {
         kind: 'participant_manager',
-        accountId: payerId(index),
+        accountId: cabinetPayerId(index),
         participantManagementId: managementId(participantId),
       },
       reason: 'Blocked',

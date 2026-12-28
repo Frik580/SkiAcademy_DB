@@ -74,7 +74,10 @@ import {
   parseParticipantManagement,
 } from '../participantAccess/participantAccessStore';
 import { buildParticipantAccessTopology } from '../participantAccess/participantAccessAuthorization';
-import { loadActiveParticipantBlocksForPair } from './participantBlockReadSupport';
+import {
+  loadActiveParticipantBlocksForPair,
+  participantBlockIdsForPair,
+} from './participantBlockReadSupport';
 import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
@@ -300,30 +303,43 @@ function accountManagesParticipant(
   }).allowed;
 }
 
+function managedServiceParticipantIds(
+  booking: Booking,
+  accountId: AccountId,
+  authContext: LessonBookingReadAuthorizationContext
+): readonly Participant['participantId'][] {
+  return booking.occurrence.serviceParty.participantIds.filter((participantId) =>
+    accountManagesParticipant(authContext, accountId, participantId)
+  );
+}
+
+function lessonAttendanceId(
+  booking: Booking,
+  participantId: Participant['participantId']
+): AttendanceId {
+  return attendanceIdFromBookingIdentity({
+    strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
+    subjectKind: 'booking',
+    occurrenceId: booking.occurrence.occurrenceId,
+    participantId,
+  });
+}
+
 async function loadManagedParticipantAttendanceProjection(
   booking: Booking,
   accountId: AccountId,
   authContext: LessonBookingReadAuthorizationContext,
   readContext: ReadModelRequestContext
 ): Promise<LessonBookingReadModel['managedParticipantAttendance']> {
-  const servicePartyIds = booking.occurrence.serviceParty.participantIds;
-  const managedIds = servicePartyIds.filter((participantId) =>
-    accountManagesParticipant(authContext, accountId, participantId)
-  );
+  const managedIds = managedServiceParticipantIds(booking, accountId, authContext);
   if (managedIds.length === 0) {
     return [];
   }
 
   const attendanceSnaps = await Promise.all(
-    managedIds.map((participantId) => {
-      const attendanceId = attendanceIdFromBookingIdentity({
-        strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
-        subjectKind: 'booking',
-        occurrenceId: booking.occurrence.occurrenceId,
-        participantId,
-      });
-      return readContext.attendance(attendanceId);
-    })
+    managedIds.map((participantId) =>
+      readContext.attendance(lessonAttendanceId(booking, participantId))
+    )
   );
 
   return managedIds.map((participantId, index) => {
@@ -564,12 +580,7 @@ function buildAdminAuthorizedActions(input: {
 
 function serviceAttendanceIds(booking: Booking): AttendanceId[] {
   return booking.occurrence.serviceParty.participantIds.map((participantId) =>
-    attendanceIdFromBookingIdentity({
-      strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
-      subjectKind: 'booking',
-      occurrenceId: booking.occurrence.occurrenceId,
-      participantId,
-    })
+    lessonAttendanceId(booking, participantId)
   );
 }
 
@@ -1052,6 +1063,43 @@ export async function buildLessonBookingReadModel(
     ...lessonContentFromBooking(booking),
     updatedAt: booking.updatedAt,
   };
+}
+
+/** The same preload for `buildLessonBookingReadModel`: only what this Account may read. */
+async function preloadAccountLessonBookings(
+  readContext: ReadModelRequestContext,
+  accountId: AccountId,
+  authContext: LessonBookingReadAuthorizationContext,
+  bookings: readonly Booking[]
+): Promise<void> {
+  if (bookings.length === 0) return;
+  await Promise.all([
+    readContext.loadInstructors(bookings.map((booking) => booking.occurrence.instructorId)),
+    readContext.loadParticipants(bookings.flatMap((booking) => booking.party.participantIds)),
+    readContext.loadPayments(bookings.map((booking) => booking.paymentId)),
+    readContext.loadAttendances(
+      bookings.flatMap((booking) =>
+        managedServiceParticipantIds(booking, accountId, authContext).map((participantId) =>
+          lessonAttendanceId(booking, participantId)
+        )
+      )
+    ),
+    readContext.loadParticipantBlocks(
+      bookings.flatMap((booking) => {
+        const access = resolveAccountPartyManagementAccess(
+          authContext,
+          accountId,
+          booking.party.participantIds
+        );
+        return access
+          ? participantBlockIdsForPair(
+              access.participant.participantId,
+              booking.occurrence.instructorId
+            )
+          : [];
+      })
+    ),
+  ]);
 }
 
 /** The same preload for `buildInstructorLessonBookingReadModel`. */
@@ -1792,6 +1840,7 @@ export async function queryLessonBookingReadModels(
     : filtered;
 
   const page = afterCursor.slice(0, pageSize);
+  await preloadAccountLessonBookings(readContext, accountId, authContext, page);
   const items: LessonBookingReadModel[] = [];
   for (const booking of page) {
     const readModel = await buildLessonBookingReadModel(firestore, accountId, booking, {

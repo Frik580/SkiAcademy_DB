@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { AccountLessonHistoryState } from '../../../lesson-bookings/useAccountLessonHistoryState';
 import type { InstructorHomeworkSourceInput } from '../../../instructor-workspace/instructorLessonContextContracts';
 import { useLessonHomeworkHistory } from '../../../instructor-workspace/useLessonHomeworkHistory';
 import { ChatMedia } from '../../../bookings/components/booking_chat/ChatMedia';
@@ -17,6 +18,8 @@ interface Props {
   scopeParticipant?: SessionParticipantInput;
   sources: readonly InstructorHomeworkSourceInput[];
   sourceFeedback?: { loading: boolean; denied: readonly string[]; error: boolean; retry: () => void };
+  /** Finished lessons are homework sources too: until they arrive the list may be incomplete. */
+  lessonHistory?: AccountLessonHistoryState;
 }
 
 function safeHomeworkLink(value: string): string | undefined {
@@ -35,6 +38,7 @@ export function StudentHomeworkDashboardSection({
   scopeParticipant,
   sources,
   sourceFeedback,
+  lessonHistory,
 }: Props) {
   const { lang, t } = useStudentCabinetTranslations();
   const [pageIndex, setPageIndex] = useState(0);
@@ -93,9 +97,10 @@ export function StudentHomeworkDashboardSection({
   const pendingPage = sourceFeedback?.loading || (
     history.loading &&
     history.items.length <= pageIndex * STUDENT_HOMEWORK_TILE_PAGE_SIZE &&
-    Boolean(threadIds.length));
+    Boolean(threadIds.length)) || (
+    Boolean(participantId && lessonHistory?.pending) && visibleItems.length === 0);
   const hasDeniedSources = history.denied.length > 0 || Boolean(sourceFeedback?.denied.length);
-  const hasError = history.error || sourceFeedback?.error;
+  const hasError = history.error || sourceFeedback?.error || lessonHistory?.error;
 
   return (
     <section className="sc-latest-recommendation" aria-label={t('scCoachHomework')}>
@@ -172,6 +177,7 @@ export function StudentHomeworkDashboardSection({
             <ScTextButton onClick={() => {
               if (history.error) history.loadMore();
               if (sourceFeedback?.error) sourceFeedback.retry();
+              if (lessonHistory?.error) lessonHistory.retry();
             }}>{t('retry')}</ScTextButton>
           </div>
         )}

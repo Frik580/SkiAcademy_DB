@@ -4,6 +4,8 @@ import {
   compareHomework,
   HOMEWORK_PAGE_SIZE,
   type HomeworkCursor,
+  type HomeworkPage,
+  type HomeworkPageRequest,
 } from '../../src/features/chat/homeworkHistory';
 import type { ChatMessage, Instructor } from '../../src/types';
 import { getInstructorHomeworkMessages } from '../../src/features/student-cabinet/components/student/coachUtils';
@@ -19,6 +21,19 @@ const message = (id: string, timestamp = id): ChatMessage => ({
   text: id,
   isHomework: true,
 });
+/** Answers a batch from a reader of single chats, as the server does. */
+const eachThread =
+  (
+    read: (
+      threadId: string,
+      cursor: HomeworkCursor | null,
+      pageSize: number
+    ) => Promise<HomeworkPage>
+  ) =>
+  (requests: readonly HomeworkPageRequest[]) =>
+    Promise.allSettled(
+      requests.map(({ threadId, cursor, pageSize }) => read(threadId, cursor, pageSize))
+    );
 const reader = (records: Record<string, ChatMessage[]>) =>
   vi.fn(
     async (thread: string, cursor: HomeworkCursor | null = null, pageSize = HOMEWORK_PAGE_SIZE) => {
@@ -54,17 +69,20 @@ describe('homework history', () => {
       running--;
       return { messages: [], cursor: null, hasMore: false };
     });
-    const old = createHomeworkHistory(['a', 'b', 'c', 'd', 'e'], read).next(() => active);
-    const oldResult = expect(old).rejects.toThrow('cancelled');
+    const start = (ids: string[], isActive?: () => boolean) =>
+      Promise.allSettled(
+        ids.map((id) => createHomeworkHistory([id], eachThread(read)).next(isActive))
+      );
+    const old = start(['a', 'b', 'c', 'd', 'e'], () => active);
     await Promise.resolve();
     expect(running).toBe(4);
-    const replaced = createHomeworkHistory(['f', 'g', 'h', 'i'], read).next();
+    const replaced = start(['f', 'g', 'h', 'i']);
     await Promise.resolve();
     expect(running).toBe(4);
     active = false;
     finish();
-    await oldResult;
-    await replaced;
+    expect((await old).every(({ status }) => status === 'rejected')).toBe(true);
+    expect((await replaced).every(({ status }) => status === 'fulfilled')).toBe(true);
     expect(peak).toBe(4);
     expect(read).toHaveBeenCalledTimes(8);
   });
@@ -91,19 +109,22 @@ describe('homework history', () => {
         .flatMap(([threadId, items]) => items.map((item) => ({ ...item, threadId })))
         .sort(compareHomework);
       const base = reader(records);
+      const batches: number[] = [];
       let active = 0;
       let peak = 0;
       const read = vi.fn(async (id: string, cursor: HomeworkCursor | null, size: number) => {
+        return base(id, cursor, size);
+      });
+      const pager = createHomeworkHistory([...ids, ids[0], 'empty'], async (requests) => {
+        batches.push(requests.length);
         active++;
         peak = Math.max(peak, active);
-        await Promise.resolve();
         try {
-          return await base(id, cursor, size);
+          return await eachThread(read)(requests);
         } finally {
           active--;
         }
       });
-      const pager = createHomeworkHistory([...ids, ids[0], 'empty'], read);
       const actual = [];
       let page;
       do {
@@ -115,7 +136,11 @@ describe('homework history', () => {
       expect(actual).toEqual(expected);
       expect(new Set(actual.map((m) => `${m.threadId}/${m.id}`)).size).toBe(expected.length);
       expect(actual[0].threadId).toBe(ids.at(-1));
-      expect(peak).toBeLessThanOrEqual(4);
+      expect(peak).toBe(1);
+      // The heads of all chats take as few requests as the server allows.
+      const heads = Math.ceil((count + 1) / 20);
+      expect(batches.slice(0, heads).reduce((sum, size) => sum + size, 0)).toBe(count + 1);
+      expect(Math.max(...batches)).toBeLessThanOrEqual(20);
       expect(
         read.mock.calls.filter(([, cursor]) => !cursor).every(([, , size]) => size === 1)
       ).toBe(true);
@@ -128,7 +153,7 @@ describe('homework history', () => {
       homeworkForParticipantIds: [i % 2 ? 'a' : 'b'],
     }));
     const read = reader({ a: records });
-    const pager = createHomeworkHistory(['a'], read);
+    const pager = createHomeworkHistory(['a'], eachThread(read));
     const first = await pager.next();
     expect(first.messages).toHaveLength(20);
     const second = await pager.next();
@@ -145,7 +170,7 @@ describe('homework history', () => {
       active = false;
       return result;
     });
-    const pager = createHomeworkHistory(['a'], read);
+    const pager = createHomeworkHistory(['a'], eachThread(read));
     await expect(pager.next(() => active)).rejects.toThrow('cancelled');
     expect((await pager.next()).messages.map((m) => m.id)).toEqual(['a']);
     expect(read.mock.calls[1][1]).toBeNull();
@@ -160,13 +185,14 @@ describe('homework history', () => {
       await waiting;
       return { messages: [], cursor: null, hasMore: false };
     });
-    const pending = createHomeworkHistory(['a', 'b', 'c', 'd', 'e', 'f'], read).next(() => active);
+    const ids = Array.from({ length: 25 }, (_, i) => `chat-${i}`);
+    const pending = createHomeworkHistory(ids, eachThread(read)).next(() => active);
     await Promise.resolve();
-    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenCalledTimes(20);
     active = false;
     finish();
     await expect(pending).rejects.toThrow('cancelled');
-    expect(read).toHaveBeenCalledTimes(4);
+    expect(read).toHaveBeenCalledTimes(20);
   });
   it.each([101, 301])(
     'recovers homework behind %i ordinary chat messages in multiple lessons',
@@ -184,7 +210,7 @@ describe('homework history', () => {
           .filter((m) => m.isHomework)
       ).toEqual([]);
       const read = reader({ first: [old, ...ordinary], second: [message('9999')] });
-      const result = await createHomeworkHistory(['first', 'second', 'first'], read).next();
+      const result = await createHomeworkHistory(['first', 'second', 'first'], eachThread(read)).next();
       expect(result.messages.map((m) => m.id)).toEqual(['9999', '0000']);
       expect(result.hasMore).toBe(false);
       expect(read).toHaveBeenCalledTimes(4);
@@ -196,7 +222,7 @@ describe('homework history', () => {
       message(String(i).padStart(3, '0'), 'same')
     );
     const read = reader({ a: records, b: [message('044', 'same'), message('older', 'aaa')] });
-    const history = createHomeworkHistory(['a', 'b'], read);
+    const history = createHomeworkHistory(['a', 'b'], eachThread(read));
     const all = [];
     let page;
     do {
@@ -216,7 +242,7 @@ describe('homework history', () => {
   it('retries a failed page without committing other thread cursors', async () => {
     const read = reader({ a: [message('a')], b: [message('b')] });
     read.mockRejectedValueOnce(new Error('offline'));
-    const history = createHomeworkHistory(['a', 'b'], read);
+    const history = createHomeworkHistory(['a', 'b'], eachThread(read));
     await expect(history.next()).rejects.toThrow('offline');
     expect((await history.next()).messages.map((m) => m.id)).toEqual(['b', 'a']);
   });
@@ -224,9 +250,9 @@ describe('homework history', () => {
   it('skips inaccessible/deleted chats and handles empty history', async () => {
     const read = reader({ b: [message('b')] });
     read.mockRejectedValueOnce({ code: 'permission-denied' });
-    const history = createHomeworkHistory(['a', 'b'], read);
+    const history = createHomeworkHistory(['a', 'b'], eachThread(read));
     expect((await history.next()).messages.map((m) => m.id)).toEqual(['b']);
-    expect((await createHomeworkHistory([], read).next()).hasMore).toBe(false);
+    expect((await createHomeworkHistory([], eachThread(read)).next()).hasMore).toBe(false);
   });
 
   it('preserves instructor and group Participant audience filtering', () => {
@@ -259,7 +285,7 @@ it.each(['permission-denied', 'functions/permission-denied'])(
       throw new Error('offline');
     });
     const denied = vi.fn();
-    const pager = createHomeworkHistory(['denied', 'offline'], read, denied);
+    const pager = createHomeworkHistory(['denied', 'offline'], eachThread(read), denied);
     await expect(pager.next()).rejects.toThrow('offline');
     await expect(pager.next()).rejects.toThrow('offline');
     expect(read.mock.calls.filter(([id]) => id === 'denied')).toHaveLength(1);
@@ -274,7 +300,7 @@ it.each(['unauthenticated', 'functions/unauthenticated'])(
       if (id === 'a') throw new Error('offline');
       throw { code };
     });
-    await expect(createHomeworkHistory(['a', 'b'], read).next()).rejects.toMatchObject({ code });
+    await expect(createHomeworkHistory(['a', 'b'], eachThread(read)).next()).rejects.toMatchObject({ code });
   }
 );
 
@@ -289,7 +315,7 @@ it('settles all in-flight reads before exposing a retryable failure', async () =
     return { messages: [], cursor: null, hasMore: false };
   });
   let settled = false;
-  const pending = createHomeworkHistory(['a', 'b'], read)
+  const pending = createHomeworkHistory(['a', 'b'], eachThread(read))
     .next()
     .catch(() => {
       settled = true;

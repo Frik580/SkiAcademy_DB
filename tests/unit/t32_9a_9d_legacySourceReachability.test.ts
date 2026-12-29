@@ -80,23 +80,23 @@ const FRONTEND_LEFTOVER_NEEDLES = [
 ] as const;
 
 const FUNCTIONS_LEFTOVER_NEEDLES = [
-  "from './bookings/autoComplete'",
-  "from './bookings/bookingLogic'",
-  "from './bookings/addBooking'",
-  "from './bookings/createBooking'",
-  "from './bookings/createGuestBooking'",
-  "from './bookings/updateBookingSchedule'",
-  "from './bookings/linkGuestBooking'",
-  "from './bookings/completeBooking'",
-  "from './bookings/cancelBooking'",
-  "from './bookings/confirmBooking'",
-  "from './bookings/deleteBooking'",
-  "from './bookings/requestBookingCancellation'",
-  "from './bookings/mapBookingHttpsError'",
-  "from '../schoolGuestWallet'",
-  "from './schoolGuestWallet'",
-  "from '../walletLedger'",
-  "from './walletLedger'",
+  "'./bookings/autoComplete'",
+  "'./bookings/bookingLogic'",
+  "'./bookings/addBooking'",
+  "'./bookings/createBooking'",
+  "'./bookings/createGuestBooking'",
+  "'./bookings/updateBookingSchedule'",
+  "'./bookings/linkGuestBooking'",
+  "'./bookings/completeBooking'",
+  "'./bookings/cancelBooking'",
+  "'./bookings/confirmBooking'",
+  "'./bookings/deleteBooking'",
+  "'./bookings/requestBookingCancellation'",
+  "'./bookings/mapBookingHttpsError'",
+  "'../schoolGuestWallet'",
+  "'./schoolGuestWallet'",
+  "'../walletLedger'",
+  "'./walletLedger'",
 ] as const;
 
 function collectSourceFiles(rootRelative: string): string[] {
@@ -177,7 +177,7 @@ describe('T32.9A.9D leftover source reachability', () => {
       }
     }
 
-    expect(functionsIndex).not.toContain("from './bookings/");
+    expect(functionsIndex).not.toContain("'./bookings/");
     expect(functionsIndex).not.toContain('schoolGuestWallet');
     expect(functionsIndex).not.toMatch(/\bwalletLedger\b/);
     expect(bookingsBarrel).not.toContain('useBookingActions');

@@ -9,7 +9,7 @@ import {
   InvalidCourseEnrollmentReadCursorError,
   queryCourseEnrollmentReadModels,
 } from './courseEnrollmentReadModels';
-import { readGuestActionTokenSecret } from '../commands/canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from '../commands/guestActionTokenSecret';
 import {
   readCallableAccountProfile,
   resolveCallableInstructorId,
@@ -48,8 +48,8 @@ export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestor
         accountId = parsedAccountId.data;
       }
 
-      if (accountId) await requireLiveAccount(firestore, accountId);
       const readContext = createReadModelRequestContext(firestore);
+      if (accountId) await requireLiveAccount(firestore, accountId, readContext);
 
       if (input.scope === 'instructor_roster' && accountId) {
         const userSnap = await readContext.account(accountId);

@@ -766,6 +766,9 @@ export async function queryCourseEnrollmentReadModels(
       pageSize,
       ...(cursor ? { cursor } : {}),
     });
+    await readContext.loadParticipants(
+      pageResult.enrollments.map((enrollment) => enrollment.participantId)
+    );
     const items: InstructorCourseEnrollmentRosterItem[] = [];
     for (const enrollment of pageResult.enrollments) {
       const item = await buildInstructorCourseEnrollmentRosterItem(
@@ -825,19 +828,22 @@ export async function queryCourseEnrollmentReadModels(
   });
   const courseCache = new Map<string, { course: Course; courseDays: CourseDay[] }>();
   const visibleEnrollments: CourseEnrollment[] = [];
+  const courseIds = [
+    ...new Set(enrollmentPage.enrollments.map((enrollment) => enrollment.courseId)),
+  ];
+  const courseSnaps = await readContext.loadCourses(courseIds);
+  await Promise.all(
+    courseIds.map(async (courseId, index) => {
+      const course = parseCourse(courseSnaps[index]!.data() as Record<string, unknown> | undefined);
+      if (!course) return;
+      const courseDays = await loadCourseDays(firestore, courseId, readContext);
+      courseCache.set(courseId, { course, courseDays });
+    })
+  );
 
   for (const enrollment of enrollmentPage.enrollments) {
-    let cached = courseCache.get(enrollment.courseId);
-    if (!cached) {
-      const courseSnap = await readContext.course(enrollment.courseId);
-      const course = parseCourse(courseSnap.data() as Record<string, unknown> | undefined);
-      if (!course) {
-        continue;
-      }
-      const courseDays = await loadCourseDays(firestore, enrollment.courseId, readContext);
-      cached = { course, courseDays };
-      courseCache.set(enrollment.courseId, cached);
-    }
+    const cached = courseCache.get(enrollment.courseId);
+    if (!cached) continue;
 
     const isHot = isCourseEnrollmentHot({
       lifecycleStatus: enrollment.lifecycle.status,
@@ -854,14 +860,22 @@ export async function queryCourseEnrollmentReadModels(
     visibleEnrollments.push(enrollment);
   }
 
-  const attendanceGroups =
+  const [attendanceSnapshot] =
     visibleEnrollments.length > 0
-      ? groupEnrollmentAttendances(
-          await readContext.attendancesForEnrollments(
+      ? await Promise.all([
+          readContext.attendancesForEnrollments(
             visibleEnrollments.map((enrollment) => enrollment.enrollmentId)
-          )
-        )
-      : new Map<CourseEnrollment['enrollmentId'], Map<CourseDay['courseDayId'], Attendance>>();
+          ),
+          readContext.loadPayments(
+            visibleEnrollments.map((enrollment) =>
+              paymentIdFromCourseEnrollmentId(enrollment.enrollmentId)
+            )
+          ),
+        ])
+      : [];
+  const attendanceGroups = attendanceSnapshot
+    ? groupEnrollmentAttendances(attendanceSnapshot)
+    : new Map<CourseEnrollment['enrollmentId'], Map<CourseDay['courseDayId'], Attendance>>();
   const items: CourseEnrollmentReadModel[] = [];
   for (const enrollment of visibleEnrollments) {
     const cached = courseCache.get(enrollment.courseId)!;

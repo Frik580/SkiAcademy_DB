@@ -14,13 +14,11 @@ import {
 } from './guestCallableTransportAdapter';
 import {
   createCanonicalCommandRuntime,
-  readGuestActionTokenSecret,
 } from './canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from './guestActionTokenSecret';
 import { getCommandPolicy } from './commandPolicies';
-import {
-  deriveGuestReservationActorKey,
-  type GuestReservationAdmissionPolicy,
-} from './guestReservationAdmission';
+import { deriveGuestReservationActorKey } from './guestReservationActorKey';
+import { type GuestReservationAdmissionPolicy } from './guestReservationAdmission';
 import {
   mapCommandErrorTransportToHttpsError,
   rethrowCanonicalCommandErrorAsHttps,

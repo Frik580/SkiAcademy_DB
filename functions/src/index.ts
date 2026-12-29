@@ -1,95 +1,103 @@
 import './deploymentProvenanceBootstrap';
 import { stagingHttpCanaryRuntime } from './stagingHttpCanaryRuntime';
-import { createQueryKaspiPaymentsHandler } from './canonical/readModels/queryKaspiPaymentsCallable';
 import { defineSecret } from 'firebase-functions/params';
 import {
   onCall as firebaseOnCall,
+  onRequest,
   type CallableOptions,
   type CallableRequest,
+  type HttpsOptions,
 } from 'firebase-functions/v2/https';
 import { traceCallable } from './observability/callableTrace';
 import { markModulesLoaded } from './observability/moduleStartup';
 import { admitRequest, requestPrincipalKey } from './security/requestAdmission';
-import { createClaimGuestProfileHandler } from './security/claimGuestProfile';
-import { createRevokeOwnAdministratorSessionsHandler } from './security/administratorSession';
-import { createReportClientErrorsHandler } from './security/reportClientErrors';
-import {
-  createQueryScopedClientDocuments,
-  invalidateScopedClientDocuments,
-  PUBLIC_CLIENT_COLLECTIONS,
-  PRIVATE_CLIENT_COLLECTIONS,
-} from './security/scopedClientReads';
-import { createQueryChatMessages } from './chat/chatMessagesRead';
-import { createMutateChatMessage } from './chat/chatMessagesWrite';
-import {
-  createClearErrorLogsHandler,
-  createDeleteErrorLogHandler,
-} from './security/manageErrorLogs';
-import { createQueryAccountWalletHistoryHandler } from './canonical/readModels/queryAccountWalletHistoryCallable';
-import { createResolveInstructorLessonRevenueHandler } from './canonical/readModels/resolveInstructorLessonRevenueCallable';
-import {
-  syncInstructorLessonRevenue,
-  syncInstructorLessonRevenuePayment as syncInstructorLessonRevenuePaymentWrite,
-} from './canonical/readModels/instructorLessonRevenueProjection';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
 import { OUTBOX_RECOVERY_INTERVAL_MINUTES } from '@ski-academy/shared-domain';
 import { getAdminFirestore } from './adminFirestore';
-import { purgeExpiredNotifications } from './purgeExpiredNotifications';
-import { createExecuteCanonicalCommandHandler } from './canonical/commands/executeCanonicalCommandCallable';
-import { createExecuteGuestCanonicalCommandHandler } from './canonical/commands/executeGuestCanonicalCommandCallable';
-import { GUEST_RESERVATION_ACTIVE_LIMITS } from './canonical/commands/guestReservationAdmission';
-import { createQueryLessonBookingReadModelsHandler } from './canonical/readModels/queryLessonBookingReadModelsCallable';
-import { createQueryManagedParticipantPickerReadModelsHandler } from './canonical/readModels/queryManagedParticipantPickerReadModelsCallable';
-import { createQueryBookingProposalReadModelsHandler } from './canonical/readModels/queryBookingProposalReadModelsCallable';
-import { createQueryBookingChangeRequestReadModelsHandler } from './canonical/readModels/queryBookingChangeRequestReadModelsCallable';
-import { createQueryParticipantInstructorAccessReadModelsHandler } from './canonical/readModels/queryParticipantInstructorAccessReadModelsCallable';
-import { createQueryCourseEnrollmentReadModelsHandler } from './canonical/readModels/queryCourseEnrollmentReadModelsCallable';
-import { createQueryCourseCatalogReadModelsHandler } from './canonical/readModels/queryCourseCatalogReadModelsCallable';
-import { createQueryCourseAttendanceReadModelsHandler } from './canonical/readModels/queryCourseAttendanceReadModelsCallable';
-import { createQueryInstructorCourseAssignmentReadModelsHandler } from './canonical/readModels/queryInstructorCourseAssignmentReadModelsCallable';
-import { createQueryAdminIssueReadModelsHandler } from './canonical/readModels/queryAdminIssueReadModelsCallable';
-import { createQueryAdminFinanceReadModelsHandler } from './canonical/readModels/queryAdminFinanceReadModelsCallable';
-import { createQueryAdminCourseReadModelsHandler } from './canonical/readModels/queryAdminCourseReadModelsCallable';
-import { createQueryAdminCourseEnrollmentReadModelsHandler } from './canonical/readModels/queryAdminCourseEnrollmentReadModelsCallable';
-import { createQueryAdminIdentityReadModelsHandler } from './canonical/readModels/queryAdminIdentityReadModelsCallable';
-import { createQueryAdminPlannerReadModelsHandler } from './canonical/readModels/queryAdminPlannerReadModelsCallable';
-import { createQueryInstructorOccupancyReadModelsHandler } from './canonical/readModels/queryInstructorOccupancyReadModelsCallable';
-import { createQueryParticipantOccupancyReadModelsHandler } from './canonical/readModels/queryParticipantOccupancyReadModelsCallable';
-import { createQueryBookingInstructorCatalogueReadModelsHandler } from './canonical/readModels/queryBookingInstructorCatalogueReadModelsCallable';
-import { createQueryLessonPricingSettingsReadModelHandler } from './canonical/readModels/queryLessonPricingSettingsReadModelCallable';
-import { createQueryEmailDeliverySettingsReadModelHandler } from './canonical/readModels/queryEmailDeliverySettingsReadModelCallable';
-import { createQueryOutboxDeadLetterReadModelHandler } from './canonical/readModels/queryOutboxDeadLetterReadModelCallable';
-import { createQueryInstructorReviewReadModelsHandler } from './canonical/readModels/queryInstructorReviewReadModelsCallable';
-import { createQueryParticipantProgressReadModelsHandler } from './canonical/readModels/queryParticipantProgressReadModelsCallable';
-import { createQueryInstructorParticipantRecommendationHistoryReadModelsHandler } from './canonical/readModels/queryInstructorParticipantRecommendationHistoryReadModelsCallable';
-import { createQueryParticipantProgressHistoryReadModelsHandler } from './canonical/readModels/queryParticipantProgressHistoryReadModelsCallable';
-import { createQueryParticipantAchievementsReadModelsHandler } from './canonical/readModels/queryParticipantAchievementsReadModelsCallable';
-import { createQueryParticipantLessonFeedbackReadModelsHandler } from './canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable';
+import { chatMessagesRequestCost } from './chat/chatMessagesRequestCost';
+import { GUEST_RESERVATION_ACTIVE_LIMITS } from './canonical/commands/guestReservationActorKey';
 import { refuseRequestedTestSession } from './canonical/scope/retiredTestSessions';
+import {
+  PRIVATE_CLIENT_COLLECTIONS,
+  PUBLIC_CLIENT_COLLECTIONS,
+} from './security/clientCollections';
 import type { PublicHomeEventSource } from './canonical/publicHome/publicHomePublisher';
-import {
-  handlePublicHomeSourceEvent,
-  reconcilePublicHome,
-} from './canonical/publicHome/publicHomeEvents';
-import { runScheduledGuestConfirmationReconciliation } from './canonical/guestConfirmation/guestConfirmationScheduler';
-import { syncGuestConfirmationWrite } from './canonical/guestConfirmation/guestConfirmationWork';
-import { sweepExpiredGuestLessonReservations } from './canonical/bookings/guestLessonReservationExpirySweep';
-import { sweepExpiredGuestCourseReservations } from './canonical/courses/guestCourseReservationExpirySweep';
-import { sweepLessonBookingAttendanceOutcomes } from './canonical/bookings/bookingAttendanceOutcomeSweep';
-import { syncLessonBookingAttendanceOutcomeWorkForBookingWrite } from './canonical/bookings/bookingAttendanceOutcomeWorkSync';
-import {
-  deliverCreatedDomainOutbox,
-  deliverDueDomainOutbox,
-} from './canonical/auditOutbox/firestoreOutboxDeliveryStore';
-import { purgeTerminalDomainOutbox } from './canonical/auditOutbox/outboxRetention';
-import { sweepCourseEnrollmentOutcomes } from './canonical/courses/courseEnrollmentOutcomeSweep';
-import { syncCourseEnrollmentOutcomeWorkForEnrollmentWrite } from './canonical/courses/courseEnrollmentOutcomeWorkSync';
 
-export { optimizeImage } from './images/optimizeImageHttp';
-export { bookingChatMedia } from './chat/chatMediaHttp';
-export { protectedImages } from './security/protectedImagesHttp';
-export { chatMessagesStream } from './chat/chatMessagesStream';
+/**
+ * Every Function starts from this file, so it loads only what all of them need and imports the
+ * code of a handler where that handler runs. Each container loads
+ * its own handler during startup, so a broken handler fails the release and not a request.
+ */
+let ownModule: Promise<unknown> = Promise.resolve();
+function loadAtStartup(functionName: string, load: () => Promise<unknown>): void {
+  if (process.env.FUNCTION_TARGET === functionName) ownModule = Promise.all([ownModule, load()]);
+}
+
+/** Code of the named triggers and schedulers. */
+function backgroundModule<TModule>(
+  functionNames: readonly string[],
+  load: () => Promise<TModule>
+): () => Promise<TModule> {
+  functionNames.forEach((name) => loadAtStartup(name, load));
+  return load;
+}
+
+type HttpHandler = Parameters<typeof onRequest>[0];
+function onHttp(name: string, options: HttpsOptions, load: () => Promise<HttpHandler>) {
+  loadAtStartup(name, load);
+  return onRequest(options, async (request, response) => (await load())(request, response));
+}
+
+export const optimizeImage = onHttp(
+  'optimizeImage',
+  {
+    ...stagingHttpCanaryRuntime,
+    region: 'us-central1',
+    memory: '512MiB',
+    timeoutSeconds: 60,
+    concurrency: 4,
+    maxInstances: 10,
+    cors: true,
+  },
+  async () => (await import('./images/optimizeImageHttp')).handleOptimizeImage
+);
+export const bookingChatMedia = onHttp(
+  'bookingChatMedia',
+  {
+    ...stagingHttpCanaryRuntime,
+    region: 'us-central1',
+    memory: '512MiB',
+    concurrency: 1,
+    timeoutSeconds: 120,
+    maxInstances: 10,
+    cors: true,
+  },
+  async () => (await import('./chat/chatMediaHttp')).handleBookingChatMedia
+);
+export const protectedImages = onHttp(
+  'protectedImages',
+  {
+    ...stagingHttpCanaryRuntime,
+    region: 'us-central1',
+    cors: true,
+    timeoutSeconds: 60,
+    maxInstances: 10,
+  },
+  async () => (await import('./security/protectedImagesHttp')).handleProtectedImages
+);
+export const chatMessagesStream = onHttp(
+  'chatMessagesStream',
+  {
+    region: 'us-central1',
+    cors: true,
+    timeoutSeconds: 120,
+    maxInstances: 20,
+    concurrency: 40,
+    ...stagingHttpCanaryRuntime,
+  },
+  async () => (await import('./chat/chatMessagesStream')).handleChatMessagesStream
+);
 
 const guestActionTokenSecret = defineSecret('GUEST_ACTION_TOKEN_SECRET');
 
@@ -108,19 +116,23 @@ const CANONICAL_CALLABLE_OPTIONS = {
 export const queryKaspiPayments = onCall(
   'queryKaspiPayments',
   CANONICAL_CALLABLE_OPTIONS,
-  (request) => createQueryKaspiPaymentsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryKaspiPaymentsCallable'),
+  ({ createQueryKaspiPaymentsHandler }, request) =>
+    createQueryKaspiPaymentsHandler(getAdminFirestore())(request)
 );
 
 /** Admission runs before parsing/expensive reads, including failed requests.
  * UID quota avoids imposing a shared-IP quota on signed-in families. Public
  * traffic has a generous network allowance; reservation admission stays 3/2.
  * Scope counters by endpoint so independent reads do not contend on one doc. */
-function onCall<T = CallableRequest['data'], R = unknown>(
+function onCall<M, T = CallableRequest['data'], R = unknown>(
   endpoint: string,
-  options: CallableOptions & { guestAttempts?: boolean },
-  handler: (request: CallableRequest<T>) => Promise<R>
+  options: CallableOptions & { guestAttempts?: boolean; cost?: (data: unknown) => number },
+  load: () => Promise<M>,
+  handler: (module: M, request: CallableRequest<T>) => Promise<R>
 ) {
-  const { guestAttempts, ...firebaseOptions } = options;
+  loadAtStartup(endpoint, load);
+  const { guestAttempts, cost, ...firebaseOptions } = options;
   return firebaseOnCall(firebaseOptions, (request: CallableRequest<T>) =>
     traceCallable(endpoint, request.data, async (trace) => {
       refuseRequestedTestSession(endpoint, request);
@@ -132,7 +144,8 @@ function onCall<T = CallableRequest['data'], R = unknown>(
           `callable_${endpoint}_${principal}`,
           request.auth ? 120 : 300,
           undefined,
-          onAttempt
+          onAttempt,
+          cost?.(request.data)
         )
       );
       if (guestAttempts) {
@@ -142,7 +155,7 @@ function onCall<T = CallableRequest['data'], R = unknown>(
           admitRequest(getAdminFirestore(), `guest_attempt_${network}`, 30, undefined, onAttempt)
         );
       }
-      return trace.handler(() => handler(request));
+      return trace.handler(async () => handler(await load(), request));
     })
   );
 }
@@ -155,18 +168,95 @@ const GUEST_SECRET_CALLABLE_OPTIONS = {
 export const queryScopedClientDocuments = onCall(
   'queryScopedClientDocuments',
   CANONICAL_CALLABLE_OPTIONS,
-  (request) =>
+  () => import('./security/scopedClientReads'),
+  ({ createQueryScopedClientDocuments }, request) =>
     createQueryScopedClientDocuments(getAdminFirestore(), guestActionTokenSecret.value())(request)
 );
 export const queryChatMessages = onCall(
   'queryChatMessages',
-  CANONICAL_CALLABLE_OPTIONS,
-  (request) => createQueryChatMessages(getAdminFirestore())(request)
+  { ...CANONICAL_CALLABLE_OPTIONS, cost: chatMessagesRequestCost },
+  () => import('./chat/chatMessagesRead'),
+  ({ createQueryChatMessages }, request) => createQueryChatMessages(getAdminFirestore())(request)
 );
 export const mutateChatMessage = onCall(
   'mutateChatMessage',
   CANONICAL_CALLABLE_OPTIONS,
-  (request) => createMutateChatMessage(getAdminFirestore())(request)
+  () => import('./chat/chatMessagesWrite'),
+  ({ createMutateChatMessage }, request) => createMutateChatMessage(getAdminFirestore())(request)
+);
+
+const loadScopedClientReads = backgroundModule(
+  [
+    'syncClientInstructorSignal',
+    'syncClientCourseSignal',
+    'syncClientCourseContentSignal',
+    'syncClientUserSignal',
+    'syncClientNotificationSignal',
+    'syncClientActivitySignal',
+  ],
+  () => import('./security/scopedClientReads')
+);
+const loadPublicHomeEvents = backgroundModule(
+  [
+    'syncClientInstructorSignal',
+    'syncClientCourseSignal',
+    'syncClientCourseContentSignal',
+    'syncPublicHomeInstructorRating',
+    'scheduledReconcilePublicHome',
+  ],
+  () => import('./canonical/publicHome/publicHomeEvents')
+);
+const loadOutboxDelivery = backgroundModule(
+  ['deliverDomainOutboxOnCreate', 'scheduledDeliverDomainOutbox'],
+  () => import('./canonical/auditOutbox/firestoreOutboxDeliveryStore')
+);
+const loadNotificationPurge = backgroundModule(
+  ['scheduledPurgeExpiredNotifications'],
+  () => import('./purgeExpiredNotifications')
+);
+const loadOutboxRetention = backgroundModule(
+  ['scheduledPurgeExpiredNotifications'],
+  () => import('./canonical/auditOutbox/outboxRetention')
+);
+const loadGuestConfirmationScheduler = backgroundModule(
+  ['scheduledReconcileGuestConfirmationMismatches'],
+  () => import('./canonical/guestConfirmation/guestConfirmationScheduler')
+);
+const loadLessonRevenueProjection = backgroundModule(
+  ['syncInstructorLessonRevenueBooking', 'syncInstructorLessonRevenuePayment'],
+  () => import('./canonical/readModels/instructorLessonRevenueProjection')
+);
+const loadGuestConfirmationWork = backgroundModule(
+  [
+    'syncGuestBookingConfirmationWork',
+    'syncGuestEnrollmentConfirmationWork',
+    'syncGuestPaymentConfirmationWork',
+  ],
+  () => import('./canonical/guestConfirmation/guestConfirmationWork')
+);
+const loadLessonReservationSweep = backgroundModule(
+  ['scheduledExpireGuestLessonReservations'],
+  () => import('./canonical/bookings/guestLessonReservationExpirySweep')
+);
+const loadCourseReservationSweep = backgroundModule(
+  ['scheduledExpireGuestCourseReservations'],
+  () => import('./canonical/courses/guestCourseReservationExpirySweep')
+);
+const loadLessonOutcomeSweep = backgroundModule(
+  ['scheduledResolveLessonBookingAttendanceOutcomes'],
+  () => import('./canonical/bookings/bookingAttendanceOutcomeSweep')
+);
+const loadEnrollmentOutcomeSweep = backgroundModule(
+  ['scheduledResolveCourseEnrollmentOutcomes'],
+  () => import('./canonical/courses/courseEnrollmentOutcomeSweep')
+);
+const loadLessonOutcomeWork = backgroundModule(
+  ['syncLessonBookingAttendanceOutcomeWork'],
+  () => import('./canonical/bookings/bookingAttendanceOutcomeWorkSync')
+);
+const loadEnrollmentOutcomeWork = backgroundModule(
+  ['syncCourseEnrollmentOutcomeWork'],
+  () => import('./canonical/courses/courseEnrollmentOutcomeWorkSync')
 );
 
 // Only an invalidation signal is projected; document/identity authority stays in
@@ -185,6 +275,7 @@ const clientSignal = (collection: string, publicHomeSource?: PublicHomeEventSour
       retry: true,
     },
     async (event) => {
+      const { invalidateScopedClientDocuments } = await loadScopedClientReads();
       await invalidateScopedClientDocuments(
         getAdminFirestore(),
         collection,
@@ -193,6 +284,7 @@ const clientSignal = (collection: string, publicHomeSource?: PublicHomeEventSour
         event.id
       );
       if (publicHomeSource) {
+        const { handlePublicHomeSourceEvent } = await loadPublicHomeEvents();
         await handlePublicHomeSourceEvent(getAdminFirestore(), publicHomeSource, event);
       }
     }
@@ -218,7 +310,10 @@ export const syncPublicHomeInstructorRating = onDocumentWritten(
     cpu: 1,
     retry: true,
   },
-  (event) => handlePublicHomeSourceEvent(getAdminFirestore(), 'instructor_rating_summaries', event)
+  async (event) => {
+    const { handlePublicHomeSourceEvent } = await loadPublicHomeEvents();
+    await handlePublicHomeSourceEvent(getAdminFirestore(), 'instructor_rating_summaries', event);
+  }
 );
 
 /** Repairs lost events, direct edits of subcollections and restored data. */
@@ -231,51 +326,65 @@ export const scheduledReconcilePublicHome = onSchedule(
     memory: '256MiB',
     maxInstances: 1,
   },
-  () => reconcilePublicHome(getAdminFirestore())
+  async () => {
+    const { reconcilePublicHome } = await loadPublicHomeEvents();
+    await reconcilePublicHome(getAdminFirestore());
+  }
 );
 
 export const claimGuestProfile = onCall(
   'claimGuestProfile',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createClaimGuestProfileHandler(getAdminFirestore())(request)
+  () => import('./security/claimGuestProfile'),
+  ({ createClaimGuestProfileHandler }, request) =>
+    createClaimGuestProfileHandler(getAdminFirestore())(request)
 );
 
 export const reportClientErrors = onCall(
   'reportClientErrors',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./security/reportClientErrors'),
+  ({ createReportClientErrorsHandler }, request) =>
     createReportClientErrorsHandler(getAdminFirestore(), guestActionTokenSecret.value())(request)
 );
 
 export const deleteErrorLog = onCall(
   'deleteErrorLog',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createDeleteErrorLogHandler(getAdminFirestore())(request)
+  () => import('./security/manageErrorLogs'),
+  ({ createDeleteErrorLogHandler }, request) =>
+    createDeleteErrorLogHandler(getAdminFirestore())(request)
 );
 
 export const clearErrorLogs = onCall(
   'clearErrorLogs',
   { ...CANONICAL_CALLABLE_OPTIONS, timeoutSeconds: 120 },
-  async (request) =>
+  () => import('./security/manageErrorLogs'),
+  ({ createClearErrorLogsHandler }, request) =>
     createClearErrorLogsHandler(getAdminFirestore(), guestActionTokenSecret.value())(request)
 );
 
 export const revokeOwnAdministratorSessions = onCall(
   'revokeOwnAdministratorSessions',
   CANONICAL_CALLABLE_OPTIONS,
-  (request) => createRevokeOwnAdministratorSessionsHandler(getAdminFirestore())(request)
+  () => import('./security/administratorSession'),
+  ({ createRevokeOwnAdministratorSessionsHandler }, request) =>
+    createRevokeOwnAdministratorSessionsHandler(getAdminFirestore())(request)
 );
 
 export const executeCanonicalCommand = onCall(
   'executeCanonicalCommand',
   GUEST_SECRET_CALLABLE_OPTIONS,
-  async (request) => createExecuteCanonicalCommandHandler(getAdminFirestore())(request)
+  () => import('./canonical/commands/executeCanonicalCommandCallable'),
+  ({ createExecuteCanonicalCommandHandler }, request) =>
+    createExecuteCanonicalCommandHandler(getAdminFirestore())(request)
 );
 
 export const executeGuestCanonicalCommand = onCall(
   'executeGuestCanonicalCommand',
   { ...GUEST_SECRET_CALLABLE_OPTIONS, guestAttempts: true },
-  async (request) =>
+  () => import('./canonical/commands/executeGuestCanonicalCommandCallable'),
+  ({ createExecuteGuestCanonicalCommandHandler }, request) =>
     createExecuteGuestCanonicalCommandHandler(
       getAdminFirestore(),
       GUEST_RESERVATION_ACTIVE_LIMITS
@@ -285,161 +394,211 @@ export const executeGuestCanonicalCommand = onCall(
 export const queryLessonBookingReadModels = onCall(
   'queryLessonBookingReadModels',
   GUEST_SECRET_CALLABLE_OPTIONS,
-  async (request) => createQueryLessonBookingReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryLessonBookingReadModelsCallable'),
+  ({ createQueryLessonBookingReadModelsHandler }, request) =>
+    createQueryLessonBookingReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryManagedParticipantPickerReadModels = onCall(
   'queryManagedParticipantPickerReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryManagedParticipantPickerReadModelsCallable'),
+  ({ createQueryManagedParticipantPickerReadModelsHandler }, request) =>
     createQueryManagedParticipantPickerReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryBookingProposalReadModels = onCall(
   'queryBookingProposalReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryBookingProposalReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryBookingProposalReadModelsCallable'),
+  ({ createQueryBookingProposalReadModelsHandler }, request) =>
+    createQueryBookingProposalReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryBookingChangeRequestReadModels = onCall(
   'queryBookingChangeRequestReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryBookingChangeRequestReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryBookingChangeRequestReadModelsCallable'),
+  ({ createQueryBookingChangeRequestReadModelsHandler }, request) =>
+    createQueryBookingChangeRequestReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryParticipantInstructorAccessReadModels = onCall(
   'queryParticipantInstructorAccessReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryParticipantInstructorAccessReadModelsCallable'),
+  ({ createQueryParticipantInstructorAccessReadModelsHandler }, request) =>
     createQueryParticipantInstructorAccessReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryCourseEnrollmentReadModels = onCall(
   'queryCourseEnrollmentReadModels',
   GUEST_SECRET_CALLABLE_OPTIONS,
-  async (request) => createQueryCourseEnrollmentReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryCourseEnrollmentReadModelsCallable'),
+  ({ createQueryCourseEnrollmentReadModelsHandler }, request) =>
+    createQueryCourseEnrollmentReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryCourseCatalogReadModels = onCall(
   'queryCourseCatalogReadModels',
   GUEST_SECRET_CALLABLE_OPTIONS,
-  async (request) => createQueryCourseCatalogReadModelsHandler(getAdminFirestore(), guestActionTokenSecret.value())(request)
+  () => import('./canonical/readModels/queryCourseCatalogReadModelsCallable'),
+  ({ createQueryCourseCatalogReadModelsHandler }, request) =>
+    createQueryCourseCatalogReadModelsHandler(
+      getAdminFirestore(),
+      guestActionTokenSecret.value()
+    )(request)
 );
 
 export const queryCourseAttendanceReadModels = onCall(
   'queryCourseAttendanceReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryCourseAttendanceReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryCourseAttendanceReadModelsCallable'),
+  ({ createQueryCourseAttendanceReadModelsHandler }, request) =>
+    createQueryCourseAttendanceReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryInstructorCourseAssignmentReadModels = onCall(
   'queryInstructorCourseAssignmentReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryInstructorCourseAssignmentReadModelsCallable'),
+  ({ createQueryInstructorCourseAssignmentReadModelsHandler }, request) =>
     createQueryInstructorCourseAssignmentReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminIssueReadModels = onCall(
   'queryAdminIssueReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminIssueReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminIssueReadModelsCallable'),
+  ({ createQueryAdminIssueReadModelsHandler }, request) =>
+    createQueryAdminIssueReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminFinanceReadModels = onCall(
   'queryAdminFinanceReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminFinanceReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminFinanceReadModelsCallable'),
+  ({ createQueryAdminFinanceReadModelsHandler }, request) =>
+    createQueryAdminFinanceReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAccountWalletHistory = onCall(
   'queryAccountWalletHistory',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAccountWalletHistoryHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAccountWalletHistoryCallable'),
+  ({ createQueryAccountWalletHistoryHandler }, request) =>
+    createQueryAccountWalletHistoryHandler(getAdminFirestore())(request)
 );
 
 export const resolveInstructorLessonRevenue = onCall(
   'resolveInstructorLessonRevenue',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createResolveInstructorLessonRevenueHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/resolveInstructorLessonRevenueCallable'),
+  ({ createResolveInstructorLessonRevenueHandler }, request) =>
+    createResolveInstructorLessonRevenueHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminCourseReadModels = onCall(
   'queryAdminCourseReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminCourseReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminCourseReadModelsCallable'),
+  ({ createQueryAdminCourseReadModelsHandler }, request) =>
+    createQueryAdminCourseReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminCourseEnrollmentReadModels = onCall(
   'queryAdminCourseEnrollmentReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminCourseEnrollmentReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminCourseEnrollmentReadModelsCallable'),
+  ({ createQueryAdminCourseEnrollmentReadModelsHandler }, request) =>
+    createQueryAdminCourseEnrollmentReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminIdentityReadModels = onCall(
   'queryAdminIdentityReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminIdentityReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminIdentityReadModelsCallable'),
+  ({ createQueryAdminIdentityReadModelsHandler }, request) =>
+    createQueryAdminIdentityReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryAdminPlannerReadModels = onCall(
   'queryAdminPlannerReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryAdminPlannerReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryAdminPlannerReadModelsCallable'),
+  ({ createQueryAdminPlannerReadModelsHandler }, request) =>
+    createQueryAdminPlannerReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryInstructorOccupancyReadModels = onCall(
   'queryInstructorOccupancyReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryInstructorOccupancyReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryInstructorOccupancyReadModelsCallable'),
+  ({ createQueryInstructorOccupancyReadModelsHandler }, request) =>
+    createQueryInstructorOccupancyReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryParticipantOccupancyReadModels = onCall(
   'queryParticipantOccupancyReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryParticipantOccupancyReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryParticipantOccupancyReadModelsCallable'),
+  ({ createQueryParticipantOccupancyReadModelsHandler }, request) =>
+    createQueryParticipantOccupancyReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryBookingInstructorCatalogueReadModels = onCall(
   'queryBookingInstructorCatalogueReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryBookingInstructorCatalogueReadModelsCallable'),
+  ({ createQueryBookingInstructorCatalogueReadModelsHandler }, request) =>
     createQueryBookingInstructorCatalogueReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryLessonPricingSettingsReadModel = onCall(
   'queryLessonPricingSettingsReadModel',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryLessonPricingSettingsReadModelHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryLessonPricingSettingsReadModelCallable'),
+  ({ createQueryLessonPricingSettingsReadModelHandler }, request) =>
+    createQueryLessonPricingSettingsReadModelHandler(getAdminFirestore())(request)
 );
 
 export const queryEmailDeliverySettingsReadModel = onCall(
   'queryEmailDeliverySettingsReadModel',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryEmailDeliverySettingsReadModelHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryEmailDeliverySettingsReadModelCallable'),
+  ({ createQueryEmailDeliverySettingsReadModelHandler }, request) =>
+    createQueryEmailDeliverySettingsReadModelHandler(getAdminFirestore())(request)
 );
 
 export const queryOutboxDeadLetterReadModel = onCall(
   'queryOutboxDeadLetterReadModel',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryOutboxDeadLetterReadModelHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryOutboxDeadLetterReadModelCallable'),
+  ({ createQueryOutboxDeadLetterReadModelHandler }, request) =>
+    createQueryOutboxDeadLetterReadModelHandler(getAdminFirestore())(request)
 );
 
 export const queryInstructorReviewReadModels = onCall(
   'queryInstructorReviewReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryInstructorReviewReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryInstructorReviewReadModelsCallable'),
+  ({ createQueryInstructorReviewReadModelsHandler }, request) =>
+    createQueryInstructorReviewReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryParticipantProgressReadModels = onCall(
   'queryParticipantProgressReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) => createQueryParticipantProgressReadModelsHandler(getAdminFirestore())(request)
+  () => import('./canonical/readModels/queryParticipantProgressReadModelsCallable'),
+  ({ createQueryParticipantProgressReadModelsHandler }, request) =>
+    createQueryParticipantProgressReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryParticipantProgressHistoryReadModels = onCall(
   'queryParticipantProgressHistoryReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryParticipantProgressHistoryReadModelsCallable'),
+  ({ createQueryParticipantProgressHistoryReadModelsHandler }, request) =>
     createQueryParticipantProgressHistoryReadModelsHandler(
       getAdminFirestore(),
       guestActionTokenSecret.value()
@@ -449,7 +608,9 @@ export const queryParticipantProgressHistoryReadModels = onCall(
 export const queryInstructorParticipantRecommendationHistoryReadModels = onCall(
   'queryInstructorParticipantRecommendationHistoryReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () =>
+    import('./canonical/readModels/queryInstructorParticipantRecommendationHistoryReadModelsCallable'),
+  ({ createQueryInstructorParticipantRecommendationHistoryReadModelsHandler }, request) =>
     createQueryInstructorParticipantRecommendationHistoryReadModelsHandler(
       getAdminFirestore(),
       guestActionTokenSecret.value()
@@ -459,14 +620,16 @@ export const queryInstructorParticipantRecommendationHistoryReadModels = onCall(
 export const queryParticipantAchievementsReadModels = onCall(
   'queryParticipantAchievementsReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryParticipantAchievementsReadModelsCallable'),
+  ({ createQueryParticipantAchievementsReadModelsHandler }, request) =>
     createQueryParticipantAchievementsReadModelsHandler(getAdminFirestore())(request)
 );
 
 export const queryParticipantLessonFeedbackReadModels = onCall(
   'queryParticipantLessonFeedbackReadModels',
   CANONICAL_CALLABLE_OPTIONS,
-  async (request) =>
+  () => import('./canonical/readModels/queryParticipantLessonFeedbackReadModelsCallable'),
+  ({ createQueryParticipantLessonFeedbackReadModelsHandler }, request) =>
     createQueryParticipantLessonFeedbackReadModelsHandler(getAdminFirestore(), () =>
       guestActionTokenSecret.value()
     )(request)
@@ -485,6 +648,7 @@ export const deliverDomainOutboxOnCreate = onDocumentCreated(
   async (event) => {
     const outboxId = event.params.outboxId;
     if (!outboxId) return;
+    const { deliverCreatedDomainOutbox } = await loadOutboxDelivery();
     await deliverCreatedDomainOutbox(getAdminFirestore(), outboxId);
   }
 );
@@ -499,6 +663,7 @@ export const scheduledDeliverDomainOutbox = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { deliverDueDomainOutbox } = await loadOutboxDelivery();
     const result = await deliverDueDomainOutbox(getAdminFirestore());
     console.log(
       JSON.stringify({
@@ -526,7 +691,9 @@ export const scheduledPurgeExpiredNotifications = onSchedule(
   },
   async () => {
     const firestore = getAdminFirestore();
+    const { purgeExpiredNotifications } = await loadNotificationPurge();
     const deletedCount = await purgeExpiredNotifications(firestore);
+    const { purgeTerminalDomainOutbox } = await loadOutboxRetention();
     const outbox = await purgeTerminalDomainOutbox(firestore);
     console.log(
       JSON.stringify({
@@ -549,6 +716,7 @@ export const scheduledReconcileGuestConfirmationMismatches = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { runScheduledGuestConfirmationReconciliation } = await loadGuestConfirmationScheduler();
     const result = await runScheduledGuestConfirmationReconciliation(getAdminFirestore());
     console.log(
       JSON.stringify({
@@ -571,6 +739,7 @@ const GUEST_RECONCILIATION_TRIGGER_OPTIONS = {
 export const syncInstructorLessonRevenueBooking = onDocumentWritten(
   { ...GUEST_RECONCILIATION_TRIGGER_OPTIONS, document: 'bookings/{bookingId}' },
   async (event) => {
+    const { syncInstructorLessonRevenue } = await loadLessonRevenueProjection();
     await syncInstructorLessonRevenue(getAdminFirestore(), event.params.bookingId);
   }
 );
@@ -578,7 +747,8 @@ export const syncInstructorLessonRevenueBooking = onDocumentWritten(
 export const syncInstructorLessonRevenuePayment = onDocumentWritten(
   { ...GUEST_RECONCILIATION_TRIGGER_OPTIONS, document: 'payments/{paymentId}' },
   async (event) => {
-    await syncInstructorLessonRevenuePaymentWrite(
+    const { syncInstructorLessonRevenuePayment } = await loadLessonRevenueProjection();
+    await syncInstructorLessonRevenuePayment(
       getAdminFirestore(),
       event.data?.before.data(),
       event.data?.after.data()
@@ -588,6 +758,7 @@ export const syncInstructorLessonRevenuePayment = onDocumentWritten(
 export const syncGuestBookingConfirmationWork = onDocumentWritten(
   { ...GUEST_RECONCILIATION_TRIGGER_OPTIONS, document: 'bookings/{bookingId}' },
   async (event) => {
+    const { syncGuestConfirmationWrite } = await loadGuestConfirmationWork();
     await syncGuestConfirmationWrite(
       getAdminFirestore(),
       'bookings',
@@ -600,6 +771,7 @@ export const syncGuestBookingConfirmationWork = onDocumentWritten(
 export const syncGuestEnrollmentConfirmationWork = onDocumentWritten(
   { ...GUEST_RECONCILIATION_TRIGGER_OPTIONS, document: 'course_enrollments/{enrollmentId}' },
   async (event) => {
+    const { syncGuestConfirmationWrite } = await loadGuestConfirmationWork();
     await syncGuestConfirmationWrite(
       getAdminFirestore(),
       'course_enrollments',
@@ -612,6 +784,7 @@ export const syncGuestEnrollmentConfirmationWork = onDocumentWritten(
 export const syncGuestPaymentConfirmationWork = onDocumentWritten(
   { ...GUEST_RECONCILIATION_TRIGGER_OPTIONS, document: 'payments/{paymentId}' },
   async (event) => {
+    const { syncGuestConfirmationWrite } = await loadGuestConfirmationWork();
     await syncGuestConfirmationWrite(
       getAdminFirestore(),
       'payments',
@@ -632,6 +805,7 @@ export const scheduledExpireGuestLessonReservations = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { sweepExpiredGuestLessonReservations } = await loadLessonReservationSweep();
     const result = await sweepExpiredGuestLessonReservations(getAdminFirestore());
     console.log(
       `Expired guest lesson reservations scanned ${result.scannedCandidates} candidate(s).`
@@ -649,6 +823,7 @@ export const scheduledExpireGuestCourseReservations = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { sweepExpiredGuestCourseReservations } = await loadCourseReservationSweep();
     const result = await sweepExpiredGuestCourseReservations(getAdminFirestore());
     console.log(
       JSON.stringify({
@@ -678,6 +853,7 @@ export const scheduledResolveLessonBookingAttendanceOutcomes = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { sweepLessonBookingAttendanceOutcomes } = await loadLessonOutcomeSweep();
     const result = await sweepLessonBookingAttendanceOutcomes(getAdminFirestore());
     console.log('Lesson booking attendance outcome sweep completed.', {
       candidateSource: result.candidateSource,
@@ -706,6 +882,7 @@ export const scheduledResolveCourseEnrollmentOutcomes = onSchedule(
     maxInstances: 1,
   },
   async () => {
+    const { sweepCourseEnrollmentOutcomes } = await loadEnrollmentOutcomeSweep();
     const result = await sweepCourseEnrollmentOutcomes(getAdminFirestore());
     console.log('CourseEnrollment outcome sweep completed.', result);
   }
@@ -728,6 +905,7 @@ export const syncLessonBookingAttendanceOutcomeWork = onDocumentWritten(
     const afterData = event.data?.after.exists
       ? (event.data.after.data() as Record<string, unknown>)
       : undefined;
+    const { syncLessonBookingAttendanceOutcomeWorkForBookingWrite } = await loadLessonOutcomeWork();
     const outcome = await syncLessonBookingAttendanceOutcomeWorkForBookingWrite(
       getAdminFirestore(),
       {
@@ -754,6 +932,7 @@ export const syncCourseEnrollmentOutcomeWork = onDocumentWritten(
     const afterData = event.data?.after.exists
       ? (event.data.after.data() as Record<string, unknown>)
       : undefined;
+    const { syncCourseEnrollmentOutcomeWorkForEnrollmentWrite } = await loadEnrollmentOutcomeWork();
     const outcome = await syncCourseEnrollmentOutcomeWorkForEnrollmentWrite(getAdminFirestore(), {
       rawEnrollmentId: event.params.enrollmentId,
       afterData,
@@ -762,4 +941,5 @@ export const syncCourseEnrollmentOutcomeWork = onDocumentWritten(
   }
 );
 
-markModulesLoaded();
+// Startup lasts until the handler of this container is loaded as well.
+void ownModule.then(markModulesLoaded);

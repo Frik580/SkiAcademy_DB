@@ -172,21 +172,29 @@ it.each(['success', 'denied'] as const)(
 );
 
 it('filters another participant audience even in an authorized shared course', async () => {
-  mocks.callFunction.mockImplementation((_, { threadId, cursor }) => {
-    if (threadId === 'foreign-course') {
-      return Promise.reject({ code: 'functions/permission-denied' });
-    }
-    return Promise.resolve(
-      cursor
-        ? response([message('for-a', 'a', threadId)])
-        : response([message('for-b', 'b', threadId)], true)
-    );
-  });
+  mocks.callFunction
+    .mockResolvedValueOnce({
+      threads: [
+        { threadId: 'foreign-course', denied: true },
+        {
+          threadId: 'shared-course',
+          ...response([message('for-b', 'b', 'shared-course')], true),
+        },
+      ],
+    })
+    // The next page of one chat is an ordinary request.
+    .mockResolvedValueOnce(response([message('for-a', 'a', 'shared-course')]));
   const view = renderHook(() =>
     useLessonHomeworkHistory(['shared-course', 'foreign-course'], 'a', 'account', true)
   );
   await waitFor(() => {
     expect(view.result.current.items.map((item) => item.id)).toEqual(['for-a']);
     expect(view.result.current.denied).toEqual(['foreign-course']);
+  });
+  expect(mocks.callFunction).toHaveBeenCalledTimes(2);
+  expect(mocks.callFunction.mock.calls[1][1]).toMatchObject({
+    threadId: 'shared-course',
+    take: 20,
+    cursor: { id: 'for-b' },
   });
 });

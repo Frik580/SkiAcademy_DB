@@ -45,6 +45,7 @@ function respond(messages: ChatMessage[], hasMore = false): HomeworkPage {
     hasMore,
   };
 }
+type BatchInput = { threads: { threadId: string }[] };
 function mockFirstHistoryPage() {
   const first = Array.from({ length: 21 }, (_, i) => item(String(40 - i)));
   mocks.callFunction
@@ -269,17 +270,15 @@ it('clears loaded history when the callable reports expired authentication', asy
   expect(mocks.callFunction).toHaveBeenCalledTimes(3);
 });
 
-it('denies history without retry when parallel reads report offline and expired authentication', async () => {
-  mocks.callFunction
-    .mockRejectedValueOnce(new Error('offline'))
-    .mockRejectedValueOnce({ code: 'functions/unauthenticated' });
+it('denies history without retry when a request for several chats reports expired authentication', async () => {
+  mocks.callFunction.mockRejectedValueOnce({ code: 'functions/unauthenticated' });
   render(view('a', 'lesson', [source('a'), source('b')]));
   expand();
   await screen.findByRole('alert');
   expect(screen.queryAllByRole('article')).toHaveLength(0);
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
   expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
-  expect(mocks.callFunction).toHaveBeenCalledTimes(2);
+  expect(mocks.callFunction).toHaveBeenCalledTimes(1);
 });
 
 it('closes pending history and safely reloads it on reopening', async () => {
@@ -307,22 +306,40 @@ it('discovers all 50 sources and excludes unrelated family Participants', async 
     source(`chat-${String(i).padStart(2, '0')}`)
   );
   sources.push({ threadId: 'foreign', label: 'Foreign', participantIds: ['other-child'] });
-  const finishFirstReads: (() => void)[] = [];
-  mocks.callFunction.mockImplementation((_, { threadId }) => {
-    const page = respond([item(threadId.slice(-2))]);
-    if (finishFirstReads.length >= 4) return Promise.resolve(page);
-    return new Promise<void>((resolve) => finishFirstReads.push(resolve)).then(() => page);
-  });
+  mocks.callFunction.mockImplementation(async (_, { threads }: BatchInput) => ({
+    threads: threads.map(({ threadId }) => ({
+      threadId,
+      ...respond([item(threadId.slice(-2))]),
+    })),
+  }));
   render(view('a', 'lesson', sources));
   expand();
-  await waitFor(() => expect(mocks.callFunction).toHaveBeenCalledTimes(4));
-  await act(async () => finishFirstReads.forEach((finish) => finish()));
   await screen.findByText(/Homework 49/);
   expect(screen.getAllByRole('article')).toHaveLength(20);
   expect(screen.queryByRole('combobox')).toBeNull();
-  expect(mocks.callFunction.mock.calls.map(([, { threadId }]) => threadId)).toEqual(
-    sources.slice(0, 50).map(({ threadId }) => threadId)
+  const batches = mocks.callFunction.mock.calls.map(([, { threads }]) =>
+    (threads as BatchInput['threads']).map(({ threadId }) => threadId)
   );
+  expect(batches.map(({ length }) => length)).toEqual([20, 20, 10]);
+  expect(batches.flat()).toEqual(sources.slice(0, 50).map(({ threadId }) => threadId));
+  expect(mocks.callFunction).toHaveBeenNthCalledWith(
+    1,
+    'queryChatMessages',
+    {
+      threads: batches[0].map((threadId) => ({ threadId, take: 1 })),
+      homeworkOnly: true,
+      includeArchivedHomework: true,
+    },
+    { idempotencyKey: expect.any(String), maxAttempts: 1 }
+  );
+});
+
+it('offers a retry when the answer misses a requested chat', async () => {
+  mocks.callFunction.mockResolvedValueOnce({ threads: [{ threadId: 'a', ...respond([item('01')]) }] });
+  render(view('a', 'lesson', [source('a'), source('b')]));
+  expand();
+  expect(await screen.findByRole('button', { name: 'Retry' })).toBeVisible();
+  expect(screen.queryByText(translations.en.lessonHomeworkEmpty)).toBeNull();
 });
 
 it.each(['en', 'ru'])('renders localized empty state in %s', async (language) => {

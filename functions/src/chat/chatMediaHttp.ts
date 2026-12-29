@@ -1,9 +1,8 @@
 import { getAuth } from 'firebase-admin/auth';
 import { getStorage } from 'firebase-admin/storage';
-import { HttpsError, onRequest } from 'firebase-functions/v2/https';
+import { HttpsError, type onRequest } from 'firebase-functions/v2/https';
 import { getOrInitApp } from '../adminApp';
 import { getAdminFirestore } from '../adminFirestore';
-import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitRequest } from '../security/requestAdmission';
 import { mediaDigest, withLiveMediaUpload } from '../security/liveMediaUploadQuota';
 import {
@@ -259,16 +258,3 @@ export const handleBookingChatMedia: Parameters<typeof onRequest>[0] = async (re
     });
   }
 };
-
-export const bookingChatMedia = onRequest(
-  {
-    ...stagingHttpCanaryRuntime,
-    region: 'us-central1',
-    memory: '512MiB',
-    concurrency: 1,
-    timeoutSeconds: 120,
-    maxInstances: 10,
-    cors: true,
-  },
-  handleBookingChatMedia
-);

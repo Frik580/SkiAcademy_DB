@@ -33,8 +33,8 @@ export function createQueryCourseAttendanceReadModelsHandler(firestore: Firestor
     }
 
     try {
-      await requireLiveAccount(firestore, parsedAccountId.data);
       const readContext = createReadModelRequestContext(firestore);
+      await requireLiveAccount(firestore, parsedAccountId.data, readContext);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor_roster') {

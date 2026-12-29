@@ -186,20 +186,23 @@ export async function queryCourseAttendanceReadModels(
   );
   assertInstructorCourseRosterReadAccess({ instructorId, course, courseDays });
   const enrollments = await loadInstructorRosterEnrollments(firestore, courseId);
-  const attendanceSnapshots = await Promise.all(
-    Array.from(
-      { length: Math.ceil(enrollments.length / FIRESTORE_IN_QUERY_MAX_VALUES) },
-      (_, index) =>
-        readContext.attendancesForEnrollments(
-          enrollments
-            .slice(
-              index * FIRESTORE_IN_QUERY_MAX_VALUES,
-              (index + 1) * FIRESTORE_IN_QUERY_MAX_VALUES
-            )
-            .map((enrollment) => enrollment.enrollmentId)
-        )
-    )
-  );
+  const [attendanceSnapshots] = await Promise.all([
+    Promise.all(
+      Array.from(
+        { length: Math.ceil(enrollments.length / FIRESTORE_IN_QUERY_MAX_VALUES) },
+        (_, index) =>
+          readContext.attendancesForEnrollments(
+            enrollments
+              .slice(
+                index * FIRESTORE_IN_QUERY_MAX_VALUES,
+                (index + 1) * FIRESTORE_IN_QUERY_MAX_VALUES
+              )
+              .map((enrollment) => enrollment.enrollmentId)
+          )
+      )
+    ),
+    readContext.loadParticipants(enrollments.map((enrollment) => enrollment.participantId)),
+  ]);
   const attendanceDocumentsById = new Map(
     attendanceSnapshots.flatMap((snapshot) =>
       snapshot.docs.map((document) => [document.id, document] as const)

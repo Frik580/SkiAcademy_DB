@@ -34,10 +34,8 @@ import {
 import { createAuthoritativeCommandClock } from '../commands/commandClock';
 import { createProductionCanonicalCommands } from '../commands/canonicalCommands';
 import { createFirestoreCanonicalTransactionExecutor } from '../transactions/firestoreTransactionExecutor';
-import {
-  GUEST_RESERVATION_ACTIVE_LIMITS,
-  type GuestReservationAdmissionPolicy,
-} from '../commands/guestReservationAdmission';
+import { GUEST_RESERVATION_ACTIVE_LIMITS } from '../commands/guestReservationActorKey';
+import { type GuestReservationAdmissionPolicy } from '../commands/guestReservationAdmission';
 import {
   buildGuestCommandEnvelopeFromCallable,
   deriveGuestSubjectIdForIntent,

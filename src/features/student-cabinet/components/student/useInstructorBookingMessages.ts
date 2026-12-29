@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ChatMessage } from '../../../../types';
 import { InstructorMessage } from './coachUtils';
-import { subscribeToChatMessages } from '../../../../features/chat';
+import { subscribeChatThreadsMessages } from '../../../../features/chat';
 
 export const useInstructorBookingMessages = (bookingIds: string[], scope = '') => {
   const [attempt, setAttempt] = useState(0);
@@ -28,29 +28,28 @@ export const useInstructorBookingMessages = (bookingIds: string[], scope = '') =
       });
     publish();
 
-    const unsubscribes = ids.map((bookingId) => {
-      return subscribeToChatMessages(
-        bookingId,
-        (messages) => {
-          if (!active) return;
-          const list = [...messages].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
-          localMap.set(bookingId, list);
-          loadedIds.add(bookingId);
-          failedIds.delete(bookingId);
-          publish();
-        },
-        () => {
-          if (!active) return;
-          loadedIds.add(bookingId);
-          failedIds.add(bookingId);
-          publish();
-        }
-      );
-    });
+    const unsubscribe = subscribeChatThreadsMessages(
+      ids,
+      (bookingId, messages) => {
+        if (!active) return;
+        const list = [...messages].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+        localMap.set(bookingId, list);
+        loadedIds.add(bookingId);
+        failedIds.delete(bookingId);
+        publish();
+      },
+      (bookingId) => {
+        if (!active) return;
+        localMap.set(bookingId, []);
+        loadedIds.add(bookingId);
+        failedIds.add(bookingId);
+        publish();
+      }
+    );
 
     return () => {
       active = false;
-      unsubscribes.forEach((unsub) => unsub());
+      unsubscribe();
     };
   }, [bookingKey]);
 

@@ -28,8 +28,8 @@ export function createQueryParticipantOccupancyReadModelsHandler(firestore: Fire
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    await requireLiveAccount(firestore, parsedAccountId.data);
     const readContext = createReadModelRequestContext(firestore);
+    await requireLiveAccount(firestore, parsedAccountId.data, readContext);
     return await queryParticipantOccupancyReadModels(firestore, parsedAccountId.data, input, {
       readContext,
     });

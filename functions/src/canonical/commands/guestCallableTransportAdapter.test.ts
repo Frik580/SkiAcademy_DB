@@ -17,7 +17,7 @@ import {
   parseCallableGuestCommandTransportInput,
 } from './guestCallableTransportAdapter';
 import { createExecuteGuestCanonicalCommandHandler } from './executeGuestCanonicalCommandCallable';
-import { readGuestActionTokenSecret } from './canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from './guestActionTokenSecret';
 
 const bookingId = BookingIdSchema.parse('booking_handler_contract_01');
 const instructorId = InstructorIdSchema.parse('instructor_handler_contract_01');

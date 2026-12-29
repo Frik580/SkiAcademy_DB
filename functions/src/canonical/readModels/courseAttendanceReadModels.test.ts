@@ -74,8 +74,10 @@ function attendanceFirestore(seed: Record<string, Record<string, unknown>>) {
       }),
     };
   };
+  const getAll = (...refs: readonly { get: () => Promise<unknown> }[]) =>
+    Promise.all(refs.map((ref) => ref.get()));
   return {
-    firestore: { collection } as unknown as Firestore,
+    firestore: { collection, getAll } as unknown as Firestore,
     reads,
   };
 }

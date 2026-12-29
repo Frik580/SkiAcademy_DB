@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
+import { chatMessagesRequestCost } from '../chat/chatMessagesRequestCost';
 import { admitRequest } from './requestAdmission';
 
 type Counter = { count: unknown; resetAt: number; deleteAt?: Date };
@@ -102,6 +103,31 @@ describe('admitRequest', () => {
       ).toEqual(expected);
       expect(together.stored('key')).toEqual(oneByOne.stored('key'));
     }
+  });
+
+  it('counts a request for several chats as that many and refuses it whole', async () => {
+    const { db, stored } = fakeFirestore();
+    const admit = (cost?: number) => admitRequest(db, 'key', 120, 1000, undefined, cost);
+    expect(await outcomes([admit(20), admit(), admit(98), admit(2), admit(1)])).toEqual([
+      true,
+      true,
+      true,
+      false,
+      true,
+    ]);
+    expect(stored('key')).toMatchObject({ count: 120 });
+  });
+
+  it.each([
+    [undefined, 1],
+    [{ threadId: 'a' }, 1],
+    [{ threads: 'a' }, 1],
+    [{ threads: [] }, 1],
+    [{ threads: Array(12).fill({}) }, 12],
+    // Refused by validation; the counter must not be driven by an arbitrary length.
+    [{ threads: Array(5000).fill({}) }, 20],
+  ])('prices the chat query %#', (data, cost) => {
+    expect(chatMessagesRequestCost(data)).toBe(cost);
   });
 
   it('counts a request that arrives during a transaction in the next one', async () => {

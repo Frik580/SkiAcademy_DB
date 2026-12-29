@@ -24,7 +24,7 @@ describe('T32.9A.9A individual Booking lifecycle cutover boundary', () => {
     ]) {
       expect(functionsIndex).not.toContain(`export const ${exportName}`);
     }
-    expect(functionsIndex).not.toContain("from './bookings/autoComplete'");
+    expect(functionsIndex).not.toContain("'./bookings/autoComplete'");
   });
 
   it('keeps active app routes off legacy Booking reads and recommendation writes', () => {

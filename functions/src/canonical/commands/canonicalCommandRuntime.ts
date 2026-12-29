@@ -61,8 +61,3 @@ export function createCanonicalCommandRuntime(
     },
   };
 }
-
-export function readGuestActionTokenSecret(): string | undefined {
-  const secret = process.env.GUEST_ACTION_TOKEN_SECRET;
-  return typeof secret === 'string' && secret.trim().length > 0 ? secret.trim() : undefined;
-}

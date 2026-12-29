@@ -1,11 +1,12 @@
 import { createHmac } from 'node:crypto';
 import type { Firestore } from 'firebase-admin/firestore';
 import { HttpsError, type CallableRequest } from 'firebase-functions/v2/https';
-import { deriveGuestReservationActorKey } from '../canonical/commands/guestReservationAdmission';
+import { deriveGuestReservationActorKey } from '../canonical/commands/guestReservationActorKey';
 
 interface WaitingRequest {
   limit: number;
   now: number;
+  cost: number;
   onAttempt?: () => void;
   resolve: (allowed: boolean) => void;
   reject: (error: unknown) => void;
@@ -25,18 +26,22 @@ const waitingByFirestore = new WeakMap<Firestore, Map<string, WaitingRequest[]>>
  *
  * Requests that arrive while this instance is already updating the same counter share the
  * next transaction instead of competing with it. Nobody joins a transaction that has started.
+ *
+ * `cost` is for a request that does the work of several: it is counted as that many, and
+ * refused as a whole when they would not all fit.
  */
 export async function admitRequest(
   firestore: Firestore,
   key: string,
   limit: number,
   now = Date.now(),
-  onAttempt?: () => void
+  onAttempt?: () => void,
+  cost = 1
 ): Promise<void> {
   const allowed = await new Promise<boolean>((resolve, reject) => {
     let waitingByKey = waitingByFirestore.get(firestore);
     if (!waitingByKey) waitingByFirestore.set(firestore, (waitingByKey = new Map()));
-    const request: WaitingRequest = { limit, now, onAttempt, resolve, reject };
+    const request: WaitingRequest = { limit, now, cost, onAttempt, resolve, reject };
     const waiting = waitingByKey.get(key);
     if (waiting) {
       waiting.push(request);
@@ -93,12 +98,12 @@ function admitBatch(
     let storedCount: unknown = data?.count;
     let storedResetAt: unknown = data?.resetAt;
     let next: { count: number; resetAt: number } | undefined;
-    const allowed = batch.map(({ limit, now }) => {
+    const allowed = batch.map(({ limit, now, cost }) => {
       const windowEnd =
         typeof storedResetAt === 'number' && storedResetAt > now ? storedResetAt : undefined;
       const count = windowEnd === undefined ? 0 : Number(storedCount);
-      if (!Number.isFinite(count) || count >= limit) return false;
-      next = { count: count + 1, resetAt: windowEnd ?? now + 60_000 };
+      if (!Number.isFinite(count) || count + cost > limit) return false;
+      next = { count: count + cost, resetAt: windowEnd ?? now + 60_000 };
       storedCount = next.count;
       storedResetAt = next.resetAt;
       return true;
@@ -116,10 +121,10 @@ export function requestPrincipalKey(request: CallableRequest<unknown>, secret: s
   const forwardedFor =
     request.rawRequest.headers['x-forwarded-for'] ??
     (process.env.FUNCTIONS_EMULATOR === 'true'
-      // Windows emulator workers use named pipes, which have no remoteAddress.
-      // Keep missing-address local traffic in one loopback quota; never use this
-      // fallback for deployed ingress.
-      ? (request.rawRequest.socket?.remoteAddress ?? '127.0.0.1')
+      ? // Windows emulator workers use named pipes, which have no remoteAddress.
+        // Keep missing-address local traffic in one loopback quota; never use this
+        // fallback for deployed ingress.
+        (request.rawRequest.socket?.remoteAddress ?? '127.0.0.1')
       : undefined);
   const key = deriveGuestReservationActorKey(forwardedFor, secret);
   if (!key) throw new HttpsError('failed-precondition', 'Request admission is unavailable.');

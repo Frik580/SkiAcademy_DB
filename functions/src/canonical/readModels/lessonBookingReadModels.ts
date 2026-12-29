@@ -1454,16 +1454,22 @@ export async function loadAuthorizedAccountBookingsForCalendarRange(
     range.rangeStart.seconds - ACCOUNT_CALENDAR_MONTH_STARTS_AT_LOOKBACK_SECONDS
   );
   const bookingsById = new Map<string, Booking>();
+  const batchSize = 10;
+  for (let index = 0; index < participantIds.length; index += batchSize) {
+    const snapshots = await Promise.all(
+      participantIds
+        .slice(index, index + batchSize)
+        .map((participantId) =>
+          firestore
+            .collection('bookings')
+            .where('party.participantIds', 'array-contains', participantId)
+            .where('occurrence.interval.startsAt.seconds', '>=', lookbackStartSeconds)
+            .where('occurrence.interval.startsAt.seconds', '<', range.rangeEnd.seconds)
+            .get()
+        )
+    );
 
-  for (const participantId of participantIds) {
-    const snapshot = await firestore
-      .collection('bookings')
-      .where('party.participantIds', 'array-contains', participantId)
-      .where('occurrence.interval.startsAt.seconds', '>=', lookbackStartSeconds)
-      .where('occurrence.interval.startsAt.seconds', '<', range.rangeEnd.seconds)
-      .get();
-
-    for (const doc of snapshot.docs) {
+    for (const doc of snapshots.flatMap((snapshot) => snapshot.docs)) {
       const parsed = parseIfLive(doc.data(), parseBooking);
       if (!parsed || parsed.archival?.isDeleted) {
         continue;
@@ -1804,6 +1810,7 @@ export async function queryLessonBookingReadModels(
       { rangeStart: input.rangeStart!, rangeEnd: input.rangeEnd! },
       { authContext, readContext }
     );
+    await preloadAccountLessonBookings(readContext, accountId, authContext, authorizedBookings);
     const items: LessonBookingReadModel[] = [];
     for (const booking of authorizedBookings) {
       const readModel = await buildLessonBookingReadModel(firestore, accountId, booking, {

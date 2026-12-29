@@ -9,8 +9,8 @@ const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
 vi.mock('firebase-functions/logger', () => ({ error: vi.fn(), warn: vi.fn() }));
 vi.mock('./canonicalCommandRuntime', () => ({
   createCanonicalCommandRuntime: () => ({ createCommands: () => ({ execute }) }),
-  readGuestActionTokenSecret: () => undefined,
 }));
+vi.mock('./guestActionTokenSecret', () => ({ readGuestActionTokenSecret: () => undefined }));
 
 describe('canonical callable unexpected exception diagnostics', () => {
   beforeEach(() => vi.clearAllMocks());

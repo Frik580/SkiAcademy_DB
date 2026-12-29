@@ -4,6 +4,7 @@ export * from './callableTransportAdapter';
 export * from './guestCallableTransportAdapter';
 export * from './resolveCallableAccountContext';
 export * from './canonicalCommandRuntime';
+export * from './guestActionTokenSecret';
 export * from './executeCanonicalCommandCallable';
 export * from './executeGuestCanonicalCommandCallable';
 export * from './idempotentCommandExecution';

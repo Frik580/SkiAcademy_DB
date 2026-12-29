@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deriveGuestReservationActorKey } from './guestReservationAdmission';
+import { deriveGuestReservationActorKey } from './guestReservationActorKey';
 
 describe('guest reservation network key', () => {
   it('accepts the verified single-address IPv4 ingress and HMACs it', () => {
@@ -36,8 +36,6 @@ describe('guest reservation network key', () => {
   it('uses the existing keyed HMAC material rather than the raw address', () => {
     const first = deriveGuestReservationActorKey('203.0.113.9', 'first-secret');
     expect(first).toMatch(/^[a-f0-9]{64}$/);
-    expect(deriveGuestReservationActorKey('203.0.113.9', 'second-secret')).not.toBe(
-      first
-    );
+    expect(deriveGuestReservationActorKey('203.0.113.9', 'second-secret')).not.toBe(first);
   });
 });

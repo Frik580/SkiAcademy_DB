@@ -23,14 +23,18 @@ import {
 } from './lessonBookingReadModels';
 import { buildParticipantAccessTopology } from '../participantAccess/participantAccessAuthorization';
 import { parseParticipant } from '../participantAccess/participantAccessStore';
-import { loadActiveParticipantBlocksForPair } from './participantBlockReadSupport';
+import {
+  loadActiveParticipantBlocksForPair,
+  participantBlockIdsForPair,
+} from './participantBlockReadSupport';
 import {
   createReadModelRequestContext,
   type ReadModelRequestContext,
 } from './readModelRequestContext';
-import {
-  parseIfLive,
-} from './readModelScope';
+import { parseIfLive } from './readModelScope';
+
+/** Participants of one Account asked at the same time. */
+const PARTICIPANT_QUERY_BATCH_SIZE = 10;
 
 function durationMinutesFromInterval(start: CanonicalTimestamp, end: CanonicalTimestamp): number {
   const startMs = start.seconds * 1_000 + start.nanoseconds / 1_000_000;
@@ -47,7 +51,11 @@ async function collectOpenProposalsForParticipant(
   participantId: ParticipantId
 ): Promise<BookingProposal[]> {
   const [legacySnapshot, partySnapshot] = await Promise.all([
-    firestore.collection('booking_proposals').where('participantId', '==', participantId).limit(50).get(),
+    firestore
+      .collection('booking_proposals')
+      .where('participantId', '==', participantId)
+      .limit(50)
+      .get(),
     firestore
       .collection('booking_proposals')
       .where('participantIds', 'array-contains', participantId)
@@ -251,12 +259,37 @@ export async function queryBookingProposalReadModels(
       (management) => management.participantId
     );
     const itemsById = new Map<string, BookingProposalReadModel>();
-
-    for (const participantId of participantIds) {
-      const proposals = await collectOpenProposalsForParticipant(
-        firestore,
-        participantId
+    const open: BookingProposal[][] = [];
+    for (let offset = 0; offset < participantIds.length; offset += PARTICIPANT_QUERY_BATCH_SIZE) {
+      open.push(
+        ...(await Promise.all(
+          participantIds
+            .slice(offset, offset + PARTICIPANT_QUERY_BATCH_SIZE)
+            .map((participantId) => collectOpenProposalsForParticipant(firestore, participantId))
+        ))
       );
+    }
+    // Nothing is loaded for a proposal that is left out below because of its party.
+    const managed = new Set(
+      authContext.participants
+        .map((participant) => participant.participantId)
+        .filter((participantId) => participantIds.includes(participantId))
+    );
+    const authorized = open
+      .flat()
+      .filter((proposal) => proposalParticipantIds(proposal).every((id) => managed.has(id)));
+    await Promise.all([
+      readContext.loadInstructors(authorized.map((proposal) => proposal.instructorId)),
+      readContext.loadParticipantBlocks(
+        authorized.flatMap((proposal) =>
+          proposalParticipantIds(proposal).flatMap((participantId) =>
+            participantBlockIdsForPair(participantId, proposal.instructorId)
+          )
+        )
+      ),
+    ]);
+
+    for (const proposals of open) {
       for (const proposal of proposals) {
         if (itemsById.has(proposal.proposalId)) continue;
         const readModel = await buildAccountProposalReadModel(
@@ -289,12 +322,13 @@ export async function queryBookingProposalReadModels(
     .limit(100)
     .get();
 
-  const items: BookingProposalReadModel[] = [];
-  for (const doc of snapshot.docs) {
+  const proposals = snapshot.docs.flatMap((doc) => {
     const proposal = parseIfLive(doc.data(), parseBookingProposal);
-    if (!proposal || !isOpenProposal(proposal)) {
-      continue;
-    }
+    return proposal && isOpenProposal(proposal) ? [proposal] : [];
+  });
+  await readContext.loadParticipants(proposals.flatMap(proposalParticipantIds));
+  const items: BookingProposalReadModel[] = [];
+  for (const proposal of proposals) {
     const readModel = await buildInstructorProposalReadModel(
       instructorId,
       options.accountId,

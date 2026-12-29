@@ -477,6 +477,53 @@ describe('CA-OPS-01 Function fingerprints on git trees', () => {
     }
   }, 60000);
 
+  it('follows the lazily imported handler of a Function', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ca-ops-01-fp-'));
+    try {
+      git(dir, 'init', '-q');
+      const base = commit(dir, {
+        'functions/package.json': '{"name":"f","version":"1.0.0"}',
+        'functions/src/index.ts': `
+          import './bootstrap';
+          const register = (load) => load;
+          export const alpha = register(() => import('./alpha'));
+          export const beta = register(async () => (await import('./beta')).beta);
+          export const dynamic = register((name) => import(name));
+        `,
+        'functions/src/alpha.ts': "export const alpha = () => import('./shared');\n",
+        'functions/src/beta.ts': 'export const beta = () => 2;\n',
+        'functions/src/shared.ts': 'export const shared = 1;\n',
+        'functions/src/bootstrap.ts': 'globalThis.region = 1;\n',
+      });
+      const shared = commit(dir, { 'functions/src/shared.ts': 'export const shared = 3;\n' });
+      const beta = commit(dir, { 'functions/src/beta.ts': 'export const beta = () => 4;\n' });
+      const bootstrap = commit(dir, {
+        'functions/src/bootstrap.ts': 'globalThis.region = 2;\n',
+      });
+      const reader = createGitTreeReader(dir);
+      const [a, b, c, d] = [base, shared, beta, bootstrap].map(
+        (sha) =>
+          computeFunctionFingerprints({ reader, sha, ids: ['alpha', 'beta', 'dynamic'] }).functions
+      );
+      expect(a.alpha.files).toEqual([
+        'functions/src/alpha.ts',
+        'functions/src/bootstrap.ts',
+        'functions/src/shared.ts',
+      ]);
+      expect(a.alpha.hash).not.toBe(b.alpha.hash);
+      expect(a.beta.hash).toBe(b.beta.hash);
+      expect(b.alpha.hash).toBe(c.alpha.hash);
+      expect(b.beta.hash).not.toBe(c.beta.hash);
+      // The module every Function runs first changes all of them.
+      expect(c.alpha.hash).not.toBe(d.alpha.hash);
+      expect(c.beta.hash).not.toBe(d.beta.hash);
+      // What cannot be followed is treated as changed.
+      expect(a.dynamic).toMatchObject({ hash: null, unknown: expect.any(String) });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
   it('resolves every Production Function at HEAD of this repository', () => {
     const reader = createGitTreeReader(process.cwd());
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();

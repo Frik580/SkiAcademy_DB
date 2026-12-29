@@ -49,6 +49,9 @@ export function createQueryCourseEnrollmentReadModelsHandler(firestore: Firestor
       }
 
       const readContext = createReadModelRequestContext(firestore);
+      if (accountId && input.scope === 'account_hot' && !input.selectedParticipantId) {
+        readContext.startActiveManagementForAccount(accountId);
+      }
       if (accountId) await requireLiveAccount(firestore, accountId, readContext);
 
       if (input.scope === 'instructor_roster' && accountId) {

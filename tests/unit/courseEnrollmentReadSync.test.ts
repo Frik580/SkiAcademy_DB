@@ -13,11 +13,16 @@ import {
   applyScopedHotCourseEnrollmentPage,
   useCourseEnrollmentReadSync,
 } from '../../src/features/course-enrollments/useCourseEnrollmentReadSync';
+import { useAccountCourseSessionStore } from '../../src/features/course-enrollments/accountCourseSessionStore';
+import { useAccountCourseSessionSync } from '../../src/features/course-enrollments/useAccountCourseSessionSync';
 import { useAuthStore } from '../../src/features/auth/authStore';
 
+/** Hot pages and history pages are asked for at the same time, so each has its own answers. */
 const queryMock = vi.hoisted(() => vi.fn());
+const historyMock = vi.hoisted(() => vi.fn());
 vi.mock('../../src/lib/canonical/canonicalReadModelClient', () => ({
-  queryCourseEnrollmentReadModels: queryMock,
+  queryCourseEnrollmentReadModels: (input: { scope: string }) =>
+    input.scope === 'account_history' ? historyMock(input) : queryMock(input),
   queryCourseCatalogReadModels: vi.fn(),
 }));
 
@@ -89,12 +94,15 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
   beforeEach(() => {
     useAuthStore.getState().setFirebaseUser(null);
     useCourseEnrollmentStore.getState().reset();
-    queryMock.mockReset();
-    queryMock.mockImplementation(async (input) => ({
-      scope: input.scope,
-      items: [],
-      hasMore: false,
-    }));
+    useAccountCourseSessionStore.getState().reset();
+    for (const mock of [queryMock, historyMock]) {
+      mock.mockReset();
+      mock.mockImplementation(async (input) => ({
+        scope: input.scope,
+        items: [],
+        hasMore: false,
+      }));
+    }
   });
   afterEach(cleanup);
 
@@ -261,15 +269,12 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
       }
       renderHook(() => useCourseEnrollmentReadSync(true, 'account_sync_01', participantId));
       const hotRequests = Math.ceil(count / 25);
-      await waitFor(() => expect(queryMock).toHaveBeenCalledTimes(hotRequests + 1));
+      await waitFor(() => expect(useCourseEnrollmentStore.getState().loaded).toBe(true));
+      expect(queryMock).toHaveBeenCalledTimes(hotRequests);
+      expect(historyMock).toHaveBeenCalledTimes(1);
       expect([...useCourseEnrollmentStore.getState().items.keys()]).toEqual(
         items.map((item) => item.enrollmentId)
       );
-      expect(useCourseEnrollmentStore.getState().loaded).toBe(true);
-      expect(queryMock.mock.calls.map(([input]) => input.scope)).toEqual([
-        ...Array.from({ length: hotRequests }, () => 'account_hot'),
-        'account_history',
-      ]);
       for (let index = 0; index < hotRequests; index += 1) {
         expect(queryMock.mock.calls[index][0]).toEqual({
           scope: 'account_hot',
@@ -294,11 +299,8 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
       renderHook(() => useCourseEnrollmentReadSync(true, 'account_sync_01', participantId));
       await waitFor(() => expect(useCourseEnrollmentStore.getState().loaded).toBe(true));
       expect(useCourseEnrollmentStore.getState().items.size).toBe(firstCount + remainingCount);
-      expect(queryMock.mock.calls.map(([input]) => input.scope)).toEqual([
-        'account_hot',
-        'account_hot',
-        'account_history',
-      ]);
+      expect(queryMock).toHaveBeenCalledTimes(2);
+      expect(historyMock).toHaveBeenCalledTimes(1);
     }
   );
 
@@ -350,7 +352,7 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
 
   it('completes an empty initial dataset and loads only the first history page', async () => {
     queryMock.mockResolvedValueOnce(page([]));
-    queryMock.mockResolvedValueOnce({
+    historyMock.mockResolvedValueOnce({
       scope: 'account_history',
       items: [{ ...enrollment(9), lifecycle: { status: 'completed' } }],
       hasMore: true,
@@ -361,7 +363,8 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
     expect(useCourseEnrollmentStore.getState().loaded).toBe(true);
     expect(useCourseEnrollmentStore.getState().historyCursor).toBe('history-next');
     expect(useCourseEnrollmentStore.getState().historyHasMore).toBe(true);
-    expect(queryMock).toHaveBeenCalledTimes(2);
+    expect(queryMock).toHaveBeenCalledTimes(1);
+    expect(historyMock).toHaveBeenCalledTimes(1);
   });
 
   it.each(['participant', 'account', 'logout', 'reset'])(
@@ -526,5 +529,124 @@ describe('participant-scoped CourseEnrollment hot sync pagination', () => {
       finish(page([enrollment(1)], true));
     });
     expect(useCourseEnrollmentStore.getState().items.size).toBe(0);
+  });
+
+  it('asks for the history before the hot page is answered and keeps both', async () => {
+    let finishHot!: (value: QueryCourseEnrollmentReadModelsResult) => void;
+    queryMock.mockImplementationOnce(() => new Promise((resolve) => (finishHot = resolve)));
+    historyMock.mockResolvedValueOnce({
+      scope: 'account_history',
+      items: [{ ...enrollment(9), lifecycle: { status: 'completed' } }],
+      hasMore: false,
+    });
+    renderHook(() => useCourseEnrollmentReadSync(true, 'account_sync_01', participantId));
+    await waitFor(() => expect(useCourseEnrollmentStore.getState().items.size).toBe(1));
+    expect(useCourseEnrollmentStore.getState().loaded).toBe(false);
+    await act(async () => finishHot(page([enrollment(1)])));
+    expect([...useCourseEnrollmentStore.getState().items.keys()].sort()).toEqual([
+      'enrollment_01',
+      'enrollment_09',
+    ]);
+    expect(useCourseEnrollmentStore.getState().loaded).toBe(true);
+  });
+
+  it('keeps a Course that has just ended when the clock of the device is behind', async () => {
+    let finishHot!: (value: QueryCourseEnrollmentReadModelsResult) => void;
+    queryMock.mockImplementationOnce(() => new Promise((resolve) => (finishHot = resolve)));
+    // Confirmed and not ended by the clock here, yet the server already gives it as history.
+    historyMock.mockResolvedValueOnce({
+      scope: 'account_history',
+      items: [enrollment(5)],
+      hasMore: false,
+    });
+    renderHook(() => useCourseEnrollmentReadSync(true, 'account_sync_01', participantId));
+    await waitFor(() => expect(useCourseEnrollmentStore.getState().items.size).toBe(1));
+    await act(async () => finishHot(page([enrollment(1)])));
+    expect([...useCourseEnrollmentStore.getState().items.keys()].sort()).toEqual([
+      'enrollment_01',
+      'enrollment_05',
+    ]);
+  });
+
+  it('keeps the history and reports the error when only the hot page fails', async () => {
+    queryMock.mockRejectedValueOnce(new Error('hot failed'));
+    historyMock.mockResolvedValueOnce({
+      scope: 'account_history',
+      items: [{ ...enrollment(9), lifecycle: { status: 'completed' } }],
+      hasMore: false,
+    });
+    renderHook(() => useCourseEnrollmentReadSync(true, 'account_sync_01', participantId));
+    await waitFor(() => expect(useCourseEnrollmentStore.getState().historyLoading).toBe(false));
+    expect(useCourseEnrollmentStore.getState()).toMatchObject({
+      loaded: false,
+      hotLoading: false,
+      error: 'hot failed',
+    });
+    expect(useCourseEnrollmentStore.getState().items.size).toBe(1);
+  });
+
+  describe('while the hot enrollments of the whole Account are being read', () => {
+    const accountId = 'account_sync_01';
+    const useBoth = (participant: string | undefined, account: string | undefined = accountId) => {
+      useAccountCourseSessionSync(Boolean(account), account);
+      useCourseEnrollmentReadSync(Boolean(account), account, participant);
+    };
+    let finish!: (value: QueryCourseEnrollmentReadModelsResult) => void;
+    let fail!: (error: Error) => void;
+    beforeEach(() => {
+      useAuthStore.getState().setFirebaseUser({ uid: accountId } as User);
+      queryMock.mockImplementationOnce(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = resolve;
+            fail = reject;
+          })
+      );
+    });
+
+    it('takes the Participant out of that answer without a request of its own', async () => {
+      renderHook(() => useBoth(participantId));
+      await act(async () => finish(page([enrollment(1), enrollment(2, 1, 'participant_sync_02')])));
+      expect(queryMock).toHaveBeenCalledTimes(1);
+      expect(queryMock.mock.calls[0][0]).toEqual({ scope: 'account_hot' });
+      expect([...useCourseEnrollmentStore.getState().items.keys()]).toEqual(['enrollment_01']);
+      expect(useCourseEnrollmentStore.getState().loaded).toBe(true);
+      expect(useAccountCourseSessionStore.getState().items).toHaveLength(2);
+    });
+
+    it('asks for the Participant itself when that answer fails', async () => {
+      queryMock.mockResolvedValueOnce(page([enrollment(1)]));
+      renderHook(() => useBoth(participantId));
+      await act(async () => fail(new Error('account failed')));
+      await waitFor(() => expect(useCourseEnrollmentStore.getState().loaded).toBe(true));
+      expect(queryMock.mock.calls[1][0]).toEqual({
+        scope: 'account_hot',
+        selectedParticipantId: participantId,
+      });
+      expect(useCourseEnrollmentStore.getState().items.has('enrollment_01')).toBe(true);
+    });
+
+    it('asks again for a Participant selected after it', async () => {
+      const { rerender } = renderHook(({ participant }) => useBoth(participant), {
+        initialProps: { participant: participantId },
+      });
+      await act(async () => finish(page([enrollment(1), enrollment(2, 1, 'participant_sync_02')])));
+      queryMock.mockResolvedValueOnce(page([enrollment(2, 3, 'participant_sync_02')]));
+      rerender({ participant: 'participant_sync_02' });
+      await waitFor(() => expect(useCourseEnrollmentStore.getState().loaded).toBe(true));
+      expect(queryMock).toHaveBeenCalledTimes(2);
+      expect(useCourseEnrollmentStore.getState().items.get('enrollment_02')?.revision).toBe(3);
+    });
+
+    it('drops the answer of the previous Account', async () => {
+      const { rerender } = renderHook(({ account }) => useBoth(participantId, account), {
+        initialProps: { account: accountId as string | undefined },
+      });
+      act(() => useAuthStore.getState().setFirebaseUser({ uid: 'account_sync_02' } as User));
+      rerender({ account: 'account_sync_02' });
+      await act(async () => finish(page([enrollment(1)])));
+      expect(useCourseEnrollmentStore.getState().items.size).toBe(0);
+      expect(useAccountCourseSessionStore.getState().items).toHaveLength(0);
+    });
   });
 });

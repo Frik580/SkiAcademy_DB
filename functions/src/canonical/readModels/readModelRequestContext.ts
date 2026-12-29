@@ -32,6 +32,7 @@ const ATTENDANCES_FOR_ENROLLMENTS_MAX_IDS = 30;
  * This is not a domain maximum; callers must keep paging until a short page.
  */
 export const ACTIVE_ACCOUNT_MANAGEMENT_QUERY_PAGE_SIZE = 50;
+const ACCOUNT_MANAGEMENT_PAGE_SIZE = 50;
 
 /** Admin `getAll` batch size; billed read count is unchanged vs per-doc gets. */
 const GET_ALL_MAX_IDS = 100;
@@ -62,6 +63,7 @@ export class ReadModelRequestContext {
   private readonly accountRecordById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly accountById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly participantById = new Map<string, Promise<DocumentSnapshot>>();
+  private readonly managementPageByAccountId = new Map<string, Promise<QuerySnapshot>>();
   private readonly participantManagementById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly instructorById = new Map<string, Promise<DocumentSnapshot>>();
   private readonly courseById = new Map<string, Promise<DocumentSnapshot>>();
@@ -471,6 +473,31 @@ export class ReadModelRequestContext {
       }
       return collected;
     });
+  }
+
+  /**
+   * Starts reading the management of an Account together with the Account itself. It decides
+   * nothing: callers await both and check the Account before they use or return anything.
+   */
+  startActiveManagementForAccount(accountId: AccountId): void {
+    // A refused Account is answered without awaiting this read.
+    this.allActiveManagementForAccount(accountId).catch(() => undefined);
+  }
+
+  /** Management records of one Account for its progress and achievements, of any status. */
+  managementPageForAccount(accountId: AccountId): Promise<QuerySnapshot> {
+    return this.memoize(this.managementPageByAccountId, accountId, async () =>
+      this.firestore
+        .collection('participant_management')
+        .where('accountId', '==', accountId)
+        .limit(ACCOUNT_MANAGEMENT_PAGE_SIZE)
+        .get()
+    );
+  }
+
+  /** See `startActiveManagementForAccount`. */
+  startManagementPageForAccount(accountId: AccountId): void {
+    this.managementPageForAccount(accountId).catch(() => undefined);
   }
 
   activeManagementForAccount(accountId: AccountId): Promise<QuerySnapshot> {

@@ -10,6 +10,7 @@ import {
 } from 'firebase-functions/v2/https';
 import { traceCallable } from './observability/callableTrace';
 import { markModulesLoaded } from './observability/moduleStartup';
+import { withCachedPreflight } from './security/callablePreflight';
 import { admitRequest, requestPrincipalKey } from './security/requestAdmission';
 import { onSchedule } from 'firebase-functions/v2/scheduler';
 import { onDocumentCreated, onDocumentWritten } from 'firebase-functions/v2/firestore';
@@ -135,7 +136,7 @@ function onCall<M, T = CallableRequest['data'], R = unknown>(
 ) {
   loadAtStartup(endpoint, load);
   const { guestAttempts, cost, ...firebaseOptions } = options;
-  return firebaseOnCall(firebaseOptions, (request: CallableRequest<T>) =>
+  const callable = firebaseOnCall(firebaseOptions, (request: CallableRequest<T>) =>
     traceCallable(endpoint, request.data, async (trace) => {
       refuseRequestedTestSession(endpoint, request);
       const secret = guestActionTokenSecret.value();
@@ -160,6 +161,7 @@ function onCall<M, T = CallableRequest['data'], R = unknown>(
       return trace.handler(async () => handler(await load(), request));
     })
   );
+  return withCachedPreflight(callable);
 }
 
 const GUEST_SECRET_CALLABLE_OPTIONS = {

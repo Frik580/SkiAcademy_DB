@@ -32,6 +32,7 @@ export function createQueryParticipantAchievementsReadModelsHandler(firestore: F
     }
 
     const readContext = createReadModelRequestContext(firestore);
+    readContext.startManagementPageForAccount(accountId);
     const accountSnapshot = await readContext.accountRecord(accountId);
     const account = parseAccount(accountSnapshot.data() as Record<string, unknown> | undefined);
     if (!account || account.lifecycle.status !== 'active') {

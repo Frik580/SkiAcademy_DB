@@ -3,6 +3,7 @@ import { db, doc, onSnapshot } from '../../../infrastructure/firebase';
 import { logger } from '../../../shared';
 import { toUserProfile } from '../../../infrastructure/firebase';
 import { isCanonicalAccountReadyForReads } from '../canonicalAccountReadiness';
+import { forgetReadyAccount, rememberReadyAccount } from '../readableAccount';
 import { useAuthStore } from '../../auth/authStore';
 import { useProfileStore } from '../profileStore';
 
@@ -36,6 +37,7 @@ export const useCurrentUserProfileSync = () => {
         if (!isCurrent()) return;
         if (userSnap.metadata.fromCache || userSnap.metadata.hasPendingWrites) return;
         if (!userSnap.exists()) {
+          forgetReadyAccount();
           useProfileStore.getState().resetProfileState();
           return;
         }
@@ -47,11 +49,10 @@ export const useCurrentUserProfileSync = () => {
         }
         // Gate canonical reads on the authoritative Account fields, not on the
         // presentation-only UserProfile (which exists before provisioning).
-        useProfileStore
-          .getState()
-          .setCanonicalReadyAccountId(
-            isCanonicalAccountReadyForReads(userSnap.data(), accountId) ? accountId : null
-          );
+        const ready = isCanonicalAccountReadyForReads(userSnap.data(), accountId);
+        if (ready) rememberReadyAccount(accountId);
+        else forgetReadyAccount();
+        useProfileStore.getState().setCanonicalReadyAccountId(ready ? accountId : null);
         useProfileStore.getState().syncUserProfileFromSnapshot(profile);
         const dismissedIdsKey = `alpine_glide_dismissed_reviews_${accountId}`;
         const snapshotDismissedIds = Array.isArray(profile.dismissedReviewIds)

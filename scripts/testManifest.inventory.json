@@ -752,5 +752,10 @@
   "functions/src/canonical/readModels/cabinetReadBatching.emulator.test.ts": "canonical-backend",
   "tests/unit/accountLessonHistoryState.test.ts": "app-unit",
   "functions/src/lazyHandlers.test.ts": "functions-unit",
-  "functions/src/canonical/readModels/remainingReadBatching.emulator.test.ts": "canonical-backend"
+  "functions/src/canonical/readModels/remainingReadBatching.emulator.test.ts": "canonical-backend",
+  "e2e/cabinet-load-waves.spec.ts": "playwright",
+  "functions/src/security/callablePreflight.test.ts": "functions-unit",
+  "tests/unit/cabinetReadParticipantId.test.ts": "app-unit",
+  "tests/unit/readableAccount.test.ts": "app-unit",
+  "tests/unit/bookingsReviewSyncScope.test.ts": "app-unit"
 }

@@ -32,6 +32,9 @@ import { queryCourseAttendanceReadModels } from './courseAttendanceReadModels';
 import { queryCourseCatalogReadModels } from './courseCatalogReadModels';
 import { queryCourseEnrollmentReadModels } from './courseEnrollmentReadModels';
 import { createQueryBookingProposalReadModelsHandler } from './queryBookingProposalReadModelsCallable';
+import { createQueryCourseEnrollmentReadModelsHandler } from './queryCourseEnrollmentReadModelsCallable';
+import { createQueryInstructorReviewReadModelsHandler } from './queryInstructorReviewReadModelsCallable';
+import { createQueryLessonBookingReadModelsHandler } from './queryLessonBookingReadModelsCallable';
 import { createQueryManagedParticipantPickerReadModelsHandler } from './queryManagedParticipantPickerReadModelsCallable';
 import { createQueryParticipantAchievementsReadModelsHandler } from './queryParticipantAchievementsReadModelsCallable';
 import { createQueryParticipantLessonFeedbackReadModelsHandler } from './queryParticipantLessonFeedbackReadModelsCallable';
@@ -368,6 +371,46 @@ describeEmulator('remaining cabinet reads in batches (CA-PERF-05-3)', () => {
         .doc(`users/${familyAccountId}`)
         .update({ lifecycle: { status: 'suspended', suspendedAt: metadata.createdAt } });
       await expect(read(familyAccountId, [0])).rejects.toMatchObject(refused);
+    },
+    60_000
+  );
+
+  /** Waits and documents of the first reads of a cabinet of four people without lessons. */
+  const cabinetFirstReads = [
+    ['list of people', createQueryManagedParticipantPickerReadModelsHandler, {}, 2, 9],
+    ['progress', createQueryParticipantProgressReadModelsHandler, { scope: 'managed' }, 2, 17],
+    [
+      'achievements',
+      createQueryParticipantAchievementsReadModelsHandler,
+      { scope: 'managed' },
+      2,
+      17,
+    ],
+    ['lessons', createQueryLessonBookingReadModelsHandler, { scope: 'account_hot' }, 3, 9],
+    ['courses', createQueryCourseEnrollmentReadModelsHandler, { scope: 'account_hot' }, 3, 9],
+    [
+      'own reviews',
+      createQueryInstructorReviewReadModelsHandler,
+      { scope: 'account_reviews', bookingIds: ['booking_first_reads'] },
+      4,
+      10,
+    ],
+  ] as const;
+  it.each(cabinetFirstReads)(
+    'reads the management of the Account with the Account itself: %s (CA-PERF-06)',
+    async (_name, create, data, waves, documents) => {
+      const handler = create(firestore) as unknown as Parameters<typeof call>[0];
+      await writeCabinetDocuments(firestore, familyDocuments({ people: 4 }));
+      const log = await record('first read', 4, () => call(handler, familyAccountId, data));
+      expect(log.waves).toBeLessThanOrEqual(waves);
+      expect(log.documents).toBeLessThanOrEqual(documents);
+
+      // The early read gives nothing to an Account that is refused.
+      const account = firestore.doc(`users/${familyAccountId}`);
+      await account.update({ lifecycle: { status: 'suspended', suspendedAt: metadata.createdAt } });
+      await expect(call(handler, familyAccountId, data)).rejects.toMatchObject({
+        code: 'permission-denied',
+      });
     },
     60_000
   );

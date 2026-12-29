@@ -23,6 +23,7 @@ export function createQueryInstructorReviewReadModelsHandler(firestore: Firestor
       request.data
     );
 
+    const readContext = createReadModelRequestContext(firestore);
     try {
       let accountId: ReturnType<typeof AccountIdSchema.parse> | undefined;
       if (input.scope === 'account_reviews') {
@@ -33,7 +34,7 @@ export function createQueryInstructorReviewReadModelsHandler(firestore: Firestor
         if (!parsedAccountId.success) {
           throw new HttpsError('unauthenticated', 'Authentication is required.');
         }
-        const accountSnapshot = await firestore.collection('users').doc(parsedAccountId.data).get();
+        const accountSnapshot = await readContext.accountRecord(parsedAccountId.data);
         const account = parseAccount(
           accountSnapshot.data() as Record<string, unknown> | undefined
         );
@@ -48,8 +49,7 @@ export function createQueryInstructorReviewReadModelsHandler(firestore: Firestor
         }
       }
 
-      if (accountId) await requireLiveAccount(firestore, accountId);
-      const readContext = createReadModelRequestContext(firestore);
+      if (accountId) await requireLiveAccount(firestore, accountId, readContext);
       return await queryInstructorReviewReadModels(firestore, input, {
         accountId,
         readContext,

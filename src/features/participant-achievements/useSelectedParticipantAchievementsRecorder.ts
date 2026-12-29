@@ -45,11 +45,6 @@ export function useSelectedParticipantAchievementsRecorder(input: {
     const participantId = input.selectedParticipantId;
     const evaluation = input.evaluation;
     if (!participantId) return;
-    const authority = input.participants.find(
-      (item) => item.participantId === participantId
-    )?.authority;
-    const capability = resolveLessonFeedbackCompletionCapability(authority);
-    if (!capability) return;
     if (!persisted) {
       const { userProfile, canonicalReadyAccountId } = useProfileStore.getState();
       const bootstrapOwnsInitialLoad =
@@ -62,6 +57,11 @@ export function useSelectedParticipantAchievementsRecorder(input: {
       }
       return;
     }
+    const authority = input.participants.find(
+      (item) => item.participantId === participantId
+    )?.authority;
+    const capability = resolveLessonFeedbackCompletionCapability(authority);
+    if (!capability) return;
     if (!evaluation || evaluation.participantId !== participantId) return;
 
     const config = normalizeAchievementsConfig(input.achievementsConfig);

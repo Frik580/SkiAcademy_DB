@@ -1,10 +1,32 @@
-import { useEffect, useRef } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { queryCourseEnrollmentReadModels } from '../../lib/canonical/canonicalReadModelClient';
 import { useAccountCourseSessionStore } from './accountCourseSessionStore';
 import { mergeCourseEnrollmentRecords } from './courseEnrollmentViewModel';
 import type { CourseEnrollmentCabinetItem } from './courseEnrollmentContracts';
 
-let pending: { generation: number; promise: Promise<void> } | undefined;
+type SessionItems = ReadonlyMap<string, CourseEnrollmentCabinetItem>;
+
+let pending:
+  | {
+      accountId: string;
+      generation: number;
+      promise: Promise<void>;
+      items: Promise<SessionItems | undefined>;
+    }
+  | undefined;
+
+/**
+ * The complete account_hot answer under way for this Account, if any: it already contains the hot
+ * enrollments of every managed Participant. Resolves to undefined when it fails or is discarded.
+ */
+export function pendingAccountCourseSessions(
+  accountId: string
+): Promise<SessionItems | undefined> | undefined {
+  const { generation } = useAccountCourseSessionStore.getState();
+  return pending?.accountId === accountId && pending.generation === generation
+    ? pending.items
+    : undefined;
+}
 
 /** Exhaust the bounded hot pages once per surface entry or command, never on a clock tick. */
 export function refreshAccountCourseSessions(afterCommand = false): Promise<void> {
@@ -26,7 +48,7 @@ export function refreshAccountCourseSessions(afterCommand = false): Promise<void
     return state.accountId === accountId && state.generation === generation;
   };
   useAccountCourseSessionStore.setState({ error: undefined });
-  const promise = (async () => {
+  const loading = (async () => {
     let items = new Map<string, CourseEnrollmentCabinetItem>();
     let cursor: string | undefined;
     const cursors = new Set<string>();
@@ -35,7 +57,7 @@ export function refreshAccountCourseSessions(afterCommand = false): Promise<void
         scope: 'account_hot',
         ...(cursor ? { cursor } : {}),
       });
-      if (!isCurrent()) return;
+      if (!isCurrent()) return undefined;
       items = mergeCourseEnrollmentRecords(items, page);
       if (!page.hasMore) break;
       if (!page.nextCursor || cursors.has(page.nextCursor)) {
@@ -44,14 +66,15 @@ export function refreshAccountCourseSessions(afterCommand = false): Promise<void
       cursor = page.nextCursor;
       cursors.add(cursor);
     } while (cursor !== undefined);
-    if (isCurrent()) {
-      useAccountCourseSessionStore.setState({
-        items: [...items.values()],
-        loaded: true,
-        error: undefined,
-      });
-    }
-  })()
+    useAccountCourseSessionStore.setState({
+      items: [...items.values()],
+      loaded: true,
+      error: undefined,
+    });
+    return items;
+  })();
+  const promise = loading
+    .then(() => undefined)
     .catch((error: unknown) => {
       if (isCurrent()) {
         useAccountCourseSessionStore.setState({
@@ -63,7 +86,7 @@ export function refreshAccountCourseSessions(afterCommand = false): Promise<void
     .finally(() => {
       if (pending?.generation === generation) pending = undefined;
     });
-  pending = { generation, promise };
+  pending = { accountId, generation, promise, items: loading.catch(() => undefined) };
   return promise;
 }
 
@@ -77,7 +100,8 @@ export function useAccountCourseSessionSync(
     authGeneration: number;
     token: object;
   }>();
-  useEffect(() => {
+  // Before the effects that join this read instead of asking for the same enrollments.
+  useLayoutEffect(() => {
     const store = useAccountCourseSessionStore.getState();
     const scopeAccountId = enabled ? accountId : undefined;
     if (

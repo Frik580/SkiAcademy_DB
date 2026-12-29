@@ -52,6 +52,7 @@ describe('lazily loaded handlers', () => {
       './chat/chatMessagesRequestCost',
       './observability/callableTrace',
       './observability/moduleStartup',
+      './security/callablePreflight',
       './security/clientCollections',
       './security/requestAdmission',
       './stagingHttpCanaryRuntime',

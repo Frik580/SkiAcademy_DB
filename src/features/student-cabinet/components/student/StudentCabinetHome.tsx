@@ -189,6 +189,9 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
         !(coursesLoaded || coursesError) ||
         !(schoolTimeZone.ready || schoolTimeZone.error))
   );
+  // Behind the placeholder the page is asked for before the Participant is selected.
+  const recommendationsReadId =
+    recommendationsParticipantId ?? (loading ? props.readParticipantId : undefined);
   const confirmedTimeZone = schoolTimeZone.ready ? schoolTimeZone.timeZone : undefined;
   const sessionNow = useCabinetSessionNow(nextSessionItems, confirmedTimeZone);
   const { nextSessions, participantsBySessionKey } = useMemo(
@@ -481,8 +484,8 @@ export const StudentCabinetHome: React.FC<StudentCabinetHomeProps> = (props) => 
         size={STUDENT_DASHBOARD_TILES.instructorRecommendations.defaultSize}
       >
         <StudentCoachRecommendationsSection
-          key={JSON.stringify([userProfile.uid, recommendationsParticipantId])}
-          participantId={recommendationsParticipantId}
+          key={JSON.stringify([userProfile.uid, recommendationsReadId])}
+          participantId={recommendationsReadId}
           scopeParticipant={scopeParticipant}
           instructorNames={instructorNames}
           lessonContext={feedback.contextByLessonId}

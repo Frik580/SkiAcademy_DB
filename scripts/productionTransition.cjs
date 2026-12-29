@@ -29,7 +29,10 @@ const retiring = null;
 // every release of Functions would stop before its first write.
 // None is pending: the memory of chatMessagesStream (256Mi -> 512Mi) was released on 29.12.2026.
 // Until the next one is pinned here by its own reviewed change, a live runtime option that differs
-// from the manifest is drift and stops the release. A pin is a frozen object:
+// from the manifest is drift and stops every release that writes Functions. A release of Hosting,
+// Rules or indexes alone checks only the memory in Cloud Run of the services the gate reads anyway:
+// this one, the schedulers, the triggers and the others of initialCreates.
+// A pin is a frozen object:
 //   function  the only Function it covers
 //   option    the only runtime option it covers
 //   from      the old value, accepted only while the release has not written the Function

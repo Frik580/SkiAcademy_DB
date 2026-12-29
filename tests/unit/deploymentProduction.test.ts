@@ -1776,6 +1776,12 @@ describe('metadata gates with mocked read-only APIs', () => {
     expect(unpinned.result.report.reason).toContain('chatMessagesStream availableMemory');
     expect(unpinned.f.spawnDeploy).not.toHaveBeenCalled();
   });
+  it('refuses the old memory of chatMessagesStream with the pins of the repository', async () => {
+    const { result, f } = await exercise('old memory of chatMessagesStream');
+    expect(result.report.status).toBe('PRECONDITION_FAILED');
+    expect(result.report.reason).toContain('chatMessagesStream availableMemory');
+    expect(f.spawnDeploy).not.toHaveBeenCalled();
+  });
   it('accepts the complete baseline and stops at failed local build', async () => {
     const { result } = await exercise('');
     expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });

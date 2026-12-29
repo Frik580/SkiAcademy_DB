@@ -189,7 +189,8 @@ export const REPOSITORY_RESIZE = (instances[1] as any).resizing;
 export function pinResize(resizing: unknown) {
   for (const instance of instances as any[]) instance.resizing = resizing;
 }
-// CA-PERF-05: pinned here so that the tests survive the day the repository goes back to null.
+// CA-PERF-05: released on 29.12.2026, the repository is back to null. Pinned here so that the tests
+// of the mechanism survive.
 export const CHAT_STREAM_MEMORY = Object.freeze({
   function: 'chatMessagesStream',
   option: 'availableMemory',

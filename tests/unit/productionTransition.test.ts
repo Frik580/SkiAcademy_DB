@@ -627,9 +627,9 @@ describe('pinned runtime option', () => {
   };
   const old = { availableMemory: '256Mi' };
 
-  it('pins the memory of the stream alone, and the manifest already has the new value', () => {
-    // After the release the pin goes back to null; the manifest keeps the value.
-    if (REPOSITORY_RESIZE) expect(REPOSITORY_RESIZE).toEqual(CHAT_STREAM_MEMORY);
+  it('leaves nothing pinned in the repository, and the manifest keeps the new value', () => {
+    // Released on 29.12.2026. The next pin needs its own reviewed change, this test included.
+    expect(REPOSITORY_RESIZE).toBeNull();
     const { functions, profiles } = manifest as any;
     expect(profiles[functions[STREAM].profile].availableMemory).toBe('512Mi');
     expect(
@@ -657,6 +657,25 @@ describe('pinned runtime option', () => {
       expect(codes(resize({ old: wrong }))).toContain('GUARD_PROFILE_CHANGE');
     pinResize(null);
     expect(codes(resize())).toContain('GUARD_PROFILE_CHANGE');
+  });
+
+  it('treats the old memory as drift with the pins of the repository', () => {
+    // CA-PERF-05: someone returns the released stream to 256 MiB by hand. No state of the release
+    // may accept it, neither a Function it skips nor one it has not written yet.
+    pinResize(REPOSITORY_RESIZE);
+    for (const options of [{}, { live: true }, { live: true, unwritten: true }]) {
+      expect(() => checkConfig(live(STREAM, old), STREAM, OLD, options)).toThrow(
+        STREAM + ' availableMemory'
+      );
+      expect(() => checkConfig(live(STREAM), STREAM, OLD, options)).not.toThrow();
+    }
+    expect(codes(resize())).toContain('GUARD_PROFILE_CHANGE');
+    // Production after the release: the live commit has the same profile, so nothing is held back.
+    expect(resize({ old: structuredClone(manifest) })).toMatchObject({
+      status: 'READY',
+      blocked: [],
+      components: { functions: { targets: [STREAM] } },
+    });
   });
 
   it('does not hold the other Functions back once the stream runs the new commit', () => {

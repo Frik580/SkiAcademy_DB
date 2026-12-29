@@ -25,16 +25,17 @@ const pending = null;
 const retiring = null;
 
 // A runtime option that differs between the manifest and Production until the next release of its
-// Function. The live gate judges Production by the manifest of the candidate, so without this pin
-// every release of Functions would stop before its first write. The old value is accepted only for
-// this Function, only for this option and only while the release has not written the Function: a
-// written one must have the new value. Set to null, by its own reviewed change, after that release.
-const resizing = Object.freeze({
-  function: 'chatMessagesStream',
-  option: 'availableMemory',
-  from: '256Mi',
-  to: '512Mi',
-});
+// Function. The live gate judges Production by the manifest of the candidate, so without a pin
+// every release of Functions would stop before its first write.
+// None is pending: the memory of chatMessagesStream (256Mi -> 512Mi) was released on 29.12.2026.
+// Until the next one is pinned here by its own reviewed change, a live runtime option that differs
+// from the manifest is drift and stops the release. A pin is a frozen object:
+//   function  the only Function it covers
+//   option    the only runtime option it covers
+//   from      the old value, accepted only while the release has not written the Function
+//   to        the value of the manifest; a written Function must have it
+// Set back to null, by its own reviewed change, after that release.
+const resizing = null;
 
 const profileOf = (manifest, id) => manifest.profiles?.[manifest.functions?.[id]?.profile];
 

@@ -37,8 +37,11 @@ import infra from '../../docs/operations/ca-sec-07h-infra.json';
 import {
   CA_ARCH_01,
   CA_PERF_02,
+  CHAT_STREAM_MEMORY,
+  REPOSITORY_RESIZE,
   REPOSITORY_RETIREMENT,
   REPOSITORY_TRANSITION,
+  pinResize,
   pinRetirement,
   pinTransition,
 } from './productionDeployFixtures';
@@ -1255,7 +1258,11 @@ describe('production manifest and pinned Firebase boundaries', () => {
     for (const id of auditedIds) {
       const { serviceAccountEmail, revision, secretEnvironmentVariables, ...opts } = stage[id]
         .options as typeof stage.executeCanonicalCommand.options;
-      expect(manifest.profiles[functions[id].profile]).toEqual(opts);
+      expect(manifest.profiles[functions[id].profile]).toEqual({
+        ...opts,
+        // Raised after the audit, CA-PERF-05.
+        ...(id === 'chatMessagesStream' && { availableMemory: '512Mi' }),
+      });
       expect(functions[id].secret).toBe(Boolean(secretEnvironmentVariables));
       expect(serviceAccountEmail).toContain('staging');
       expect(revision).toBeTruthy();
@@ -1601,6 +1608,7 @@ describe('metadata gates with mocked read-only APIs', () => {
                     service: serviceOf(id),
                     ...(transitioning &&
                       id === 'optimizeImage' && { maxInstanceRequestConcurrency: 80 }),
+                    ...(fault === 'old memory of ' + id && { availableMemory: '256Mi' }),
                     serviceAccountEmail: identity,
                     revision: fault === 'revision' ? 'changed' : a.baseline.functions[id]?.revision,
                     secretEnvironmentVariables: x.secret ? [manifest.secret] : [],
@@ -1754,6 +1762,20 @@ describe('metadata gates with mocked read-only APIs', () => {
       ).rejects.toThrow('initial fleet transition required');
     }
   );
+  it('accepts the old memory of the pinned Function alone, and only while it is pinned', async () => {
+    onTestFinished(() => pinResize(REPOSITORY_RESIZE));
+    pinResize(CHAT_STREAM_MEMORY);
+    const { result } = await exercise('old memory of chatMessagesStream');
+    expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });
+    const other = await exercise('old memory of optimizeImage');
+    expect(other.result.report.status).toBe('PRECONDITION_FAILED');
+    expect(other.result.report.reason).toContain('optimizeImage availableMemory');
+    pinResize(null);
+    const unpinned = await exercise('old memory of chatMessagesStream');
+    expect(unpinned.result.report.status).toBe('PRECONDITION_FAILED');
+    expect(unpinned.result.report.reason).toContain('chatMessagesStream availableMemory');
+    expect(unpinned.f.spawnDeploy).not.toHaveBeenCalled();
+  });
   it('accepts the complete baseline and stops at failed local build', async () => {
     const { result } = await exercise('');
     expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });

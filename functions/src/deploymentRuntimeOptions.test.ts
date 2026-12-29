@@ -168,7 +168,7 @@ describe('reviewed Functions deployment configuration', () => {
         platform: 'gcfv2',
         entryPoint: name,
         availableMemoryMb:
-          name === 'optimizeImage' || chatMedia
+          name === 'optimizeImage' || chatMedia || stream
             ? 512
             : lowCpuScheduler || eventDocument
               ? 256
@@ -195,7 +195,8 @@ describe('reviewed Functions deployment configuration', () => {
               scheduleTrigger: {
                 schedule: purge
                   ? 'every 24 hours'
-                  : name === 'scheduledDeliverDomainOutbox' || name === 'scheduledReconcilePublicHome'
+                  : name === 'scheduledDeliverDomainOutbox' ||
+                      name === 'scheduledReconcilePublicHome'
                     ? 'every 30 minutes'
                     : 'every 5 minutes',
                 retryConfig: {},

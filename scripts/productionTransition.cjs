@@ -24,6 +24,30 @@ const pending = null;
 //   sha      the reviewed commit all of them must run
 const retiring = null;
 
+// A runtime option that differs between the manifest and Production until the next release of its
+// Function. The live gate judges Production by the manifest of the candidate, so without this pin
+// every release of Functions would stop before its first write. The old value is accepted only for
+// this Function, only for this option and only while the release has not written the Function: a
+// written one must have the new value. Set to null, by its own reviewed change, after that release.
+const resizing = Object.freeze({
+  function: 'chatMessagesStream',
+  option: 'availableMemory',
+  from: '256Mi',
+  to: '512Mi',
+});
+
+const profileOf = (manifest, id) => manifest.profiles?.[manifest.functions?.[id]?.profile];
+
+// The old value of the pinned option on a Function this release has not written.
+const isOldValue = (id, option, actual, expected, pin = module.exports.resizing) =>
+  id === pin?.function && option === pin.option && actual === pin.from && expected === pin.to;
+
+// The pinned option is the only difference between the two runtime profiles.
+const isPinnedResize = (id, before, after, pin = module.exports.resizing) =>
+  id === pin?.function &&
+  before?.[pin.option] === pin.from &&
+  equal({ ...before, [pin.option]: pin.to }, after);
+
 const phraseOf = (transition) =>
   'CREATE ' + transition.creates.length + ' FUNCTIONS ' + transition.id;
 
@@ -114,6 +138,10 @@ function validateTransition(a, check, transition = module.exports.pending) {
 module.exports = {
   pending,
   retiring,
+  resizing,
+  profileOf,
+  isOldValue,
+  isPinnedResize,
   phraseOf,
   approvalOf,
   missingCreates,

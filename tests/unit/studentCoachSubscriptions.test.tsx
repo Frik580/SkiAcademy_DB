@@ -127,27 +127,38 @@ const encoder = new TextEncoder();
 const connect = vi.fn(async (input: string, init: RequestInit) => {
   const url = new URL(input);
   expect(url.pathname).toMatch(/\/demo-ski-school-e2e\/[^/]+\/chatMessagesStream$/);
-  expect(url.searchParams.get('includeArchivedHomework')).toBe('true');
   expect(new Headers(init.headers).get('Authorization')).toBe(
     `Bearer test-token-${firebase.auth.currentUser?.uid}`
   );
-  const id = url.searchParams.get('threadId')!;
+  const shared = url.searchParams.get('threadIds')?.split(',');
+  if (shared) expect(url.searchParams.get('content')).toBe('messages');
+  else expect(url.searchParams.get('includeArchivedHomework')).toBe('true');
+  const ids = shared ?? [url.searchParams.get('threadId')!];
   return new Response(
     new ReadableStream<Uint8Array>({
       start(controller) {
         let closed = false;
-        fixture.listeners.push({
-          id,
-          signal: init.signal!,
-          receive: (messages) =>
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify(messages)}\n\n`)),
-          fail: () => controller.enqueue(encoder.encode('event: denied\ndata: {}\n\n')),
-          disconnect: () => {
-            if (closed) return;
-            closed = true;
-            controller.close();
-          },
-        });
+        const send = (event: string) => controller.enqueue(encoder.encode(`${event}\n\n`));
+        // One entry per chat: chats of one request share its connection and signal.
+        for (const id of ids) {
+          fixture.listeners.push({
+            id,
+            signal: init.signal!,
+            receive: (messages) =>
+              send(`data: ${JSON.stringify(shared ? { threadId: id, messages } : messages)}`),
+            fail: () =>
+              send(
+                shared
+                  ? `data: ${JSON.stringify({ threadId: id, denied: true })}`
+                  : 'event: denied\ndata: {}'
+              ),
+            disconnect: () => {
+              if (closed) return;
+              closed = true;
+              controller.close();
+            },
+          });
+        }
       },
     }),
     { headers: { 'Content-Type': 'text/event-stream' } }
@@ -186,6 +197,7 @@ describe('coach subscription measurements (three lesson threads)', () => {
     const { unmount } = await renderPanel(view);
     expect(active()).toHaveLength(count);
     expect(fixture.listeners).toHaveLength(count);
+    expect(connect).toHaveBeenCalledTimes(count ? 1 : 0);
     expect(fixture.homework.mock.lastCall?.[2]).toBe(view === 'homework');
     unmount();
     expect(active()).toHaveLength(0);
@@ -273,13 +285,13 @@ describe('coach subscription measurements (three lesson threads)', () => {
     async (language) => {
       fixture.language = language;
       vi.useFakeTimers();
-      for (let i = 0; i < 12; i++) {
+      for (let i = 0; i < 4; i++) {
         connect.mockResolvedValueOnce(new Response(null, { status: 503 }));
       }
       await renderPanel('videos');
       await act(async () => vi.advanceTimersByTimeAsync(3500));
       const failed = connect.mock.calls.map(([, init]) => init.signal);
-      expect(failed).toHaveLength(12);
+      expect(failed).toHaveLength(4);
       expect(screen.getByRole('alert')).toHaveTextContent(translations[language].requestFailed);
       expect(screen.queryByText(translations[language].loading)).toBeNull();
       expect(screen.queryByText(translations[language].scCoachNoVideos)).toBeNull();
@@ -308,6 +320,7 @@ describe('coach subscription measurements (three lesson threads)', () => {
       rerender(<StrictMode>{panel('videos', 'child', 'coach', many)}</StrictMode>)
     );
     expect(active()).toHaveLength(200);
+    expect(connect).toHaveBeenCalledTimes(4);
     await act(async () =>
       rerender(<StrictMode>{panel('videos', 'child', 'coach', [...many].reverse())}</StrictMode>)
     );
@@ -351,40 +364,85 @@ describe('message hook lifecycle', () => {
 
   it('shares one Account and thread stream, reconnects, and clears revoked data', async () => {
     vi.useFakeTimers();
-    const view = await renderPanel('videos');
     const receive = vi.fn();
     const fail = vi.fn();
-    const stop = subscribeToChatMessages('lesson-0', receive, fail);
+    const sibling = vi.fn();
+    const stops = [
+      subscribeToChatMessages('lesson-0', receive, fail),
+      subscribeToChatMessages('lesson-0', sibling),
+    ];
     try {
-      const lesson = active().find((listener) => listener.id === 'lesson-0')!;
-      expect(connect).toHaveBeenCalledTimes(3);
-      await act(async () =>
-        active().forEach((listener) => listener.receive(listener === lesson ? [video()] : []))
-      );
+      await act(async () => {});
+      expect(connect).toHaveBeenCalledTimes(1);
+      const lesson = active()[0];
+      await act(async () => lesson.receive([video()]));
       expect(receive).toHaveBeenLastCalledWith([video()]);
-      expect(screen.getByText('video')).toBeTruthy();
+      expect(sibling).toHaveBeenLastCalledWith([video()]);
 
       await act(async () => lesson.disconnect());
       await act(async () => vi.advanceTimersByTimeAsync(250));
-      expect(connect).toHaveBeenCalledTimes(4);
+      expect(connect).toHaveBeenCalledTimes(2);
       const reconnected = fixture.listeners.at(-1)!;
       expect(reconnected.id).toBe('lesson-0');
       await act(async () => reconnected.receive([video('reconnected')]));
       expect(receive).toHaveBeenLastCalledWith([video('reconnected')]);
-      expect(screen.getByText('reconnected')).toBeTruthy();
 
       await act(async () => reconnected.fail());
       expect(receive).toHaveBeenLastCalledWith([]);
       expect(fail).toHaveBeenCalledTimes(1);
-      expect(screen.queryByText('reconnected')).toBeNull();
       await act(async () => reconnected.receive([video('after revocation')]));
       expect(receive).toHaveBeenCalledTimes(3);
-      expect(screen.queryByText('after revocation')).toBeNull();
     } finally {
-      stop();
+      stops.forEach((stop) => stop());
+    }
+    expect(active()).toHaveLength(0);
+  });
+
+  it('clears one revoked chat of a shared stream and reconnects without it', async () => {
+    vi.useFakeTimers();
+    const view = await renderPanel('videos');
+    const threadIds = (call: number) =>
+      new URL(connect.mock.calls[call][0]).searchParams.get('threadIds');
+    try {
+      expect(connect).toHaveBeenCalledTimes(1);
+      expect(threadIds(0)).toBe('lesson-0,lesson-1,lesson-2');
+      const [first, second, third] = active();
+      await act(async () => {
+        first.receive([video('first')]);
+        second.receive([video('second', 'lesson-1')]);
+        third.receive([]);
+      });
+      await act(async () => first.fail());
+      expect(screen.queryByText('first')).toBeNull();
+      expect(screen.getByText('second')).toBeTruthy();
+      expect(second.signal.aborted).toBe(false);
+
+      await act(async () => second.disconnect());
+      await act(async () => vi.advanceTimersByTimeAsync(250));
+      expect(connect).toHaveBeenCalledTimes(2);
+      expect(threadIds(1)).toBe('lesson-1,lesson-2');
+      await act(async () =>
+        fixture.listeners.at(-2)!.receive([video('second again', 'lesson-1')])
+      );
+      expect(screen.getByText('second again')).toBeTruthy();
+    } finally {
       view.unmount();
     }
     expect(active()).toHaveLength(0);
+  });
+
+  it('waits for the request window instead of failing when streams are limited', async () => {
+    vi.useFakeTimers();
+    connect.mockResolvedValueOnce(new Response(null, { status: 429 }));
+    const { result, unmount } = renderHook(() => useInstructorBookingMessages(['a']));
+    await act(async () => vi.advanceTimersByTimeAsync(59_000));
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(result.current).toMatchObject({ loading: true, error: false });
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(connect).toHaveBeenCalledTimes(2);
+    await act(async () => active()[0].receive([video()]));
+    expect(result.current).toMatchObject({ loading: false, error: false });
+    unmount();
   });
 
   it('clears the previous Account immediately and ignores its late stream publications', async () => {
@@ -479,8 +537,10 @@ describe('message hook lifecycle', () => {
       initialProps: { ids: ['a,b'] },
     });
     await act(async () => {});
-    expect(active().map((listener) => listener.id)).toEqual(['a,b']);
+    const [previous] = active();
     await act(async () => rerender({ ids: ['a', 'b'] }));
+    expect(previous.signal.aborted).toBe(true);
+    expect(connect).toHaveBeenCalledTimes(2);
     expect(active().map((listener) => listener.id)).toEqual(['a', 'b']);
   });
 });

@@ -18,8 +18,8 @@ import {
 } from './callableTransportAdapter';
 import {
   createCanonicalCommandRuntime,
-  readGuestActionTokenSecret,
 } from './canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from './guestActionTokenSecret';
 import { getCommandPolicy } from './commandPolicies';
 import {
   mapCommandErrorTransportToHttpsError,

@@ -473,8 +473,15 @@ export async function queryAdminGuestFundsReadModel(
     let consumedBookingCount = 0;
     let consumedEnrollmentCount = 0;
     let progressed = false;
-    for (const candidate of merged) {
+    let rows: Promise<AdminGuestFundsDiscoveryRow | undefined>[] = [];
+    for (const [index, candidate] of merged.entries()) {
       if (items.length >= pageSize || scanned >= passScanLimit) break;
+      if (rows.length === 0) {
+        // Every candidate of this batch is needed even if all of its rows fit the page.
+        const needed = Math.min(pageSize - items.length, passScanLimit - scanned);
+        rows = merged.slice(index, index + needed).map((next) => buildRow(firestore, next));
+        await Promise.all(rows);
+      }
       scanned += 1;
       progressed = true;
       if (candidate.kind === 'booking') {
@@ -484,7 +491,7 @@ export async function queryAdminGuestFundsReadModel(
         enrollmentCursor = streamCursorFromCandidate(candidate);
         consumedEnrollmentCount += 1;
       }
-      const row = await buildRow(firestore, candidate);
+      const row = await rows.shift();
       if (!row) continue;
       if (!matchesDiscoveryFilter(row, filter)) continue;
       items.push(row);

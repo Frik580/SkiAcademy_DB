@@ -32,8 +32,8 @@ export function createQueryBookingProposalReadModelsHandler(firestore: Firestore
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    await requireLiveAccount(firestore, parsedAccountId.data);
     const readContext = createReadModelRequestContext(firestore);
+    await requireLiveAccount(firestore, parsedAccountId.data, readContext);
 
     let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
     if (input.scope === 'instructor_open') {

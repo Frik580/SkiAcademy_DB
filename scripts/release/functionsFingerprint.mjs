@@ -6,7 +6,7 @@
 // the candidate commit. The fingerprint covers everything that can change its behaviour:
 //   - the export statement in functions/src/index.ts and every top-level declaration it uses;
 //   - every top-level statement of index.ts that runs for all Functions (side effects);
-//   - the transitive closure of imported modules (by Git blob id);
+//   - the transitive closure of modules it imports, statically or with import() (by Git blob id);
 //   - global build inputs (dependencies, shared-domain, build scripts, Firebase config);
 //   - its own manifest entry, its runtime profile and the manifest globals.
 // Anything that cannot be resolved makes the Function UNKNOWN, which the planner treats as
@@ -155,12 +155,16 @@ function topLevelModel(source, ts) {
   const imports = new Map(); // local name -> specifier
   const exportsByName = new Map(); // exported name -> { statement, specifier?, local? }
   const ambient = []; // statements that run for every Function
+  const sideEffects = []; // specifiers of `import './module'`, which runs for every Function too
   const has = (node, kind) => node.modifiers?.some((m) => m.kind === kind);
   file.statements.forEach((statement, index) => {
     if (ts.isImportDeclaration(statement)) {
       const specifier = statement.moduleSpecifier.text;
       const clause = statement.importClause;
-      if (!clause) return ambient.push(index);
+      if (!clause) {
+        sideEffects.push(specifier);
+        return ambient.push(index);
+      }
       if (clause.name) imports.set(clause.name.text, { specifier, index });
       const bindings = clause.namedBindings;
       if (bindings && ts.isNamespaceImport(bindings))
@@ -212,13 +216,28 @@ function topLevelModel(source, ts) {
     visit(file.statements[index]);
     return names;
   };
+  // Specifiers of import() inside a statement; null when a specifier is not a literal.
+  const lazyImports = (index) => {
+    const found = [];
+    const visit = (node) => {
+      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        const [target] = node.arguments;
+        found.push(target && ts.isStringLiteralLike(target) ? target.text : null);
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(file.statements[index]);
+    return found;
+  };
   return {
     text: (index) => file.statements[index].getText(file),
     declarations,
     imports,
     exportsByName,
     ambient,
+    sideEffects,
     identifiers,
+    lazyImports,
   };
 }
 
@@ -311,6 +330,7 @@ export function computeFunctionFingerprints({ reader, sha, ids }) {
       unresolved.push(...closure.unresolved);
       closure.external.forEach((e) => external.add(e));
     };
+    model.sideEffects.forEach(addSpecifier);
     statements.add(exported.index);
     if (exported.specifier) addSpecifier(exported.specifier);
     const queue = [...statements];
@@ -334,6 +354,10 @@ export function computeFunctionFingerprints({ reader, sha, ids }) {
         }
       }
     }
+    for (const index of statements)
+      for (const specifier of model.lazyImports(index))
+        if (specifier === null) unresolved.push(INDEX + ' -> import() of an expression');
+        else addSpecifier(specifier);
     if (unresolved.length) {
       result.functions[id] = { hash: null, unknown: 'unresolved ' + unresolved[0] };
       continue;

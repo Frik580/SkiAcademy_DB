@@ -28,10 +28,10 @@ export function createQueryManagedParticipantPickerReadModelsHandler(firestore: 
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    const liveContext = createReadModelRequestContext(firestore);
+    const readContext = createReadModelRequestContext(firestore);
     const isAdministrator = input.accountId !== undefined;
     const actor = isAdministrator
-      ? await resolveCallableAdministratorActor(firestore, request.auth.uid, liveContext)
+      ? await resolveCallableAdministratorActor(firestore, request.auth.uid, readContext)
       : undefined;
     const targetAccountId = input.accountId
       ? input.accountId
@@ -42,13 +42,12 @@ export function createQueryManagedParticipantPickerReadModelsHandler(firestore: 
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
     const resolverAccountId = actor?.accountId ?? targetAccountId;
-    await requireLiveAccount(firestore, resolverAccountId);
+    await requireLiveAccount(firestore, resolverAccountId, readContext);
     if (actor) {
       requireAdministratorAccountSessionPolicy(
-        (await liveContext.account(actor.accountId)).data(), request.auth?.token
+        (await readContext.account(actor.accountId)).data(), request.auth?.token
       );
     }
-    const readContext = createReadModelRequestContext(firestore);
     return await queryManagedParticipantPickerReadModels(firestore, targetAccountId, {
       readContext,
     });

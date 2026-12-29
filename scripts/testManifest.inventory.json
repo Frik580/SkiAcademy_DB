@@ -750,5 +750,7 @@
   "functions/src/observability/callableTrace.test.ts": "functions-unit",
   "functions/src/security/requestAdmission.test.ts": "functions-unit",
   "functions/src/canonical/readModels/cabinetReadBatching.emulator.test.ts": "canonical-backend",
-  "tests/unit/accountLessonHistoryState.test.ts": "app-unit"
+  "tests/unit/accountLessonHistoryState.test.ts": "app-unit",
+  "functions/src/lazyHandlers.test.ts": "functions-unit",
+  "functions/src/canonical/readModels/remainingReadBatching.emulator.test.ts": "canonical-backend"
 }

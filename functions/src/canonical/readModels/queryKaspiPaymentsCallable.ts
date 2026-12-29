@@ -15,7 +15,7 @@ import {
   kaspiRequestExpired,
   type KaspiPaymentRequest,
 } from '@ski-academy/shared-domain';
-import { readGuestActionTokenSecret } from '../commands/canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from '../commands/guestActionTokenSecret';
 import {
   kaspiRequestPath,
   parseKaspiRequest,

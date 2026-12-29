@@ -266,23 +266,16 @@ export async function queryCourseCatalogReadModels(
   }
 
   const snapshot = await firestore.collection('courses').limit(50).get();
-  const items: CourseCatalogReadModel[] = [];
-  for (const doc of snapshot.docs) {
-    const course = parseIfLive(doc.data(), parseCourse);
-    if (!course) {
-      continue;
-    }
-    const item = await buildCourseCatalogReadModel(firestore, course, now);
-    if (!item) {
-      continue;
-    }
-    if (!includePresentation) {
-      items.push(item);
-      continue;
-    }
-    const presentation = await readCatalogPresentation(firestore, course.courseId);
-    items.push(presentation ? { ...item, presentation } : item);
-  }
+  const read = await Promise.all(
+    snapshot.docs.map(async (doc) => {
+      const course = parseIfLive(doc.data(), parseCourse);
+      const item = course && (await buildCourseCatalogReadModel(firestore, course, now));
+      if (!item || !includePresentation) return item;
+      const presentation = await readCatalogPresentation(firestore, course.courseId);
+      return presentation ? { ...item, presentation } : item;
+    })
+  );
+  const items = read.filter((item): item is CourseCatalogReadModel => item !== undefined);
   items.sort((left, right) => left.title.localeCompare(right.title));
   return { scope: input.scope, items };
 }

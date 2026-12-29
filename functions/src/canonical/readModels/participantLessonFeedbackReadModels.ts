@@ -36,7 +36,11 @@ import {
   parseParticipant,
   parseParticipantManagement,
 } from '../participantAccess/participantAccessStore';
-import { type ReadModelRequestContext } from './readModelRequestContext';
+import { loadParticipantManagementsOf } from './participantManagementReadSupport';
+import {
+  createReadModelRequestContext,
+  type ReadModelRequestContext,
+} from './readModelRequestContext';
 import { decodeHistoryCursor, encodeHistoryCursor } from './historyCursor';
 import { parseIfLive } from './readModelScope';
 
@@ -106,22 +110,19 @@ function emptyInstructorLessonReadModel(input: {
 }
 
 async function assertManagedAccess(
-  firestore: Firestore,
+  readContext: ReadModelRequestContext,
   accountId: AccountId,
   participantIds: readonly ParticipantId[]
 ): Promise<void> {
   if (participantIds.length === 0) return;
-  const accountSnap = await firestore.collection('users').doc(accountId).get();
+  const accountSnap = await readContext.account(accountId);
   const account = parseAccount(accountSnap.data() as Record<string, unknown> | undefined);
   if (!account || account.lifecycle.status !== 'active') {
     throw new ParticipantLessonFeedbackReadDeniedError();
   }
 
-  const participantSnaps = await firestore.getAll(
-    ...participantIds.map((participantId) =>
-      firestore.collection('participants').doc(participantId)
-    )
-  );
+  const participantSnaps = await readContext.loadParticipants(participantIds);
+  await loadParticipantManagementsOf(readContext, participantSnaps);
 
   for (let index = 0; index < participantIds.length; index += 1) {
     const participantData = participantSnaps[index]?.data() as Record<string, unknown> | undefined;
@@ -133,10 +134,9 @@ async function assertManagedAccess(
     ) {
       throw new ParticipantLessonFeedbackReadDeniedError();
     }
-    const managementSnap = await firestore
-      .collection('participant_management')
-      .doc(participant.management.participantManagementId)
-      .get();
+    const managementSnap = await readContext.participantManagement(
+      participant.management.participantManagementId
+    );
     const managementData = managementSnap.data() as Record<string, unknown> | undefined;
     const management = parseIfLive(managementData, parseParticipantManagement);
     if (!management || management.status !== 'active') {
@@ -266,24 +266,31 @@ async function queryInstructorLesson(
 async function queryManagedParticipant(
   firestore: Firestore,
   input: Extract<QueryParticipantLessonFeedbackReadModelsInput, { scope: 'managed_participant' }>,
-  accountId: AccountId
+  accountId: AccountId,
+  readContext: ReadModelRequestContext
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
   const uniqueParticipantIds = [...new Set(input.participantIds)];
-  await assertManagedAccess(firestore, accountId, uniqueParticipantIds);
-  const items: ParticipantLessonFeedbackReadModel[] = [];
-  for (const participantId of uniqueParticipantIds) {
-    const history = await loadParticipantHistory(firestore, participantId, input.lessonBookingIds);
-    items.push(...history.filter((item) => item.participantId === participantId));
-  }
-  return { scope: 'managed_participant', items };
+  await assertManagedAccess(readContext, accountId, uniqueParticipantIds);
+  const histories = await Promise.all(
+    uniqueParticipantIds.map(async (participantId) => {
+      const history = await loadParticipantHistory(
+        firestore,
+        participantId,
+        input.lessonBookingIds
+      );
+      return history.filter((item) => item.participantId === participantId);
+    })
+  );
+  return { scope: 'managed_participant', items: histories.flat() };
 }
 
 async function queryManagedLatest(
   firestore: Firestore,
   input: Extract<QueryParticipantLessonFeedbackReadModelsInput, { scope: 'managed_latest' }>,
-  accountId: AccountId
+  accountId: AccountId,
+  readContext: ReadModelRequestContext
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
-  await assertManagedAccess(firestore, accountId, [input.participantId]);
+  await assertManagedAccess(readContext, accountId, [input.participantId]);
   const snapshot = await participantLessonFeedbackHistoryQuery(firestore, input.participantId)
     .limit(1)
     .get();
@@ -317,9 +324,10 @@ async function queryManagedRecommendations(
     { scope: 'managed_recommendations' }
   >,
   accountId: AccountId,
-  cursorSecret: string | undefined
+  cursorSecret: string | undefined,
+  readContext: ReadModelRequestContext
 ): Promise<QueryParticipantLessonFeedbackReadModelsResult> {
-  await assertManagedAccess(firestore, accountId, [input.participantId]);
+  await assertManagedAccess(readContext, accountId, [input.participantId]);
   if (!cursorSecret) {
     throw new HttpsError('failed-precondition', 'Recommendation pagination is unavailable.');
   }
@@ -466,13 +474,20 @@ export async function queryParticipantLessonFeedbackReadModels(
     }
     return queryInstructorLesson(firestore, input, options.instructorId);
   }
+  const readContext = options.readContext ?? createReadModelRequestContext(firestore);
   if (input.scope === 'managed_participant') {
-    return queryManagedParticipant(firestore, input, options.accountId);
+    return queryManagedParticipant(firestore, input, options.accountId, readContext);
   }
   if (input.scope === 'managed_recommendations') {
-    return queryManagedRecommendations(firestore, input, options.accountId, options.cursorSecret);
+    return queryManagedRecommendations(
+      firestore,
+      input,
+      options.accountId,
+      options.cursorSecret,
+      readContext
+    );
   }
-  return queryManagedLatest(firestore, input, options.accountId);
+  return queryManagedLatest(firestore, input, options.accountId, readContext);
 }
 
 export function parseFeedbackReadAccountId(authUid: string | undefined): AccountId | undefined {

@@ -638,4 +638,68 @@ describe('Admin guest funds discovery read model', () => {
     if (result.scope !== 'admin_guest_funds') return;
     expect(result.item.items).toHaveLength(0);
   });
+
+  it.each(['all', 'outstanding', 'paid'] as const)(
+    'loses and repeats no row when left out rows are mixed into small pages: %s',
+    async (filter) => {
+      const seed: Record<string, Record<string, unknown>> = {
+        [`users/${adminId}`]: accountDoc(adminId, 'Admin'),
+        [`courses/course_guest_funds_01`]: courseDoc(),
+      };
+      const expected: { day: number; rowId: string; paid: boolean }[] = [];
+      for (let day = 1; day <= 24; day += 1) {
+        const participantId = ParticipantIdSchema.parse(`participant_guest_funds_mix_${day}`);
+        seed[`participants/${participantId}`] = participantDoc(
+          participantId,
+          `Guest ${day}`,
+          'unmanaged_guest'
+        );
+        const paid = day % 3 === 0;
+        const amounts = {
+          price: 10_000,
+          paidAmount: paid ? 10_000 : 0,
+          outstandingAmount: paid ? 0 : 10_000,
+          paymentStatus: paid ? ('paid' as const) : ('unpaid' as const),
+        };
+        if (day % 2) {
+          const booking = guestBooking({ id: `booking_mix_${day}`, participantId, updatedDay: day });
+          const payment = bookingPayment(booking, amounts);
+          seed[`bookings/${booking.bookingId}`] = booking;
+          seed[`payments/${payment.paymentId}`] = payment;
+          expected.push({ day, rowId: `booking:${booking.bookingId}`, paid });
+        } else {
+          const enrollment = guestEnrollment({
+            id: `course_enrollment_mix_${day}`,
+            participantId,
+            updatedDay: day,
+          });
+          const payment = enrollmentPayment(enrollment, amounts);
+          seed[`course_enrollments/${enrollment.enrollmentId}`] = enrollment;
+          seed[`payments/${payment.paymentId}`] = payment;
+          expected.push({ day, rowId: `course_enrollment:${enrollment.enrollmentId}`, paid });
+        }
+      }
+      const firestore = fakeFirestore(seed);
+      const wanted = expected
+        .filter(({ paid }) => filter === 'all' || paid === (filter === 'paid'))
+        .sort((left, right) => right.day - left.day)
+        .map(({ rowId }) => rowId);
+      for (const pageSize of [2, 3, 7]) {
+        const rows: string[] = [];
+        let cursor: string | undefined;
+        do {
+          const result = await queryAdminFinanceReadModels(firestore, actor, {
+            scope: 'admin_guest_funds',
+            filter,
+            pageSize,
+            ...(cursor ? { cursor } : {}),
+          });
+          if (result.scope !== 'admin_guest_funds') throw new Error('Unexpected scope');
+          rows.push(...result.item.items.map((item) => item.rowId));
+          cursor = result.item.nextCursor;
+        } while (cursor);
+        expect(rows, `pageSize ${pageSize}`).toEqual(wanted);
+      }
+    }
+  );
 });

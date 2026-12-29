@@ -10,7 +10,7 @@ import {
   InvalidLessonBookingReadCursorError,
   queryLessonBookingReadModels,
 } from './lessonBookingReadModels';
-import { readGuestActionTokenSecret } from '../commands/canonicalCommandRuntime';
+import { readGuestActionTokenSecret } from '../commands/guestActionTokenSecret';
 import {
   readCallableAccountProfile,
   resolveCallableInstructorId,

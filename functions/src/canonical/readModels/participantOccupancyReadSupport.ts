@@ -21,6 +21,8 @@ import {
 const ACTIVE_ENROLLMENT_STATUSES = new Set(['pending', 'confirmed', 'pending_cancellation']);
 const PLANNER_OCCUPANCY_LOOKBACK_SECONDS = 48 * 60 * 60;
 const ENROLLMENT_SCAN_LIMIT = 50;
+/** Courses whose days are asked for at the same time. */
+const COURSE_QUERY_BATCH_SIZE = 10;
 
 function localParts(
   intervalStart: { seconds: number },
@@ -77,7 +79,14 @@ export async function loadParticipantOccupancyItems(
     .where('occurrence.interval.startsAt.seconds', '<', rangeEnd)
     .orderBy('occurrence.interval.startsAt.seconds', 'asc');
 
-  const bookingPage = await paginateWindowQuery(bookingQuery);
+  const [bookingPage, enrollmentSnapshot] = await Promise.all([
+    paginateWindowQuery(bookingQuery),
+    firestore
+      .collection('course_enrollments')
+      .where('participantId', '==', input.participantId)
+      .limit(ENROLLMENT_SCAN_LIMIT)
+      .get(),
+  ]);
   let truncated = bookingPage.truncated;
   const occupancy: AdminPlannerOccupancyItem[] = [];
 
@@ -114,12 +123,6 @@ export async function loadParticipantOccupancyItems(
     );
   }
 
-  const enrollmentSnapshot = await firestore
-    .collection('course_enrollments')
-    .where('participantId', '==', input.participantId)
-    .limit(ENROLLMENT_SCAN_LIMIT)
-    .get();
-
   const courseIds = new Set<string>();
   for (const document of enrollmentSnapshot.docs) {
     const enrollment = parseIfLive(document.data(), parseCourseEnrollment);
@@ -128,13 +131,24 @@ export async function loadParticipantOccupancyItems(
     courseIds.add(enrollment.courseId);
   }
 
-  for (const courseId of courseIds) {
+  const readDays = (courseId: string) => {
     const dayQuery: Query = firestore
       .collection(`courses/${courseId}/days`)
       .where('interval.startsAt.seconds', '>=', rangeStart)
       .where('interval.startsAt.seconds', '<', rangeEnd)
       .orderBy('interval.startsAt.seconds', 'asc');
-    const dayPage = await paginateWindowQuery(dayQuery);
+    return paginateWindowQuery(dayQuery);
+  };
+  const dayPages: Awaited<ReturnType<typeof readDays>>[] = [];
+  const activeCourseIds = [...courseIds];
+  for (let offset = 0; offset < activeCourseIds.length; offset += COURSE_QUERY_BATCH_SIZE) {
+    dayPages.push(
+      ...(await Promise.all(
+        activeCourseIds.slice(offset, offset + COURSE_QUERY_BATCH_SIZE).map(readDays)
+      ))
+    );
+  }
+  for (const dayPage of dayPages) {
     truncated = truncated || dayPage.truncated;
     for (const document of dayPage.docs) {
       const day = parseIfLive(document.data(), parseCourseDay);

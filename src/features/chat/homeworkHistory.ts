@@ -9,17 +9,61 @@ export type HomeworkPage = {
   hasMore: boolean;
 };
 
+/** Chats in one request, as the server allows. */
+export const HOMEWORK_THREADS_LIMIT = 20;
+export type HomeworkPageRequest = {
+  threadId: string;
+  cursor: HomeworkCursor | null;
+  pageSize: number;
+};
+type HomeworkThreadsResponse = {
+  threads: ({ threadId: string } & (HomeworkPage | { denied: true }))[];
+};
+
+const readOptions = () => ({
+  idempotencyKey: `read:chat-homework:${Date.now()}`,
+  maxAttempts: 1,
+});
+
 /** Homework pages only read homework records. */
-export async function getHomeworkPage(
-  threadId: string,
-  cursor: HomeworkCursor | null = null,
-  pageSize = HOMEWORK_PAGE_SIZE
-): Promise<HomeworkPage> {
+async function getHomeworkPage({
+  threadId,
+  cursor,
+  pageSize,
+}: HomeworkPageRequest): Promise<HomeworkPage> {
   return callFunction(
     'queryChatMessages',
     { threadId, take: pageSize, homeworkOnly: true, includeArchivedHomework: true, ...(cursor ? { cursor } : {}) },
-    { idempotencyKey: `read:chat-homework:${Date.now()}`, maxAttempts: 1 }
+    readOptions()
   );
+}
+
+/** One result per chat, in order; a request that fails as a whole rejects. */
+export async function getHomeworkPages(
+  requests: readonly HomeworkPageRequest[]
+): Promise<PromiseSettledResult<HomeworkPage>[]> {
+  if (requests.length === 1) return Promise.allSettled([getHomeworkPage(requests[0])]);
+  const { threads } = await callFunction<unknown, HomeworkThreadsResponse>(
+    'queryChatMessages',
+    {
+      threads: requests.map(({ threadId, cursor, pageSize }) => ({
+        threadId,
+        take: pageSize,
+        ...(cursor ? { cursor } : {}),
+      })),
+      homeworkOnly: true,
+      includeArchivedHomework: true,
+    },
+    readOptions()
+  );
+  const pages = new Map(threads.map((thread) => [thread.threadId, thread]));
+  return requests.map(({ threadId }) => {
+    const page = pages.get(threadId);
+    if (!page) throw new Error('Incomplete homework response');
+    return 'denied' in page
+      ? { status: 'rejected', reason: { code: 'permission-denied' } }
+      : { status: 'fulfilled', value: page };
+  });
 }
 
 export type HomeworkHistoryMessage = ChatMessage & { threadId: string };
@@ -64,8 +108,7 @@ async function withReadPermit<T>(isActive: () => boolean, read: () => Promise<T>
 /** K-way merge: do not reveal an older message while another thread has an unread newer head. */
 export function createHomeworkHistory(
   threadIds: string[],
-  readPage = (id: string, cursor: HomeworkCursor | null, pageSize: number) =>
-    getHomeworkPage(id, cursor, pageSize),
+  readPages = getHomeworkPages,
   onDenied?: (threadId: string) => void
 ) {
   const denied = new Set<string>();
@@ -81,36 +124,44 @@ export function createHomeworkHistory(
         if (!isActive()) throw new Error('Homework history request cancelled');
         const empty = draft.filter((thread) => !thread.buffer.length && thread.hasMore);
         // Bound simultaneous reads even when the selected instructor has many lesson chats.
-        for (let offset = 0; offset < empty.length; offset += 4) {
+        for (let offset = 0; offset < empty.length; offset += HOMEWORK_THREADS_LIMIT) {
           if (!isActive()) throw new Error('Homework history request cancelled');
-          const results = await Promise.allSettled(
-            empty.slice(offset, offset + 4).map(async (thread) => {
-              try {
-                // Only discover the head of each source; refill consumed streams in bounded pages.
-                const page = await withReadPermit(isActive, () =>
-                  readPage(thread.id, thread.cursor, thread.cursor ? HOMEWORK_PAGE_SIZE : 1)
-                );
-                if (!isActive()) throw new Error('Homework history request cancelled');
-                thread.buffer = page.messages;
-                thread.cursor = page.cursor;
-                thread.hasMore = page.hasMore;
-              } catch (error) {
-                // A revoked/deleted chat must not prevent access to the other authorized chats.
-                const code = (error as { code?: string }).code;
-                if (code !== 'permission-denied' && code !== 'functions/permission-denied')
-                  throw error;
-                denied.add(thread.id);
-                // Revocation survives a concurrent network failure and cursor rollback.
-                const original = threads.find((item) => item.id === thread.id)!;
-                original.hasMore = false;
-                original.buffer = [];
-                thread.hasMore = false;
-                thread.buffer = [];
-                onDenied?.(thread.id);
-              }
-            })
+          const batch = empty.slice(offset, offset + HOMEWORK_THREADS_LIMIT);
+          const results = await withReadPermit(isActive, () =>
+            readPages(
+              // Only discover the head of each source; refill consumed streams in bounded pages.
+              batch.map(({ id, cursor }) => ({
+                threadId: id,
+                cursor,
+                pageSize: cursor ? HOMEWORK_PAGE_SIZE : 1,
+              }))
+            )
           );
-          const failures = results.filter((result) => result.status === 'rejected');
+          if (!isActive()) throw new Error('Homework history request cancelled');
+          const failures: PromiseRejectedResult[] = [];
+          results.forEach((result, index) => {
+            const thread = batch[index];
+            if (result.status === 'fulfilled') {
+              thread.buffer = result.value.messages;
+              thread.cursor = result.value.cursor;
+              thread.hasMore = result.value.hasMore;
+              return;
+            }
+            // A revoked/deleted chat must not prevent access to the other authorized chats.
+            const code = (result.reason as { code?: string })?.code;
+            if (code !== 'permission-denied' && code !== 'functions/permission-denied') {
+              failures.push(result);
+              return;
+            }
+            denied.add(thread.id);
+            // Revocation survives a concurrent network failure and cursor rollback.
+            const original = threads.find((item) => item.id === thread.id)!;
+            original.hasMore = false;
+            original.buffer = [];
+            thread.hasMore = false;
+            thread.buffer = [];
+            onDenied?.(thread.id);
+          });
           // Expired authentication invalidates all loaded history, even when
           // another source fails with a retryable network error in the same batch.
           const failed =

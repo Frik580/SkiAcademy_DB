@@ -2,11 +2,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteApp, getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, Timestamp, type Firestore } from 'firebase-admin/firestore';
 import {
+  ATTENDANCE_IDENTITY_STRATEGY_VERSION,
+  attendanceIdFromBookingIdentity,
   encodeInstructorCourseAssignmentReadModelCursor,
   INSTRUCTOR_COURSE_ASSIGNMENT_DISCOVERY_SCAN_CEILING,
   participantBlockIdFromDirection,
   ParticipantIdSchema,
   timestampFromDate,
+  type OccurrenceId,
 } from '@ski-academy/shared-domain';
 import {
   addChangeRequest,
@@ -84,6 +87,67 @@ function familyDocuments(size: Parameters<typeof cabinetDocuments>[0]) {
   }
   return documents;
 }
+/** Lessons of one Account with four Participants, as a family calendar has them. */
+function calendarDocuments(lessons: number) {
+  const documents = familyDocuments({ lessons });
+  const people = [1, 2, 5, 8].map((index) => cabinetParticipantId(index));
+  for (const [path, data] of documents) {
+    if (!path.startsWith('participant_management/')) continue;
+    if (people.some((id) => id === data.participantId)) continue;
+    documents.set(path, { ...data, accountId: cabinetPayerId(1) });
+  }
+  for (let index = 0; index < lessons; index += 1) {
+    const path = `bookings/${cabinetBookingId(index)}`;
+    const booking = documents.get(path)!;
+    const occurrence = booking.occurrence as { occurrenceId: OccurrenceId };
+    const participantIds =
+      index % 3 === 0 ? [people[index % 4]!, people[(index + 1) % 4]!] : [people[index % 4]!];
+    documents.set(path, {
+      ...booking,
+      party: { kind: participantIds.length > 1 ? 'family_group' : 'individual', participantIds },
+      occurrence: {
+        ...occurrence,
+        serviceParty: {
+          ...(booking.occurrence as { serviceParty: object }).serviceParty,
+          participantIds,
+        },
+      },
+    });
+    if (index % 2) continue;
+    const subject = {
+      subjectKind: 'booking' as const,
+      occurrenceId: occurrence.occurrenceId,
+      participantId: participantIds[0]!,
+    };
+    const attendanceId = attendanceIdFromBookingIdentity({
+      strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
+      ...subject,
+    });
+    documents.set(`attendance/${attendanceId}`, {
+      attendanceId,
+      subject: { ...subject, bookingId: cabinetBookingId(index) },
+      attendanceStatus: index % 4 ? 'present' : 'absent',
+      recordedBy: { kind: 'instructor', instructorId: cabinetInstructorId },
+      recordedAt: timestampFromDate(cabinetNow),
+      lastChangedBy: { kind: 'instructor', instructorId: cabinetInstructorId },
+      updatedAt: timestampFromDate(cabinetNow),
+      revision: 1,
+      correlationId: 'correlation_cabinet_read',
+    });
+  }
+  return documents;
+}
+const calendar = (from: string, to: string) =>
+  queryLessonBookingReadModels(
+    firestore,
+    {
+      scope: 'account_calendar_month',
+      rangeStart: timestampFromDate(new Date(from)),
+      rangeEnd: timestampFromDate(new Date(to)),
+    },
+    { accountId: familyAccountId, now: cabinetNow }
+  );
+
 const instructorChangeRequests = () =>
   queryBookingChangeRequestReadModels(
     firestore,
@@ -160,6 +224,115 @@ describeEmulator('cabinet reads in batches (CA-PERF-05-3A)', () => {
       expect(large.waves).toBe(small.waves);
     }
   }, 30_000);
+
+  it('reads a calendar of 20, 100 and 300 lessons with the same waits', async () => {
+    const waves: number[] = [];
+    for (const lessons of [20, 100, 300]) {
+      await writeCabinetDocuments(firestore, calendarDocuments(lessons));
+      const read = await recordCabinetRequests(firestore, DELAY_MS, () =>
+        calendar('2026-02-01T00:00:00Z', '2026-08-01T00:00:00Z')
+      );
+      expect(read.result.hasMore).toBe(false);
+      expect(read.result.items.map(({ bookingId }) => bookingId)).toEqual(
+        range(0, lessons).map(cabinetBookingId)
+      );
+      // Batches of 100 documents: 300 lessons add requests, not waits.
+      expect(read.requests).toBeLessThanOrEqual(20);
+      waves.push(read.waves);
+    }
+    expect(new Set(waves).size).toBe(1);
+  }, 60_000);
+
+  it('returns a calendar month exactly as one by one, with its edges and only own lessons', async () => {
+    const documents = calendarDocuments(60);
+    const foreign = documents.get(`bookings/${cabinetBookingId(40)}`)!;
+    documents.set(`bookings/${cabinetBookingId(40)}`, {
+      ...foreign,
+      party: { kind: 'individual', participantIds: [cabinetParticipantId(7)] },
+    });
+    // Together with a Participant of another Account, who has attendance of their own.
+    const shared = documents.get(`bookings/${cabinetBookingId(10)}`)!;
+    const sharedIds = [cabinetParticipantId(1), cabinetParticipantId(7)];
+    const sharedOccurrence = shared.occurrence as { occurrenceId: OccurrenceId };
+    documents.set(`bookings/${cabinetBookingId(10)}`, {
+      ...shared,
+      party: { kind: 'family_group', participantIds: sharedIds },
+      occurrence: {
+        ...sharedOccurrence,
+        serviceParty: { participantIds: sharedIds, frozenAt: timestampFromDate(cabinetNow) },
+      },
+    });
+    const foreignAttendanceId = attendanceIdFromBookingIdentity({
+      strategyVersion: ATTENDANCE_IDENTITY_STRATEGY_VERSION,
+      subjectKind: 'booking',
+      occurrenceId: sharedOccurrence.occurrenceId,
+      participantId: cabinetParticipantId(7),
+    });
+    // Reading it would fail the request: it is not a valid record.
+    documents.set(`attendance/${foreignAttendanceId}`, { attendanceId: 'broken' });
+    // Starts before the month and ends inside it; the next one ends a second before it.
+    const at = (index: number, startsAt: string, endsAt: string) => {
+      const booking = documents.get(`bookings/${cabinetBookingId(index)}`)!;
+      const interval = {
+        startsAt: timestampFromDate(new Date(startsAt)),
+        endsAt: timestampFromDate(new Date(endsAt)),
+      };
+      documents.set(`bookings/${cabinetBookingId(index)}`, {
+        ...booking,
+        occurrence: { ...(booking.occurrence as object), interval },
+      });
+    };
+    // February in Almaty starts at 19:00 UTC.
+    at(0, '2026-01-31T18:30:00Z', '2026-01-31T19:30:00Z');
+    at(1, '2026-01-31T17:59:00Z', '2026-01-31T18:59:59Z');
+    at(2, '2026-02-28T18:59:00Z', '2026-02-28T19:59:00Z');
+    at(3, '2026-02-28T19:00:00Z', '2026-02-28T20:00:00Z');
+    await writeCabinetDocuments(firestore, documents);
+
+    const month = await calendar('2026-01-31T19:00:00Z', '2026-02-28T19:00:00Z');
+    const ids = month.items.map(({ bookingId }) => bookingId);
+    expect(ids[0]).toBe(cabinetBookingId(0));
+    expect(ids.at(-1)).toBe(cabinetBookingId(2));
+    for (const index of [1, 3, 40]) expect(ids).not.toContain(cabinetBookingId(index));
+    expect(ids).toHaveLength(53);
+
+    const mixed = month.items.find(({ bookingId }) => bookingId === cabinetBookingId(10));
+    expect(mixed?.managedParticipantAttendance?.map(({ participantId }) => participantId)).toEqual([
+      cabinetParticipantId(1),
+    ]);
+
+    const all = await loadAuthorizedAccountBookings(firestore, familyAccountId);
+    const byId = new Map(all.map((booking) => [booking.bookingId, booking]));
+    const oneByOne = [];
+    for (const id of ids) {
+      oneByOne.push(
+        await buildLessonBookingReadModel(firestore, familyAccountId, byId.get(id)!, {
+          now: timestampFromDate(cabinetNow),
+        })
+      );
+    }
+    expect(month.items).toEqual(oneByOne);
+    expect(
+      month.items
+        .flatMap((item) => item.managedParticipantAttendance ?? [])
+        .filter(({ attendanceStatus }) => attendanceStatus)
+    ).not.toHaveLength(0);
+  }, 60_000);
+
+  it('fails the calendar when a stored attendance does not belong to its lesson', async () => {
+    const documents = calendarDocuments(12);
+    const [path, attendance] = [...documents]
+      .filter(([name, data]) => name.startsWith('attendance/') && 'subject' in data)
+      .at(-1)!;
+    documents.set(path, {
+      ...attendance,
+      subject: { ...(attendance.subject as object), bookingId: cabinetBookingId(11) },
+    });
+    await writeCabinetDocuments(firestore, documents);
+    await expect(calendar('2026-02-01T00:00:00Z', '2026-08-01T00:00:00Z')).rejects.toThrow(
+      `read integrity failure: ${path}`
+    );
+  });
 
   it('returns the lessons of an Account exactly as one by one', async () => {
     const documents = familyDocuments({ lessons: 17, upcomingLessons: 6 });

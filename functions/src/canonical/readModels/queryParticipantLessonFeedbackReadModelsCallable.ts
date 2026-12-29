@@ -38,15 +38,15 @@ export function createQueryParticipantLessonFeedbackReadModelsHandler(
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
 
-    const accountSnapshot = await firestore.collection('users').doc(accountId).get();
+    const readContext = createReadModelRequestContext(firestore);
+    const accountSnapshot = await readContext.accountRecord(accountId);
     const account = parseAccount(accountSnapshot.data() as Record<string, unknown> | undefined);
     if (!account || account.lifecycle.status !== 'active') {
       throw new HttpsError('permission-denied', 'This action is not permitted.');
     }
 
     try {
-      await requireLiveAccount(firestore, accountId);
-      const readContext = createReadModelRequestContext(firestore);
+      await requireLiveAccount(firestore, accountId, readContext);
 
       let instructorId: ReturnType<typeof resolveCallableInstructorId> | undefined;
       if (input.scope === 'instructor_lesson') {

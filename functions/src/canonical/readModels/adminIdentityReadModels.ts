@@ -1018,6 +1018,7 @@ async function queryEligibleParticipants(
     return [];
   }
   const management = await queryActiveManagementForAccount(firestore, accountId, readContext);
+  await readContext.loadParticipants(management.map((item) => item.participantId));
   const items: AdminEligibleParticipantItem[] = [];
   for (const item of management) {
     const snapshot = await readContext.participant(item.participantId);

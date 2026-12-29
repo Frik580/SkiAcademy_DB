@@ -1,13 +1,77 @@
 import { getAuth } from 'firebase-admin/auth';
-import { HttpsError, onRequest } from 'firebase-functions/v2/https';
+import { HttpsError, type onRequest } from 'firebase-functions/v2/https';
 import type { QueryDocumentSnapshot } from 'firebase-admin/firestore';
+import { ZodError } from 'zod';
 import { getOrInitApp } from '../adminApp';
 import { getAdminFirestore } from '../adminFirestore';
-import { stagingHttpCanaryRuntime } from '../stagingHttpCanaryRuntime';
 import { admitRequest } from '../security/requestAdmission';
 import { authorizeChatMedia } from './chatMediaAccess';
 import { chatMessagesQuery, ChatMessagesInput, mergeChatMessages } from './chatMessagesRead';
 import { LEGACY_CHAT_MESSAGES, VERIFIED_CHAT_MESSAGES } from './chatMessageCollections';
+import { ChatThreadsStreamInput, streamChatThreads } from './chatThreadsStream';
+
+const EXPIRED_TOKEN = 'auth/id-token-expired';
+/** Final refusals. Anything else, `auth/internal-error` included, is an outage of the service. */
+const DENIED: readonly unknown[] = [
+  'unauthenticated',
+  'permission-denied',
+  'invalid-argument',
+  'auth/argument-error',
+  EXPIRED_TOKEN,
+  'auth/id-token-revoked',
+  'auth/user-disabled',
+  'auth/user-not-found',
+];
+const codeOf = (error: unknown) => (error as { code?: unknown } | undefined)?.code;
+const isDenial = (error: unknown) => error instanceof ZodError || DENIED.includes(codeOf(error));
+
+/** Only a denial is final; the client may repeat the request after a refusal or an outage. */
+function refuse(res: Parameters<Parameters<typeof onRequest>[0]>[1], error: unknown): void {
+  const denied = isDenial(error);
+  res
+    .status(denied ? 403 : codeOf(error) === 'resource-exhausted' ? 429 : 503)
+    .json({ error: denied ? 'Chat access denied.' : 'Chat is unavailable.' });
+}
+
+/** Streams of one account in a minute; a stream of several chats counts as that many. */
+const STREAMS_PER_MINUTE = 120;
+/** Unread marks in the background leave the rest for a chat that the person opens. */
+const SHARED_STREAMS_PER_MINUTE = 100;
+
+/** One stream for several chats, so a screen does not hold a connection per lesson. */
+const handleChatThreadsStream: Parameters<typeof onRequest>[0] = async (req, res) => {
+  try {
+    const bearer = /^Bearer (.+)$/.exec(req.get('Authorization') ?? '');
+    if (!bearer) throw new HttpsError('unauthenticated', 'Authentication required.');
+    const input = ChatThreadsStreamInput.parse({
+      threadIds: req.query.threadIds,
+      content: req.query.content,
+    });
+    const verify = () => getAuth(getOrInitApp()).verifyIdToken(bearer[1], true);
+    const identity = await verify();
+    const db = getAdminFirestore();
+    // Every chat still counts against the limit as a stream of its own.
+    await admitRequest(
+      db,
+      `chat_stream_${identity.uid}`,
+      SHARED_STREAMS_PER_MINUTE,
+      undefined,
+      undefined,
+      input.threadIds.length
+    );
+    await streamChatThreads(
+      res,
+      db,
+      identity,
+      input,
+      verify,
+      // A token that expired in an open stream is replaced when the client reconnects.
+      (error) => codeOf(error) !== EXPIRED_TOKEN && isDenial(error)
+    );
+  } catch (error) {
+    refuse(res, error);
+  }
+};
 
 /** Bounded message subscriptions and exact authority dependencies, without polling. */
 export const handleChatMessagesStream: Parameters<typeof onRequest>[0] = async (req, res) => {
@@ -15,6 +79,10 @@ export const handleChatMessagesStream: Parameters<typeof onRequest>[0] = async (
   res.set('X-Content-Type-Options', 'nosniff');
   if (req.method !== 'GET') {
     res.status(405).end();
+    return;
+  }
+  if (req.query.threadIds !== undefined) {
+    await handleChatThreadsStream(req, res);
     return;
   }
   const bearer = /^Bearer (.+)$/.exec(req.get('Authorization') ?? '');
@@ -26,7 +94,7 @@ export const handleChatMessagesStream: Parameters<typeof onRequest>[0] = async (
     });
     const identity = await getAuth(getOrInitApp()).verifyIdToken(bearer[1], true);
     const db = getAdminFirestore();
-    await admitRequest(db, `chat_stream_${identity.uid}`, 120);
+    await admitRequest(db, `chat_stream_${identity.uid}`, STREAMS_PER_MINUTE);
     const path = `chat/${input.threadId}/authorization`;
     await authorizeChatMedia(db, identity.uid, path, undefined, undefined, identity, true);
     if (res.destroyed) return;
@@ -120,18 +188,7 @@ export const handleChatMessagesStream: Parameters<typeof onRequest>[0] = async (
         }, deny)
       );
     }
-  } catch {
-    res.status(403).json({ error: 'Chat access denied.' });
+  } catch (error) {
+    refuse(res, error);
   }
 };
-export const chatMessagesStream = onRequest(
-  {
-    region: 'us-central1',
-    cors: true,
-    timeoutSeconds: 120,
-    maxInstances: 20,
-    concurrency: 40,
-    ...stagingHttpCanaryRuntime,
-  },
-  handleChatMessagesStream
-);

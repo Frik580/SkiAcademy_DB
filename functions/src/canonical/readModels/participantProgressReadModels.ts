@@ -34,7 +34,11 @@ import {
   participantBlockPath,
 } from '../participantAccess/participantAccessStore';
 import { parseParticipantProgress } from '../progress/participantProgressStore';
-import { type ReadModelRequestContext } from './readModelRequestContext';
+import { loadParticipantManagementsOf } from './participantManagementReadSupport';
+import {
+  createReadModelRequestContext,
+  type ReadModelRequestContext,
+} from './readModelRequestContext';
 import { parseIfLive } from './readModelScope';
 
 const MANAGED_PARTICIPANTS_LIMIT = 50;
@@ -91,9 +95,10 @@ async function loadProgressDocs(
 
 async function loadManagedParticipantIds(
   firestore: Firestore,
-  accountId: AccountId
+  accountId: AccountId,
+  readContext: ReadModelRequestContext
 ): Promise<readonly ParticipantId[]> {
-  const accountSnap = await firestore.collection('users').doc(accountId).get();
+  const accountSnap = await readContext.account(accountId);
   const account = parseAccount(accountSnap.data() as Record<string, unknown> | undefined);
   if (!account || account.lifecycle.status !== 'active') {
     return [];
@@ -117,11 +122,12 @@ async function loadManagedParticipantIds(
 
 async function assertManagedAccess(
   firestore: Firestore,
+  readContext: ReadModelRequestContext,
   accountId: AccountId,
   participantIds: readonly ParticipantId[]
 ): Promise<void> {
   if (participantIds.length === 0) return;
-  const accountSnap = await firestore.collection('users').doc(accountId).get();
+  const accountSnap = await readContext.account(accountId);
   const account = parseAccount(accountSnap.data() as Record<string, unknown> | undefined);
   if (!account || account.lifecycle.status !== 'active') {
     throw Object.assign(new Error('This action is not permitted.'), { code: 'permission-denied' });
@@ -132,6 +138,7 @@ async function assertManagedAccess(
       firestore.collection('participants').doc(participantId)
     )
   );
+  await loadParticipantManagementsOf(readContext, participantSnaps);
 
   for (let index = 0; index < participantIds.length; index += 1) {
     const participant = parseParticipant(
@@ -142,10 +149,9 @@ async function assertManagedAccess(
         code: 'permission-denied',
       });
     }
-    const managementSnap = await firestore
-      .collection('participant_management')
-      .doc(participant.management.participantManagementId)
-      .get();
+    const managementSnap = await readContext.participantManagement(
+      participant.management.participantManagementId
+    );
     const management = parseParticipantManagement(
       managementSnap.data() as Record<string, unknown> | undefined
     );
@@ -333,14 +339,15 @@ export async function queryParticipantProgressReadModels(
     return { scope: 'admin', items, ...(nextCursor ? { nextCursor } : {}) };
   }
   if (input.scope === 'managed') {
-    const managedIds = await loadManagedParticipantIds(firestore, options.accountId);
+    const readContext = options.readContext ?? createReadModelRequestContext(firestore);
+    const managedIds = await loadManagedParticipantIds(firestore, options.accountId, readContext);
     const requested = input.participantIds ?? [...managedIds];
     const uniqueRequested = [...new Set(requested)];
     const managedSet = new Set(managedIds);
     if (uniqueRequested.some((participantId) => !managedSet.has(participantId))) {
       throw new ParticipantProgressReadDeniedError();
     }
-    await assertManagedAccess(firestore, options.accountId, uniqueRequested);
+    await assertManagedAccess(firestore, readContext, options.accountId, uniqueRequested);
     const docs = await loadProgressDocs(firestore, uniqueRequested);
     return {
       scope: 'managed',

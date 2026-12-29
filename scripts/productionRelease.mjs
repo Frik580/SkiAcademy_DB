@@ -735,6 +735,9 @@ async function managedInfrastructure(get, a, after, current, absent = []) {
         'v2/' + service + ':getIamPolicy?options.requestedPolicyVersion=3'
       );
       check(run.name === service, 'unexpected Cloud Run service ' + id);
+      guard.checkServedMemory(id, run.template?.containers, {
+        unwritten: !after || a.operations[id] === 'SKIP',
+      });
       if (transitioning && !after && a.evidence.iam.status === residualIamStatus)
         check(
           policy.etag === a.baseline.iamPolicyEtags.existingInvokers[id],

@@ -1356,6 +1356,7 @@ describe('production manifest and pinned Firebase boundaries', () => {
       labels: f.labels,
       containers: [
         {
+          resources: { limits: { cpu: '1', memory: '512Mi' } },
           image:
             region +
             '-docker.pkg.dev/' +
@@ -1410,8 +1411,14 @@ describe('production manifest and pinned Firebase boundaries', () => {
     build.serviceAccount = '';
     await expect(verify()).rejects.toThrow();
     build.serviceAccount = builder;
+    // The API still reports the approved memory, the revision that serves traffic does not have it.
+    build.serviceAccount = builder;
+    live.containers[0].resources.limits.memory = '256Mi';
+    await expect(verify()).rejects.toThrow(id + ' Cloud Run memory 256Mi');
+    live.containers[0].resources.limits.memory = '512Mi';
+    await expect(verify()).resolves.toBeUndefined();
     live.containers[0].image = 'wrong';
-    await expect(verify()).rejects.toThrow();
+    await expect(verify()).rejects.toThrow('revision/image mismatch');
   });
 });
 
@@ -1421,8 +1428,17 @@ describe('metadata gates with mocked read-only APIs', () => {
     scope: Scope = 'full',
     transitioning = false,
     absent: string[] = [],
-    extra: string[] = []
+    extra: string[] = [],
+    skipped: string[] = [],
+    memory: { api?: Record<string, string | undefined>; run?: Record<string, string> } = {}
   ) => {
+    const runMemory = Object.fromEntries(
+      Object.entries(memory.run ?? {}).map(([id, value]) => ['v2/' + serviceOf(id), value])
+    );
+    const manifestMemory = (path: string) => {
+      const id = ids.find((x) => path === 'v2/' + serviceOf(x))!;
+      return manifest.profiles[functions[id].profile].availableMemory;
+    };
     const live = ids.filter((id) => !absent.includes(id));
     const f = transitioning ? initialFixture() : fixture(scope);
     const a = f.approval;
@@ -1609,6 +1625,7 @@ describe('metadata gates with mocked read-only APIs', () => {
                     ...(transitioning &&
                       id === 'optimizeImage' && { maxInstanceRequestConcurrency: 80 }),
                     ...(fault === 'old memory of ' + id && { availableMemory: '256Mi' }),
+                    ...(memory.api && id in memory.api && { availableMemory: memory.api[id] }),
                     serviceAccountEmail: identity,
                     revision: fault === 'revision' ? 'changed' : a.baseline.functions[id]?.revision,
                     secretEnvironmentVariables: x.secret ? [manifest.secret] : [],
@@ -1657,14 +1674,26 @@ describe('metadata gates with mocked read-only APIs', () => {
                   },
                 ],
               }
-            : { name: path.slice(3) };
+            : {
+                name: path.slice(3),
+                template: {
+                  containers: [
+                    {
+                      resources: {
+                        limits: { memory: runMemory[path] ?? manifestMemory(path) },
+                      },
+                    },
+                  ],
+                },
+              };
         default:
           throw new Error('unmocked API');
       }
     });
-    if (absent.length || extra.length) {
+    if (absent.length || extra.length || skipped.length) {
       // The planned release scope of CA-OPS-01, which has no npm key of its own here.
       a.scope = 'release' as Scope;
+      for (const id of skipped) a.operations[id as (typeof ids)[number]] = 'SKIP';
       await liveGate(a, { get, principal: 'test' }, null, {});
       return { result: undefined as never, f };
     }
@@ -1776,12 +1805,45 @@ describe('metadata gates with mocked read-only APIs', () => {
     expect(unpinned.result.report.reason).toContain('chatMessagesStream availableMemory');
     expect(unpinned.f.spawnDeploy).not.toHaveBeenCalled();
   });
-  it('refuses the old memory of chatMessagesStream with the pins of the repository', async () => {
-    const { result, f } = await exercise('old memory of chatMessagesStream');
-    expect(result.report.status).toBe('PRECONDITION_FAILED');
-    expect(result.report.reason).toContain('chatMessagesStream availableMemory');
-    expect(f.spawnDeploy).not.toHaveBeenCalled();
-  });
+  it.each(['256Mi', '128Mi', '1Gi', undefined])(
+    'refuses %s for chatMessagesStream with the pins of the repository',
+    async (value) => {
+      const api = { chatMessagesStream: value };
+      const { result, f } = await exercise('', 'functions', false, [], [], [], { api });
+      expect(result.report.status).toBe('PRECONDITION_FAILED');
+      expect(result.report.reason).toContain('chatMessagesStream availableMemory');
+      expect(f.spawnDeploy).not.toHaveBeenCalled();
+      // The release that leaves the stream alone refuses it too: it would confirm the drift.
+      await expect(
+        exercise('', 'functions', false, [], [], ['chatMessagesStream'], { api })
+      ).rejects.toThrow('chatMessagesStream availableMemory');
+    }
+  );
+  it.each(['functions', 'hosting', 'rules'] as const)(
+    'refuses a memory changed directly in Cloud Run before %s writes',
+    async (scope) => {
+      const run = { chatMessagesStream: '256Mi' };
+      const { result, f } = await exercise('', scope, false, [], [], [], { run });
+      expect(result.report.status).toBe('PRECONDITION_FAILED');
+      expect(result.report.reason).toContain('chatMessagesStream Cloud Run memory 256Mi');
+      expect(f.spawnDeploy).not.toHaveBeenCalled();
+      // The pinned transition accepts the old value there as well.
+      onTestFinished(() => pinResize(REPOSITORY_RESIZE));
+      pinResize(CHAT_STREAM_MEMORY);
+      const pinned = await exercise('', scope, false, [], [], [], { run });
+      // The gate passed: only the mocked build or deploy command failed.
+      expect(pinned.result.report.status).toMatch(/^(BUILD|DEPLOYMENT)_FAILED$/);
+    }
+  );
+  it.each(['hosting', 'rules'] as const)(
+    'leaves the memory the Functions API reports to the releases that write Functions (%s)',
+    async (scope) => {
+      const api = { chatMessagesStream: '256Mi' };
+      const { result } = await exercise('', scope, false, [], [], [], { api });
+      expect(result.report.reason ?? '').not.toContain('availableMemory');
+      expect(result.report.status).toMatch(/^(BUILD|DEPLOYMENT)_FAILED$/);
+    }
+  );
   it('accepts the complete baseline and stops at failed local build', async () => {
     const { result } = await exercise('');
     expect(result.report).toMatchObject({ status: 'BUILD_FAILED', completed: ['preflight'] });

@@ -72,6 +72,18 @@ function normalizeTransitionJob(job, id, transition, operations) {
   };
 }
 
+// The memory of the Cloud Run template or revision itself. The Functions API reports its own copy, and
+// nothing guarantees that a direct Cloud Run edit reaches it.
+function checkServedMemory(id, containers, { unwritten = false } = {}) {
+  const key = 'availableMemory';
+  const expected = manifest.profiles[functions[id].profile][key];
+  const actual = containers?.[0]?.resources?.limits?.memory;
+  check(
+    actual === expected || (unwritten && transitions.isOldValue(id, key, actual, expected)),
+    id + ' Cloud Run memory ' + actual
+  );
+}
+
 // unwritten: the release has not written this Function, so a pinned option may still be old.
 function checkConfig(fn, id, sha, { identity = runtime, live = false, unwritten = false } = {}) {
   const spec = functions[id];
@@ -314,6 +326,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}, { pause } = {
             build.results.images.some((item) => item.digest === image.split('@')[1])),
         'revision/image mismatch ' + id
       );
+      checkServedMemory(id, live.containers, { unwritten: operations[id] === 'SKIP' });
     },
     async preview(context, payload) {
       identities.complete();
@@ -687,6 +700,7 @@ function functionsOnly(approval) {
 module.exports = {
   makePolicy,
   checkConfig,
+  checkServedMemory,
   checkJob,
   normalizeTransitionJob,
   nameOf,

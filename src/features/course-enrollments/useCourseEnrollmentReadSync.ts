@@ -25,8 +25,10 @@ import {
 import { useAuthStore } from '../auth/authStore';
 import { useCoursesStore } from '../courses/coursesStore';
 import { useUiStore } from '../shell/uiStore';
+import type { CourseEnrollmentCabinetItem } from './courseEnrollmentContracts';
 import { useCourseEnrollmentStore } from './courseEnrollmentStore';
 import { mergeCatalogRecords, mergeCourseEnrollmentRecords } from './courseEnrollmentViewModel';
+import { pendingAccountCourseSessions } from './useAccountCourseSessionSync';
 import {
   listStoredGuestCourseEnrollmentCredentials,
   readGuestCourseEnrollmentCredential,
@@ -167,6 +169,8 @@ export function applyScopedHotCourseEnrollmentPage(input: {
   readonly generation: number;
   readonly result: QueryCourseEnrollmentReadModelsResult;
   readonly cursor?: QueryCourseEnrollmentReadModelsInput['cursor'];
+  /** See `dropMissingHotItems`. */
+  readonly knownIds?: ReadonlySet<string>;
 }): boolean {
   const state = useCourseEnrollmentStore.getState();
   if (
@@ -180,27 +184,70 @@ export function applyScopedHotCourseEnrollmentPage(input: {
   const merged = mergeCourseEnrollmentRecords(state.items, input.result);
   const complete = input.cursor === undefined && input.result.hasMore === false;
   if (complete) {
-    const hotIds = new Set(input.result.items.map((item) => String(item.enrollmentId)));
-    const now = timestampFromDate(new Date());
-    for (const [id, item] of state.items) {
-      // account_hot is authoritative for hot items only, never cached history.
-      if (
-        !hotIds.has(id) &&
-        isCourseEnrollmentHot({
-          lifecycleStatus: item.lifecycleStatus,
-          finalCourseDayEndsAt: item.courseSchedule.finalCourseDayEndsAt,
-          now,
-        })
-      ) {
-        merged.delete(id);
-      }
-    }
+    dropMissingHotItems(
+      merged,
+      state.items,
+      new Set(input.result.items.map((item) => String(item.enrollmentId))),
+      input.knownIds
+    );
   }
   return state.applyScopedItems({
     participantId: input.participantId,
     generation: input.generation,
     incoming: merged,
     mode: complete ? 'replace' : 'merge',
+    refreshEqualRevisions: true,
+  });
+}
+
+/**
+ * account_hot is authoritative for hot items only, never cached history. Items that arrived after
+ * the request (`knownIds` are those before it) came from the history: a Course that has just ended
+ * is already there and must stay even if the clock of this device still calls it hot.
+ */
+function dropMissingHotItems(
+  merged: Map<string, CourseEnrollmentCabinetItem>,
+  cached: ReadonlyMap<string, CourseEnrollmentCabinetItem>,
+  hotIds: ReadonlySet<string>,
+  knownIds?: ReadonlySet<string>
+): void {
+  const now = timestampFromDate(new Date());
+  for (const [id, item] of cached) {
+    if (
+      !hotIds.has(id) &&
+      (!knownIds || knownIds.has(id)) &&
+      isCourseEnrollmentHot({
+        lifecycleStatus: item.lifecycleStatus,
+        finalCourseDayEndsAt: item.courseSchedule.finalCourseDayEndsAt,
+        now,
+      })
+    ) {
+      merged.delete(id);
+    }
+  }
+}
+
+/** The same complete snapshot taken out of the hot enrollments of the whole Account. */
+function applyAccountHotCourseEnrollments(input: {
+  readonly participantId: string;
+  readonly generation: number;
+  readonly accountItems: ReadonlyMap<string, CourseEnrollmentCabinetItem>;
+  readonly knownIds: ReadonlySet<string>;
+}): boolean {
+  const { items: cached, applyScopedItems } = useCourseEnrollmentStore.getState();
+  const own = [...input.accountItems].filter(
+    ([, item]) => item.participantId === input.participantId
+  );
+  const merged = new Map(cached);
+  for (const [id, item] of own) {
+    if (item.revision >= (merged.get(id)?.revision ?? 0)) merged.set(id, item);
+  }
+  dropMissingHotItems(merged, cached, new Set(own.map(([id]) => id)), input.knownIds);
+  return applyScopedItems({
+    participantId: input.participantId,
+    generation: input.generation,
+    incoming: merged,
+    mode: 'replace',
     refreshEqualRevisions: true,
   });
 }
@@ -221,61 +268,89 @@ export function useCourseEnrollmentReadSync(
   const hotRequest = useRef(0);
   const activeScope = useRef<{ accountId: string; participantId: string }>();
 
-  const loadHot = useCallback(async (participantId: string, generation: number, drain = false) => {
-    const request = hotRequest.current + 1;
-    const isCurrent = () => {
+  const loadHot = useCallback(
+    async (
+      participantId: string,
+      generation: number,
+      drain = false,
+      accountHot?: Promise<ReadonlyMap<string, CourseEnrollmentCabinetItem> | undefined>
+    ) => {
+      const request = hotRequest.current + 1;
+      const isCurrent = () => {
+        const state = useCourseEnrollmentStore.getState();
+        return (
+          state.loadGeneration === generation &&
+          state.scopedParticipantId === participantId &&
+          hotRequest.current === request
+        );
+      };
       const state = useCourseEnrollmentStore.getState();
-      return (
-        state.loadGeneration === generation &&
-        state.scopedParticipantId === participantId &&
-        hotRequest.current === request
-      );
-    };
-    const state = useCourseEnrollmentStore.getState();
-    if (state.loadGeneration !== generation || state.scopedParticipantId !== participantId) {
-      return false;
-    }
-    hotRequest.current = request;
-    useCourseEnrollmentStore.setState({ hotLoading: true, error: undefined });
-    try {
-      let cursor: QueryCourseEnrollmentReadModelsInput['cursor'];
-      const seenCursors = new Set<string>();
-      do {
-        if (!isCurrent()) return false;
-        const result = await queryCourseEnrollmentReadModels({
-          scope: 'account_hot',
-          selectedParticipantId: ParticipantIdSchema.parse(participantId),
-          ...(cursor ? { cursor } : {}),
-        });
-        if (
-          !isCurrent() ||
-          !applyScopedHotCourseEnrollmentPage({ participantId, generation, result, cursor })
-        ) {
-          return false;
-        }
-        if (!drain || !result.hasMore) {
+      if (state.loadGeneration !== generation || state.scopedParticipantId !== participantId) {
+        return false;
+      }
+      hotRequest.current = request;
+      const knownIds = new Set(state.items.keys());
+      useCourseEnrollmentStore.setState({ hotLoading: true, error: undefined });
+      try {
+        const accountItems = accountHot && (await accountHot);
+        if (accountItems) {
+          if (
+            !isCurrent() ||
+            !applyAccountHotCourseEnrollments({ participantId, generation, accountItems, knownIds })
+          ) {
+            return false;
+          }
           useCourseEnrollmentStore.getState().setLoaded(true);
           return true;
         }
-        // Filtering follows the scan: an empty page can still have a continuation.
-        if (!result.nextCursor || seenCursors.has(result.nextCursor)) {
-          throw new Error('Invalid CourseEnrollment hot pagination cursor.');
+        let cursor: QueryCourseEnrollmentReadModelsInput['cursor'];
+        const seenCursors = new Set<string>();
+        do {
+          if (!isCurrent()) return false;
+          const result = await queryCourseEnrollmentReadModels({
+            scope: 'account_hot',
+            selectedParticipantId: ParticipantIdSchema.parse(participantId),
+            ...(cursor ? { cursor } : {}),
+          });
+          if (
+            !isCurrent() ||
+            !applyScopedHotCourseEnrollmentPage({
+              participantId,
+              generation,
+              result,
+              cursor,
+              knownIds,
+            })
+          ) {
+            return false;
+          }
+          if (!drain || !result.hasMore) {
+            useCourseEnrollmentStore.getState().setLoaded(true);
+            return true;
+          }
+          // Filtering follows the scan: an empty page can still have a continuation.
+          if (!result.nextCursor || seenCursors.has(result.nextCursor)) {
+            throw new Error('Invalid CourseEnrollment hot pagination cursor.');
+          }
+          seenCursors.add(result.nextCursor);
+          cursor = result.nextCursor;
+        } while (cursor !== undefined);
+        return false;
+      } catch (error) {
+        if (isCurrent()) {
+          useCourseEnrollmentStore
+            .getState()
+            .setError(
+              error instanceof Error ? error.message : 'Failed to load course enrollments.'
+            );
         }
-        seenCursors.add(result.nextCursor);
-        cursor = result.nextCursor;
-      } while (cursor !== undefined);
-      return false;
-    } catch (error) {
-      if (isCurrent()) {
-        useCourseEnrollmentStore
-          .getState()
-          .setError(error instanceof Error ? error.message : 'Failed to load course enrollments.');
+        return false;
+      } finally {
+        if (isCurrent()) useCourseEnrollmentStore.getState().setHotLoading(false);
       }
-      return false;
-    } finally {
-      if (isCurrent()) useCourseEnrollmentStore.getState().setHotLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   const loadHistoryPage = useCallback(async (participantId: string, generation: number) => {
     const state = useCourseEnrollmentStore.getState();
@@ -344,15 +419,13 @@ export function useCourseEnrollmentReadSync(
     }
     activeScope.current = { accountId, participantId: selectedParticipantId };
     const generation = useCourseEnrollmentStore.getState().beginScopedLoad(selectedParticipantId);
-    void loadHot(selectedParticipantId, generation, true).then((applied) => {
-      if (applied) {
-        void loadHistoryPage(selectedParticipantId, generation);
-      }
-    });
+    // The two answers are independent: neither replaces what the other one brought.
+    void loadHot(selectedParticipantId, generation, true, pendingAccountCourseSessions(accountId));
+    void loadHistoryPage(selectedParticipantId, generation);
   }, [accountId, enabled, loadHistoryPage, loadHot, selectedParticipantId]);
 
   useEffect(() => {
-    // Initial history page is chained after hot load; nonce 0 would duplicate that request.
+    // The initial history page starts together with the hot load; nonce 0 would duplicate that request.
     if (lastHistoryRequest.current === historyRequestNonce) return;
     lastHistoryRequest.current = historyRequestNonce;
     if (!enabled || !accountId || !selectedParticipantId || historyRequestNonce === 0) return;

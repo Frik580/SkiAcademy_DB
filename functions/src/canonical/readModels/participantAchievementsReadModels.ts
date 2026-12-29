@@ -5,6 +5,7 @@ import {
   evaluateParticipantManagementAccess,
   type AccountId,
   type ParticipantId,
+  type ParticipantManagement,
   type ParticipantAchievementsReadModel,
   type QueryParticipantAchievementsReadModelsInput,
   type QueryParticipantAchievementsReadModelsResult,
@@ -25,7 +26,6 @@ import {
   type ReadModelRequestContext,
 } from './readModelRequestContext';
 
-const MANAGED_PARTICIPANTS_LIMIT = 50;
 
 function toReadModel(
   participantId: ParticipantId,
@@ -68,31 +68,23 @@ async function loadAchievementDocs(
   return byId;
 }
 
-async function loadManagedParticipantIds(
-  firestore: Firestore,
+async function loadActiveManagements(
   accountId: AccountId,
   readContext: ReadModelRequestContext
-): Promise<readonly ParticipantId[]> {
+): Promise<readonly ParticipantManagement[]> {
   const accountSnap = await readContext.account(accountId);
   const account = parseAccount(accountSnap.data() as Record<string, unknown> | undefined);
   if (!account || account.lifecycle.status !== 'active') {
     return [];
   }
 
-  const managementSnap = await firestore
-    .collection('participant_management')
-    .where('accountId', '==', accountId)
-    .limit(MANAGED_PARTICIPANTS_LIMIT)
-    .get();
-
-  const ids: ParticipantId[] = [];
-  for (const doc of managementSnap.docs) {
+  const managementSnap = await readContext.managementPageForAccount(accountId);
+  return managementSnap.docs.flatMap((doc) => {
     const parsed = ParticipantManagementSchema.safeParse(doc.data());
-    if (!parsed.success || parsed.data.status !== 'active') continue;
-    if (parsed.data.accountId !== accountId) continue;
-    ids.push(parsed.data.participantId);
-  }
-  return ids;
+    return parsed.success && parsed.data.status === 'active' && parsed.data.accountId === accountId
+      ? [parsed.data]
+      : [];
+  });
 }
 
 async function assertManagedAccess(
@@ -160,15 +152,24 @@ export async function queryParticipantAchievementsReadModels(
   }>
 ): Promise<QueryParticipantAchievementsReadModelsResult> {
   const readContext = options.readContext ?? createReadModelRequestContext(firestore);
-  const managedIds = await loadManagedParticipantIds(firestore, options.accountId, readContext);
+  const managements = await loadActiveManagements(options.accountId, readContext);
+  const managedIds = managements.map((management) => management.participantId);
   const requested = input.participantIds ?? [...managedIds];
   const uniqueRequested = [...new Set(requested)];
   const managedSet = new Set(managedIds);
   if (uniqueRequested.some((participantId) => !managedSet.has(participantId))) {
     throw new ParticipantAchievementsReadDeniedError();
   }
-  await assertManagedAccess(firestore, readContext, options.accountId, uniqueRequested);
-  const docs = await loadAchievementDocs(firestore, uniqueRequested);
+  // Every id is already managed by the Account; nothing is returned before the access is confirmed.
+  const [docs] = await Promise.all([
+    loadAchievementDocs(firestore, uniqueRequested),
+    readContext.loadParticipantManagements(
+      managements
+        .filter((management) => uniqueRequested.includes(management.participantId))
+        .map((management) => management.participantManagementId)
+    ),
+    assertManagedAccess(firestore, readContext, options.accountId, uniqueRequested),
+  ]);
   return {
     scope: 'managed',
     items: uniqueRequested.map((participantId) =>

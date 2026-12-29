@@ -7,6 +7,7 @@ import { StudentCoachRecommendationsSection } from '../../src/features/student-c
 import { queryManagedRecommendationsPage } from '../../src/features/participant-lesson-feedback/participantLessonFeedbackService';
 import { StudentCoachSkillCommentsSection } from '../../src/features/student-cabinet/components/student/StudentCoachSkillCommentsSection';
 import { DEFAULT_SKILL_CONFIG } from '../../src/domain/achievements';
+import { useParticipantLessonFeedbackStore } from '../../src/features/participant-lesson-feedback/participantLessonFeedbackStore';
 import type { ParticipantProgressView } from '../../src/features/participant-progress/applyParticipantProgressToProfile';
 
 let language: 'ru' | 'en' = 'en';
@@ -62,6 +63,7 @@ function tile(account = 'first', participantId = 'student_a') {
 }
 beforeEach(() => {
   language = 'en';
+  useParticipantLessonFeedbackStore.getState().clear();
   load.mockReset();
   onOpen.mockReset();
 });
@@ -74,6 +76,27 @@ describe('Coach recommendations', () => {
     expect(screen.queryByRole('button', { name: 'Back' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
     expect(screen.queryByText(/^Page \d+$/)).toBeNull();
+  });
+
+  it('asks once while the feedback loads and again after each later change of it', async () => {
+    load.mockResolvedValue(page([item(1)]));
+    const feedback = () => useParticipantLessonFeedbackStore.getState();
+    const answer = async () =>
+      act(async () => {
+        feedback().applyLoad('student_a', feedback().beginLoad('student_a'), []);
+      });
+    render(tile());
+    await answer();
+    expect(await screen.findByText('Drill 1', { exact: true })).toBeVisible();
+    expect(load).toHaveBeenCalledTimes(1);
+    await answer();
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      const generation = feedback().beginLoad('student_a');
+      feedback().applyLoadError('student_a', generation, 'offline');
+    });
+    await answer();
+    expect(load).toHaveBeenCalledTimes(3);
   });
 
   it.each([1, 5, 6, 11])('shows %i recommendations in individual pages', async (count) => {
@@ -233,7 +256,9 @@ describe('Coach exercise comments tile', () => {
   it('shows five latest comments and navigates without page numbers', async () => {
     render(commentsTile(progress()));
     const user = userEvent.setup();
-    expect(screen.getByRole('heading', { name: translations.en.scCoachExerciseComments })).toBeVisible();
+    expect(
+      screen.getByRole('heading', { name: translations.en.scCoachExerciseComments })
+    ).toBeVisible();
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
     expect(screen.getByText('Coach note 6')).toBeVisible();
     expect(screen.queryByText('Coach note 0')).toBeNull();
@@ -256,7 +281,7 @@ describe('Coach exercise comments tile', () => {
     expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
   });
 
-  it('does not show another participant\'s progress and resets on switching participants', async () => {
+  it("does not show another participant's progress and resets on switching participants", async () => {
     const view = render(commentsTile(progress()));
     await userEvent.click(screen.getByRole('button', { name: 'Next' }));
     expect(screen.getByText('Coach note 0')).toBeVisible();

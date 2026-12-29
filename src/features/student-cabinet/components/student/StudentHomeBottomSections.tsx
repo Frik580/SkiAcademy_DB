@@ -53,15 +53,23 @@ export const StudentCoachRecommendationsSection: React.FC<
 > = ({ participantId, scopeParticipant, instructorNames, lessonContext, onOpenLesson }) => {
   const { lang, t } = useStudentCabinetTranslations();
   const feedbackItems = useParticipantLessonFeedbackStore((state) =>
-    participantId ? state.byParticipantId[participantId]?.items : undefined
+    participantId && state.byParticipantId[participantId]?.loadState !== 'loading'
+      ? state.byParticipantId[participantId]?.items
+      : undefined
   );
+  // The page is asked for together with the feedback, so only a later change of it asks again.
+  const [feedback, setFeedback] = useState({ items: feedbackItems, changes: 0 });
+  if (feedbackItems && feedback.items !== feedbackItems) {
+    setFeedback({ items: feedbackItems, changes: feedback.changes + (feedback.items ? 1 : 0) });
+  }
+  const feedbackChanges = feedback.changes;
   const [cursors, setCursors] = useState<readonly (string | undefined)[]>([undefined]);
   const [attempt, setAttempt] = useState(0);
   const cursor = cursors.at(-1);
   const [response, setResponse] = useState<{
     cursor: typeof cursor;
     attempt: number;
-    feedbackItems: typeof feedbackItems;
+    feedbackChanges: number;
     page: RecommendationPage | null;
   }>();
 
@@ -70,23 +78,24 @@ export const StudentCoachRecommendationsSection: React.FC<
     const controller = new AbortController();
     void queryManagedRecommendationsPage(participantId, cursor, controller.signal).then(
       (page) => {
-        if (!controller.signal.aborted) setResponse({ cursor, attempt, feedbackItems, page });
+        if (!controller.signal.aborted) setResponse({ cursor, attempt, feedbackChanges, page });
       },
       () => {
-        if (!controller.signal.aborted) setResponse({ cursor, attempt, feedbackItems, page: null });
+        if (!controller.signal.aborted)
+          setResponse({ cursor, attempt, feedbackChanges, page: null });
       }
     );
     return () => {
       controller.abort();
     };
-  }, [participantId, cursor, attempt, feedbackItems]);
+  }, [participantId, cursor, attempt, feedbackChanges]);
 
   const page = !participantId
     ? { items: [], nextCursor: null }
     : response &&
         response.cursor === cursor &&
         response.attempt === attempt &&
-        response.feedbackItems === feedbackItems
+        response.feedbackChanges === feedbackChanges
       ? response.page
       : undefined;
   const loading = page === undefined;

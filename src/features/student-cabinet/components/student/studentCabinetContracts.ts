@@ -188,6 +188,8 @@ export type StudentProfilePanelProps = StudentProfilePanelInput & {
 export interface StudentCabinetHomeContext {
   /** The selected Participant or their progress is still on the way. */
   contentPending?: boolean;
+  /** Whose data may be read ahead while the content is pending; never shown as the selection. */
+  readParticipantId?: string;
   participantProgress?: ParticipantProgressView;
   participantProfiles?: readonly SessionParticipantInput[];
   /** Account sessions before header filtering for next, countdown, and current blocks. */

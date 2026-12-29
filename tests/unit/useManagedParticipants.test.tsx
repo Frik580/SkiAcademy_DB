@@ -19,7 +19,12 @@ vi.mock('../../src/lib/canonical/canonicalReadModelClient', () => ({
   queryManagedParticipantPickerReadModels: mocks.queryManagedParticipantPickerReadModels,
 }));
 
-import { useManagedParticipants } from '../../src/features/lesson-bookings/useManagedParticipants';
+import {
+  discardPreloadedManagedParticipants,
+  preloadManagedParticipants,
+  useManagedParticipants,
+} from '../../src/features/lesson-bookings/useManagedParticipants';
+import { rememberReadyAccount } from '../../src/features/profile/readableAccount';
 
 const selfItem = {
   participantId: 'participant_self',
@@ -72,6 +77,8 @@ function deferred<T>() {
 describe('useManagedParticipants', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    localStorage.clear();
+    discardPreloadedManagedParticipants();
     useAuthStore.setState({ firebaseUser: null, authLoading: false, authGeneration: 0 });
     resetUserScopedStores();
     mocks.ensureCanonicalSelfParticipant.mockResolvedValue(undefined);
@@ -219,5 +226,115 @@ describe('useManagedParticipants', () => {
         revision: 1,
       },
     ]);
+  });
+
+  describe('list asked for before the profile snapshot', () => {
+    const accountId = 'account_self';
+    const answerSnapshot = (ready: boolean) =>
+      useProfileStore.setState({
+        userProfile: profileFor(accountId),
+        profileLoading: false,
+        canonicalReadyAccountId: ready ? accountId : null,
+      });
+
+    beforeEach(() => {
+      useAuthStore.getState().setFirebaseUser(firebaseUser(accountId));
+      rememberReadyAccount(accountId);
+    });
+
+    it('is taken by consumers that appear with it, without a request or the command', async () => {
+      await act(() => preloadManagedParticipants(accountId));
+      act(() => answerSnapshot(true));
+      // The header and the cabinet are two consumers in the same commit.
+      const loading: boolean[] = [];
+      const { unmount } = renderHook(() => {
+        const lists = [useManagedParticipants(accountId), useManagedParticipants(accountId)];
+        loading.push(...lists.map((list) => list.loading));
+        return lists;
+      });
+      await act(async () => undefined);
+      expect(loading).not.toContain(true);
+      expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(1);
+      expect(mocks.ensureCanonicalSelfParticipant).not.toHaveBeenCalled();
+
+      unmount();
+      const later = Date.now() + 11_000;
+      vi.spyOn(Date, 'now').mockReturnValue(later);
+      renderHook(() => useManagedParticipants(accountId));
+      vi.mocked(Date.now).mockRestore();
+      await waitFor(() =>
+        expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(2)
+      );
+    });
+
+    it('is asked for again after the cabinet has been left', async () => {
+      await act(() => preloadManagedParticipants(accountId));
+      act(() => answerSnapshot(true));
+      discardPreloadedManagedParticipants();
+      renderHook(() => useManagedParticipants(accountId));
+      await waitFor(() =>
+        expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(2)
+      );
+    });
+
+    it('is asked for again by the consumer when the early request failed', async () => {
+      mocks.queryManagedParticipantPickerReadModels.mockRejectedValueOnce(new Error('offline'));
+      await act(() => preloadManagedParticipants(accountId));
+      act(() => answerSnapshot(true));
+      const { result } = renderHook(() => useManagedParticipants(accountId));
+      await waitFor(() => expect(result.current.participants).toHaveLength(1));
+      expect(result.current.error).toBeUndefined();
+    });
+
+    it('initializes the Account when the hint was wrong and the server refused', async () => {
+      let refuse!: () => void;
+      mocks.queryManagedParticipantPickerReadModels.mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            refuse = () => reject(new Error('permission-denied'));
+          })
+      );
+      const loading = preloadManagedParticipants(accountId);
+      await waitFor(() =>
+        expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(1)
+      );
+      act(() => answerSnapshot(false));
+      const { result } = renderHook(() => useManagedParticipants(accountId));
+      await act(async () => {
+        refuse();
+        await loading;
+      });
+      await waitFor(() => expect(result.current.participants).toHaveLength(1));
+      expect(mocks.ensureCanonicalSelfParticipant).toHaveBeenCalledWith(accountId);
+      expect(result.current.error).toBeUndefined();
+    });
+
+    it('never reaches the next Account', async () => {
+      const answer = deferred<{ items: (typeof selfItem)[] }>();
+      mocks.queryManagedParticipantPickerReadModels.mockReturnValueOnce(answer.promise);
+      const loading = preloadManagedParticipants(accountId);
+      await waitFor(() =>
+        expect(mocks.queryManagedParticipantPickerReadModels).toHaveBeenCalledTimes(1)
+      );
+      act(() => useAuthStore.getState().setFirebaseUser(firebaseUser('account_other')));
+      await preloadManagedParticipants('account_other');
+      await act(async () => {
+        answer.resolve({ items: [selfItem] });
+        await loading;
+      });
+      act(() =>
+        useProfileStore.setState({
+          userProfile: profileFor('account_other'),
+          profileLoading: false,
+          canonicalReadyAccountId: 'account_other',
+        })
+      );
+      mocks.queryManagedParticipantPickerReadModels.mockResolvedValueOnce({ items: [otherItem] });
+      const { result } = renderHook(() => useManagedParticipants('account_other'));
+      expect(result.current.participants).toHaveLength(0);
+      await waitFor(() =>
+        expect(result.current.participants.map((item) => item.displayName)).toEqual(['Account B'])
+      );
+    });
   });
 });

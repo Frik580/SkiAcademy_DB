@@ -66,6 +66,9 @@ export function createQueryLessonBookingReadModelsHandler(firestore: Firestore) 
           throw new HttpsError('unauthenticated', 'Authentication is required.');
         }
         accountId = parsedAccountId.data;
+        if (input.scope === 'account_hot' || input.scope === 'account_history') {
+          readContext.startActiveManagementForAccount(accountId);
+        }
       }
 
       const principalId = accountId ?? administratorActor?.accountId;

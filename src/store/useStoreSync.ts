@@ -1,3 +1,4 @@
+import { useEffect } from 'react';
 import { useLocation } from 'react-router-dom';
 import { useCanonicalAccountProvisioningSync } from '../features/auth/sync/useCanonicalAccountProvisioningSync';
 import { useSettingsSync } from '../features/settings/sync/useSettingsSync';
@@ -25,8 +26,13 @@ import {
 } from './accountLessonBookingSync';
 import { useAuthStore } from '../features/auth/authStore';
 import { useAccountCourseSessionSync } from '../features/course-enrollments/useAccountCourseSessionSync';
+import {
+  discardPreloadedManagedParticipants,
+  preloadManagedParticipants,
+} from '../features/lesson-bookings/useManagedParticipants';
 import { useProfileStore } from '../features/profile/profileStore';
-import { useCabinetProgressParticipantSelectionStore } from '../features/student-cabinet/cabinetProgressParticipantSelectionStore';
+import { readableAccountId } from '../features/profile/readableAccount';
+import { useCabinetReadParticipantId } from '../features/student-cabinet/useCabinetReadParticipantId';
 
 /**
  * Subscriptions and command-backed reads that need the Firestore SDK. They live in their own chunk,
@@ -38,9 +44,7 @@ export const useStoreSync = (publicHomeOwnsCatalogue: boolean) => {
   const authLoading = useAuthStore((state) => state.authLoading);
   const authGeneration = useAuthStore((state) => state.authGeneration);
   const userProfile = useProfileStore((state) => state.userProfile);
-  const canonicalReadyAccountId = useProfileStore((state) => state.canonicalReadyAccountId);
-  const readyAccountId =
-    canonicalReadyAccountId === firebaseUser?.uid ? firebaseUser.uid : undefined;
+  const readyAccountId = useProfileStore((state) => readableAccountId(state, firebaseUser?.uid));
   // Hydrate account_hot only on surfaces that render current/upcoming lessons.
   // History ownership is separate (History + Journey) so Training/Profile/etc.
   // never poll account_hot.
@@ -66,12 +70,18 @@ export const useStoreSync = (publicHomeOwnsCatalogue: boolean) => {
     accountId: readyAccountId,
   });
   const isPublicCatalogPath = location.pathname === '/' || location.pathname.startsWith('/cabinet');
-  const selectedCourseParticipantId = useCabinetProgressParticipantSelectionStore(
-    (state) => state.selectedParticipantId
+  const isCabinetPath = location.pathname.startsWith('/cabinet');
+  const selectedCourseParticipantId = useCabinetReadParticipantId(
+    isCabinetPath ? readyAccountId : undefined
   );
   const isInstructorCollaborationPath =
     location.pathname === '/instructor' && Boolean(readyAccountId && userProfile?.instructorId);
 
+  useEffect(() => {
+    if (!isCabinetPath || !readyAccountId) return;
+    void preloadManagedParticipants(readyAccountId);
+    return discardPreloadedManagedParticipants;
+  }, [isCabinetPath, readyAccountId]);
   useCurrentUserProfileSync();
   useCanonicalAccountProvisioningSync();
   useUsersSync();
@@ -85,15 +95,16 @@ export const useStoreSync = (publicHomeOwnsCatalogue: boolean) => {
     isCustomerCanonicalLessonHotPath
   );
   useAccountParticipantLessonStatsSync(isParticipantLessonStatsPath, readyAccountId);
+  // First: the enrollments of the selected Participant are taken from this read while it runs.
+  useAccountCourseSessionSync(
+    isCabinetPath && Boolean(readyAccountId),
+    readyAccountId,
+    authGeneration
+  );
   useCourseEnrollmentReadSync(
     isCustomerCanonicalCoursePath,
     readyAccountId,
     selectedCourseParticipantId
-  );
-  useAccountCourseSessionSync(
-    location.pathname.startsWith('/cabinet') && Boolean(readyAccountId),
-    readyAccountId,
-    authGeneration
   );
   useGuestCourseEnrollmentReadSync(!authLoading && !firebaseUser && isPublicCatalogPath);
   useCourseCatalogReadSync(isPublicCatalogPath && !publicHomeOwnsCatalogue);

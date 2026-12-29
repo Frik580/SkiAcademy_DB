@@ -42,6 +42,7 @@ export function createQueryManagedParticipantPickerReadModelsHandler(firestore: 
       throw new HttpsError('unauthenticated', 'Authentication is required.');
     }
     const resolverAccountId = actor?.accountId ?? targetAccountId;
+    if (!isAdministrator) readContext.startActiveManagementForAccount(targetAccountId);
     await requireLiveAccount(firestore, resolverAccountId, readContext);
     if (actor) {
       requireAdministratorAccountSessionPolicy(

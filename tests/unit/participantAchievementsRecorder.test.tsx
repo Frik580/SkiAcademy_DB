@@ -336,6 +336,26 @@ describe('automatic Participant achievement recording', () => {
     expect(submit).toHaveBeenCalledTimes(1);
   });
 
+  it('reads before the managed list arrives but records nothing without it', async () => {
+    useParticipantAchievementsStore.getState().clear();
+    useProfileStore.setState({ canonicalReadyAccountId: null });
+    read.mockResolvedValue({
+      scope: 'managed',
+      items: [{ participantId: self, earned: {}, revision: 0 }],
+    });
+    const { rerender } = renderHook(
+      ({ people }) =>
+        useSelectedParticipantAchievementsRecorder({ ...props(), participants: people }),
+      { initialProps: { people: [] as typeof participants } }
+    );
+    await waitFor(() =>
+      expect(useParticipantAchievementsStore.getState().byId[self]).toBeDefined()
+    );
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(submit).not.toHaveBeenCalled();
+    rerender({ people: participants });
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+  });
   it('does not command before the initial Participant read', async () => {
     useParticipantAchievementsStore.getState().clear();
     renderHook(() => useSelectedParticipantAchievementsRecorder(props()));

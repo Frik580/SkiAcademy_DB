@@ -52,7 +52,10 @@ export const useBookingsSync = (publicHomeOwnsCatalogue = false) => {
   const reviewsInstructorId = useUiStore((s) => s.reviewsInstructor?.id);
   const retryNonce = useBookingsStore((s) => s.instructorCatalogueRetryNonce);
   const reviewSyncRequest = useBookingsStore((s) => s.reviewSyncRequest);
-  const lessonBookingItems = useLessonBookingStore((state) => state.items);
+  // Only account reviews name the lessons; other surfaces must not ask again for every new lesson.
+  const lessonBookingItems = useLessonBookingStore((state) =>
+    shouldSyncReviews ? state.items : undefined
+  );
 
   useEffect(() => {
     useBookingsStore.getState().resetBookingsPagination();
@@ -165,7 +168,7 @@ export const useBookingsSync = (publicHomeOwnsCatalogue = false) => {
         const catalogueInstructorIds = useBookingsStore
           .getState()
           .instructors.map((instructor) => InstructorIdSchema.parse(instructor.id));
-        const accountBookingIds = [...lessonBookingItems.values()].map((booking) =>
+        const accountBookingIds = [...(lessonBookingItems?.values() ?? [])].map((booking) =>
           BookingIdSchema.parse(booking.bookingId)
         );
         const requests = [

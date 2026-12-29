@@ -106,9 +106,12 @@ export async function toggleManagedParticipantLessonFeedbackItem(input: {
 export function useSelectedParticipantLessonFeedback(input: {
   readonly accountId: string | undefined;
   readonly selectedParticipantId: string | undefined;
+  /** Whose feedback to load; differs from the selection only before the first one is made. */
+  readonly readParticipantId?: string;
   readonly participants?: readonly ManagedParticipantOption[];
 }) {
   const { accountId, selectedParticipantId, participants = [] } = input;
+  const readParticipantId = selectedParticipantId ?? input.readParticipantId;
   const setPresentationParticipantId = useParticipantLessonFeedbackStore(
     (state) => state.setPresentationParticipantId
   );
@@ -130,9 +133,9 @@ export function useSelectedParticipantLessonFeedback(input: {
   }, [participants, selectedParticipantId, setCompletionCapability]);
 
   useEffect(() => {
-    if (!accountId || !selectedParticipantId) return;
-    void loadManagedParticipantLessonFeedback(selectedParticipantId);
-  }, [accountId, selectedParticipantId]);
+    if (!accountId || !readParticipantId) return;
+    void loadManagedParticipantLessonFeedback(readParticipantId);
+  }, [accountId, readParticipantId]);
 
   const reload = useCallback(() => {
     if (!selectedParticipantId) return;

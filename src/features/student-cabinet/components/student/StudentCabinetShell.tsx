@@ -56,8 +56,11 @@ import {
   selectCabinetProgressView,
   useParticipantProgressStore,
 } from '../../../participant-progress';
+import { useProfileStore } from '../../../profile/profileStore';
+import { readableAccountId } from '../../../profile/readableAccount';
 import { applyParticipantTodayChecklistToProfile } from '../../participantTodayChecklist';
 import { useCabinetProgressParticipantSelection } from '../../useCabinetProgressParticipantSelection';
+import { useCabinetReadParticipantId } from '../../useCabinetReadParticipantId';
 import { isCabinetContentPending } from '../../cabinetProgressParticipantSelection';
 import { useCoachParticipantProgress } from '../../useCoachParticipantProgress';
 import {
@@ -223,9 +226,14 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
       participants,
       loading: participantsLoading,
     });
+  const readyAccountId = useProfileStore((state) =>
+    readableAccountId(state, props.userProfile.uid)
+  );
+  const readParticipantId = useCabinetReadParticipantId(readyAccountId);
   useSelectedParticipantLessonFeedback({
     accountId: props.userProfile.uid,
     selectedParticipantId: selectedProgressParticipantId,
+    readParticipantId,
     participants,
   });
   const achievementAccountReviews = useMemo(
@@ -246,7 +254,7 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
   );
   useSelectedParticipantAchievementsRecorder({
     accountId: props.userProfile.uid,
-    selectedParticipantId: selectedProgressParticipantId,
+    selectedParticipantId: selectedProgressParticipantId ?? readParticipantId,
     participants,
     evaluation: achievementSettingsConfirmed ? selectedAchievementEvaluation : undefined,
     achievementsConfig: props.achievementsConfig,
@@ -603,6 +611,7 @@ export const StudentCabinetShell: React.FC<StudentCabinetShellProps> = (props) =
               progressPending,
               selectedParticipantId: selectedProgressParticipantId,
             })}
+            readParticipantId={readParticipantId}
             nextSessionItems={props.accountSessionItems ?? props.sessionItems ?? []}
           />
         )}

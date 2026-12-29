@@ -38,6 +38,7 @@ export function createQueryParticipantProgressReadModelsHandler(firestore: Fires
     }
 
     const readContext = createReadModelRequestContext(firestore);
+    if (input.scope === 'managed') readContext.startManagementPageForAccount(accountId);
     const accountSnapshot = await readContext.accountRecord(accountId);
     const account = parseAccount(accountSnapshot.data() as Record<string, unknown> | undefined);
     if (!account || account.lifecycle.status !== 'active') {

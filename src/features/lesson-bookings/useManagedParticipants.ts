@@ -2,18 +2,35 @@ import { useCallback, useEffect } from 'react';
 import type { ManagedParticipantOption } from './lessonBookingContracts';
 import { useAuthStore } from '../auth/authStore';
 import { useProfileStore } from '../profile/profileStore';
+import { readableAccountId } from '../profile/readableAccount';
 import { useManagedParticipantsStore } from './managedParticipantsStore';
 
 const EMPTY_PARTICIPANTS: readonly ManagedParticipantOption[] = [];
 const inFlightRequests = new Map<string, Promise<void>>();
+/** The header and the cabinet appear at about the same time and both take the preloaded list. */
+const PRELOAD_FRESH_MS = 10_000;
+/** The list loaded ahead of its first consumers, which take it instead of asking again. */
+let preloaded: { readonly requestKey: string; answeredAt?: number } | undefined;
+
+function hasFreshPreload(requestKey: string): boolean {
+  if (preloaded?.requestKey !== requestKey) return false;
+  if (preloaded.answeredAt === undefined) return true;
+  return (
+    useManagedParticipantsStore.getState().error === undefined &&
+    Date.now() - preloaded.answeredAt < PRELOAD_FRESH_MS
+  );
+}
+
+function isAccountReadable(accountId: string): boolean {
+  return readableAccountId(useProfileStore.getState(), accountId) === accountId;
+}
 
 function isCurrentManagedParticipantRequest(generation: number, accountId: string): boolean {
   const auth = useAuthStore.getState();
-  const profile = useProfileStore.getState();
   return (
     auth.authGeneration === generation &&
     auth.firebaseUser?.uid === accountId &&
-    profile.userProfile?.uid === accountId
+    (useProfileStore.getState().userProfile?.uid === accountId || isAccountReadable(accountId))
   );
 }
 
@@ -39,11 +56,22 @@ async function loadManagedParticipants(
       if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
       // The server refuses the list until the command has initialized a new Account.
       // A ready Account does not wait: the command does not change its listed Participants.
-      if (useProfileStore.getState().canonicalReadyAccountId !== requestAccountId) {
+      const readable = isAccountReadable(requestAccountId);
+      if (!readable) {
         await ensureCanonicalSelfParticipant(requestAccountId);
         if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
       }
-      const result = await queryManagedParticipantPickerReadModels({});
+      const result = await queryManagedParticipantPickerReadModels({}).catch(async (error) => {
+        // The Account was only expected to be ready, and its snapshot said otherwise meanwhile.
+        if (
+          !readable ||
+          isAccountReadable(requestAccountId) ||
+          !isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)
+        )
+          throw error;
+        await ensureCanonicalSelfParticipant(requestAccountId);
+        return queryManagedParticipantPickerReadModels({});
+      });
       if (!isCurrentManagedParticipantRequest(requestGeneration, requestAccountId)) return;
       useManagedParticipantsStore.getState().replaceParticipants({
         ...scope,
@@ -83,6 +111,28 @@ export async function reloadManagedParticipants(accountId: string): Promise<void
   return loadManagedParticipants(authGeneration, accountId);
 }
 
+/** Starts the list of a readable Account before the cabinet that shows it is on the screen. */
+export async function preloadManagedParticipants(accountId: string): Promise<void> {
+  const { authGeneration } = useAuthStore.getState();
+  const stored = useManagedParticipantsStore.getState();
+  if (
+    !isAccountReadable(accountId) ||
+    !isCurrentManagedParticipantRequest(authGeneration, accountId) ||
+    // A consumer was first.
+    (stored.accountId === accountId && stored.authGeneration === authGeneration)
+  )
+    return;
+  const preload = { requestKey: `${authGeneration}:${accountId}`, answeredAt: undefined };
+  preloaded = preload;
+  await loadManagedParticipants(authGeneration, accountId);
+  if (preloaded === preload) preloaded = { ...preload, answeredAt: Date.now() };
+}
+
+/** Outside the cabinet the preloaded list grows old: its next consumer asks again. */
+export function discardPreloadedManagedParticipants(): void {
+  preloaded = undefined;
+}
+
 export function useManagedParticipants(accountId: string | undefined) {
   const firebaseUid = useAuthStore((state) => state.firebaseUser?.uid);
   const authGeneration = useAuthStore((state) => state.authGeneration);
@@ -106,8 +156,9 @@ export function useManagedParticipants(accountId: string | undefined) {
   }, [accountId, authenticatedAccountId, authGeneration, bootstrapReady]);
 
   useEffect(() => {
+    if (bootstrapReady && hasFreshPreload(`${authGeneration}:${accountId}`)) return;
     void reload();
-  }, [reload]);
+  }, [accountId, authGeneration, bootstrapReady, reload]);
 
   const isCurrentScope =
     storedAccountId === authenticatedAccountId && storedAuthGeneration === authGeneration;

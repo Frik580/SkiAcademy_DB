@@ -310,14 +310,24 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
     for (const key of LOCATION_KEYS)
       if (stableStringify(old[key]) !== stableStringify(manifest[key]))
         block(plan, 'LOCATION_CHANGE', key + ' cannot change through a release');
-    if (
-      stableStringify(old.profiles) !== stableStringify(manifest.profiles) ||
-      old.node !== manifest.node
-    )
+    // Only Functions that run this commit: the profiles of the others are compared with their own.
+    const reprofiled = ids.filter((id) => {
+      if (!old.functions?.[id] || snapshot.functions[id]?.sha !== sha) return false;
+      const before = transitions.profileOf(old, id);
+      const after = transitions.profileOf(manifest, id);
+      if (stableStringify(before) === stableStringify(after)) return false;
+      if (!transitions.isPinnedResize(id, before, after)) return true;
+      const { option, from, to } = transitions.resizing;
+      if (functionsPlan.operations[id] === 'PATCH')
+        raise(plan, 'ELEVATED', 'FUNCTION_CONFIG', id + ' ' + option + ' ' + from + ' -> ' + to);
+      return false;
+    });
+    if (reprofiled.length || old.node !== manifest.node)
       block(
         plan,
         'GUARD_PROFILE_CHANGE',
-        'runtime profile or Node change: the live gate validates live services against the candidate profile'
+        (reprofiled.length ? reprofiled.join(', ') + ': ' : '') +
+          'runtime profile or Node change: the live gate validates live services against the candidate profile'
       );
     for (const id of ids) {
       const before = old.functions?.[id];

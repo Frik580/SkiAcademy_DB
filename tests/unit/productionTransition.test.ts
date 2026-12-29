@@ -8,9 +8,14 @@ import { validatePlan } from '../../scripts/productionRelease.mjs';
 import { parseArgs } from '../../scripts/productionDeploy.mjs';
 import {
   CA_PERF_02,
+  CHAT_STREAM_MEMORY,
+  NEW,
+  OLD,
+  REPOSITORY_RESIZE,
   REPOSITORY_TRANSITION,
   analysisOf,
   candidateOf,
+  pinResize,
   pinTransition,
   releaseApproval,
   snapshotOf,
@@ -577,5 +582,120 @@ describe('fleet transition in the Functions child', () => {
     expect(() => normalizeTransitionJob(renamed, SCHEDULED, transition, ops)).toThrow(
       'unexpected Scheduler target'
     );
+  });
+});
+
+describe('pinned runtime option', () => {
+  const STREAM = 'chatMessagesStream';
+  const { checkConfig } = require('../../scripts/productionFunctions.cjs');
+  beforeEach(() => {
+    pinTransition(null);
+    pinResize(CHAT_STREAM_MEMORY);
+  });
+  afterEach(() => pinResize(REPOSITORY_RESIZE));
+
+  // The manifest Production runs at OLD: the stream still has 256 MiB there.
+  const older = (change: (profiles: any[]) => void = () => {}) => {
+    const old: any = structuredClone(manifest);
+    old.profiles[old.functions[STREAM].profile].availableMemory = '256Mi';
+    change(old.profiles);
+    return old;
+  };
+  const resize = ({ old = older(), snapshot = snapshotOf(), options = {} as any } = {}) =>
+    planRelease({
+      snapshot,
+      candidate: candidateOf(),
+      analysis: {
+        ...analysisOf({ changed: [STREAM] }),
+        manifestAt: (sha: string) => (sha === OLD ? old : structuredClone(manifest)),
+      } as any,
+      options: { scope: 'functions', ...options },
+    });
+  const live = (id: string, change = {}): any => {
+    const spec = (manifest.functions as any)[id];
+    return {
+      name: nameOf(id),
+      labels: { commit_sha: OLD, commit_dirty: 'false' },
+      buildConfig: { entryPoint: id, runtime: manifest.node, source: { storageSource: {} } },
+      serviceConfig: {
+        ...(manifest.profiles as any)[spec.profile],
+        serviceAccountEmail: runtime,
+        secretEnvironmentVariables: spec.secret ? [manifest.secret] : [],
+        ...change,
+      },
+    };
+  };
+  const old = { availableMemory: '256Mi' };
+
+  it('pins the memory of the stream alone, and the manifest already has the new value', () => {
+    // After the release the pin goes back to null; the manifest keeps the value.
+    if (REPOSITORY_RESIZE) expect(REPOSITORY_RESIZE).toEqual(CHAT_STREAM_MEMORY);
+    const { functions, profiles } = manifest as any;
+    expect(profiles[functions[STREAM].profile].availableMemory).toBe('512Mi');
+    expect(
+      Object.keys(functions).filter((id) => functions[id].profile === functions[STREAM].profile)
+    ).toEqual([STREAM]);
+  });
+
+  it('plans the pinned change as an ordinary update and names it', () => {
+    const p = resize();
+    expect(p).toMatchObject({ status: 'READY', risk: 'ELEVATED', phases: ['functions'] });
+    expect(p.components.functions.targets).toEqual([STREAM]);
+    expect(p.riskReasons.map((r: any) => r.detail)).toContain(
+      STREAM + ' availableMemory 256Mi -> 512Mi'
+    );
+  });
+
+  it('blocks the same change without a pin and any other profile change with it', () => {
+    const of = (id: string, change: object) =>
+      older((profiles) => Object.assign(profiles[(manifest.functions as any)[id].profile], change));
+    for (const wrong of [
+      of(STREAM, { availableMemory: '128Mi' }),
+      of(STREAM, { maxInstanceCount: 5 }),
+      of('optimizeImage', { availableMemory: '256Mi' }),
+    ])
+      expect(codes(resize({ old: wrong }))).toContain('GUARD_PROFILE_CHANGE');
+    pinResize(null);
+    expect(codes(resize())).toContain('GUARD_PROFILE_CHANGE');
+  });
+
+  it('does not hold the other Functions back once the stream runs the new commit', () => {
+    pinResize(null);
+    const snapshot = snapshotOf({ shas: { [STREAM]: NEW } });
+    expect(resize({ snapshot })).toMatchObject({ status: 'NO_CHANGES', blocked: [] });
+  });
+
+  it('accepts the old value only on the pinned Function and only before its write', () => {
+    const unwritten = { live: true, unwritten: true };
+    expect(() => checkConfig(live(STREAM, old), STREAM, OLD, unwritten)).not.toThrow();
+    expect(() => checkConfig(live(STREAM), STREAM, OLD, unwritten)).not.toThrow();
+    for (const [id, change, options] of [
+      [STREAM, old, { live: true }],
+      [STREAM, old, {}],
+      [STREAM, { availableMemory: '1Gi' }, unwritten],
+      [STREAM, { ...old, maxInstanceRequestConcurrency: 80 }, unwritten],
+      ['optimizeImage', old, unwritten],
+    ] as const)
+      expect(() => checkConfig(live(id, change), id, OLD, options)).toThrow('guard: ' + id);
+    pinResize(null);
+    expect(() => checkConfig(live(STREAM, old), STREAM, OLD, unwritten)).toThrow('availableMemory');
+  });
+
+  it('sends and verifies only the new value once the release writes the Function', async () => {
+    const snapshot = snapshotOf();
+    const approval = releaseApproval(resize({ snapshot }), snapshot);
+    const written = (change = {}) => {
+      const fn = live(STREAM, { revision: 'chatmessagesstream-00002-abc', ...change });
+      fn.labels.commit_sha = NEW;
+      return fn;
+    };
+    const run = { latestReadyRevision: 'other' };
+    const policy = makePolicy(approval, async () => ({}));
+    expect(() => policy.payload(written(old), 'update')).toThrow(STREAM + ' availableMemory');
+    expect(() => policy.payload(written(), 'update')).toThrow('source does not match upload');
+    await expect(policy.revision(written(old), run, {})).rejects.toThrow(
+      STREAM + ' availableMemory'
+    );
+    await expect(policy.revision(written(), run, {})).rejects.toThrow('unexpected revision');
   });
 });

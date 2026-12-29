@@ -185,6 +185,17 @@ export const REPOSITORY_RETIREMENT = (instances[1] as any).retiring;
 export function pinRetirement(retiring: unknown) {
   for (const instance of instances as any[]) instance.retiring = retiring;
 }
+export const REPOSITORY_RESIZE = (instances[1] as any).resizing;
+export function pinResize(resizing: unknown) {
+  for (const instance of instances as any[]) instance.resizing = resizing;
+}
+// CA-PERF-05: pinned here so that the tests survive the day the repository goes back to null.
+export const CHAT_STREAM_MEMORY = Object.freeze({
+  function: 'chatMessagesStream',
+  option: 'availableMemory',
+  from: '256Mi',
+  to: '512Mi',
+});
 // The deletion of the two Test Session Functions. Pinned here so that the tests of the mechanism
 // survive the day the repository goes back to null.
 export const CA_ARCH_01 = Object.freeze({

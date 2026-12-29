@@ -92,6 +92,8 @@ export const chatMessagesStream = onHttp(
     region: 'us-central1',
     cors: true,
     timeoutSeconds: 120,
+    // 26 open streams took up to 95 % of 256 MiB; one instance accepts 40 (CA-PERF-05).
+    memory: '512MiB',
     maxInstances: 20,
     concurrency: 40,
     ...stagingHttpCanaryRuntime,

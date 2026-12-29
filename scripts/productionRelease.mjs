@@ -904,6 +904,7 @@ export async function liveGate(a, reader, phase, report) {
       guard.checkConfig(fn, id, a.baseline.functions[id].labelSha ?? a.baseline.functions[id].sha, {
         identity: a.mode === 'initial' ? initial.oldRuntime : runtime,
         live: true,
+        unwritten: true,
       });
     }
   } else {

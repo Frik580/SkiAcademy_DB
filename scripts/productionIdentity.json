@@ -65,7 +65,7 @@
       "timeoutSeconds": 120,
       "maxInstanceCount": 20,
       "ingressSettings": "ALLOW_ALL",
-      "availableMemory": "256Mi",
+      "availableMemory": "512Mi",
       "maxInstanceRequestConcurrency": 40,
       "availableCpu": "1"
     },

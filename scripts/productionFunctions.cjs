@@ -72,7 +72,8 @@ function normalizeTransitionJob(job, id, transition, operations) {
   };
 }
 
-function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
+// unwritten: the release has not written this Function, so a pinned option may still be old.
+function checkConfig(fn, id, sha, { identity = runtime, live = false, unwritten = false } = {}) {
   const spec = functions[id];
   const config = fn.serviceConfig;
   const build = fn.buildConfig;
@@ -97,7 +98,10 @@ function checkConfig(fn, id, sha, { identity = runtime, live = false } = {}) {
       key === 'maxInstanceRequestConcurrency'
         ? 80
         : value;
-    check(actual === expected, id + ' ' + key);
+    check(
+      actual === expected || (unwritten && transitions.isOldValue(id, key, actual, expected)),
+      id + ' ' + key
+    );
   }
   check(
     !config.minInstanceCount &&
@@ -285,7 +289,7 @@ function makePolicy(approval, readRevision, revalidate = () => {}, { pause } = {
     },
     async revision(fn, run, build) {
       const id = fn.name.split('/').at(-1);
-      checkConfig(fn, id, labelled(id), { live: true });
+      checkConfig(fn, id, labelled(id), { live: true, unwritten: operations[id] === 'SKIP' });
       const revision = fn.serviceConfig.revision;
       check(
         (operations[id] === 'SKIP') === (baseline.functions[id]?.revision === revision),

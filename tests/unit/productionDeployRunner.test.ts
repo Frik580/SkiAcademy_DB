@@ -25,6 +25,7 @@ import {
   readJournal,
   releaseCondition,
 } from '../../scripts/release/releaseApproval.mjs';
+import { gitOnMain } from '../../scripts/release/releaseEvidence.mjs';
 import { canonicalIndex } from '../../scripts/release/releasePlanner.mjs';
 import {
   CA_PERF_02,
@@ -650,6 +651,37 @@ const boom = {
   resource: { labels: { service_name: 'protectedimages' } },
   textPayload: 'TypeError: boom for ivan@example.com',
 };
+
+describe('CA-OPS-01 candidate is on main', () => {
+  const git = (failing?: string) => {
+    const calls: string[][] = [];
+    const run = (_command: string, args: string[]) => {
+      calls.push(args);
+      return { status: failing && args.includes(failing) ? 1 : 0 };
+    };
+    return { calls, run };
+  };
+
+  it('fetches main through Schannel on Windows only', () => {
+    const fetch = ['fetch', '--quiet', 'origin', 'main'];
+    for (const [platform, expected] of [
+      ['win32', ['-c', 'http.sslBackend=schannel', ...fetch]],
+      ['darwin', fetch],
+      ['linux', fetch],
+    ] as Array<[NodeJS.Platform, string[]]>) {
+      const { calls, run } = git();
+      expect(gitOnMain('abc', run, platform)).toEqual({ ok: true, detail: 'on origin/main' });
+      expect(calls).toEqual([expected, ['merge-base', '--is-ancestor', 'abc', 'origin/main']]);
+    }
+  });
+
+  it('refuses the candidate when the fetch fails or the commit is not on main', () => {
+    const offline = git('fetch');
+    expect(gitOnMain('abc', offline.run, 'darwin').ok).toBe(false);
+    expect(offline.calls).toHaveLength(1);
+    expect(gitOnMain('abc', git('merge-base').run, 'darwin').ok).toBe(false);
+  });
+});
 
 describe('CA-OPS-01 observation and journal reliability', () => {
   const functionsRelease = () => harness({ changed: ['protectedImages'] });

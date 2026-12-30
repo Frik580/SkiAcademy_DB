@@ -17,6 +17,7 @@ import {
 const adminRequire = createRequire(new URL('../../functions/package.json', import.meta.url));
 const { deleteApp, initializeApp } = adminRequire('firebase-admin/app');
 const { getAuth } = adminRequire('firebase-admin/auth');
+const { v1 } = adminRequire('firebase-admin/firestore');
 
 const firebase = vi.hoisted(() => ({
   app: { options: { projectId: '' } },
@@ -46,13 +47,16 @@ async function createAuthEmulatorUser(host: string) {
   return { uid: localId, getIdToken: async () => idToken };
 }
 
-describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
+describe('coach/full-chat SSE over Auth and Firestore emulators', { timeout: 30_000 }, () => {
   let app: ReturnType<typeof initializeApp>;
   let server: Server;
   let account: Awaited<ReturnType<typeof createAuthEmulatorUser>>;
   let stranger: typeof account;
   let closedStreams = 0;
   const stops: (() => void)[] = [];
+  const requests = new Set<Promise<void>>();
+  const listens = new Set<Promise<void>>();
+  let drainChecks: () => Promise<void>;
   const streamPath = `/${PROJECT_ID}/us-central1/chatMessagesStream`;
 
   beforeAll(async () => {
@@ -62,6 +66,20 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
     }
     if (!process.env.FIRESTORE_EMULATOR_HOST) throw new Error('Firestore emulator required');
     await setupIntegrationTestEnvironment();
+    // Unsubscribe ends the writable side before the emulator finishes removing the watch.
+    // Observe the final gRPC status without replacing any Firestore operations.
+    const client = v1.FirestoreClient.prototype;
+    const listen = client.listen;
+    const watch = vi.spyOn(client, 'listen').mockImplementation(function (
+      this: typeof client,
+      ...args
+    ) {
+      const stream = listen.apply(this, args);
+      const done = new Promise<void>((resolve) => stream.once('status', resolve));
+      listens.add(done);
+      void done.then(() => listens.delete(done));
+      return stream;
+    });
     app = initializeApp({ projectId: PROJECT_ID });
     [account, stranger] = await Promise.all([
       createAuthEmulatorUser(authHost),
@@ -75,10 +93,13 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
         response.writeHead(404).end();
         return;
       }
-      response.once('close', () => {
-        if (response.getHeader('Content-Type') === 'text/event-stream') closedStreams++;
+      const closed = new Promise<void>((resolve) => {
+        response.once('close', () => {
+          if (response.getHeader('Content-Type') === 'text/event-stream') closedStreams++;
+          resolve();
+        });
       });
-      void handleChatMessagesStream(
+      const handled = handleChatMessagesStream(
         {
           method: request.method,
           query: Object.fromEntries(url.searchParams),
@@ -96,6 +117,11 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
           },
         }) as unknown as Parameters<typeof handleChatMessagesStream>[1]
       ).catch((error: Error) => response.destroy(error));
+      // The handler returns after installing listeners. Only close runs their unsubscribes.
+      const done = Promise.all([handled, closed]).then(() => {
+        requests.delete(done);
+      });
+      requests.add(done);
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -106,9 +132,20 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
     if (!address || typeof address === 'string') throw new Error('SSE listener has no TCP port');
     firebase.app.options.projectId = PROJECT_ID;
     firebase.firebaseEmulatorConfig.ports.functions = address.port;
+    return () => watch.mockRestore();
   });
 
   beforeEach(async () => {
+    const verify = vi.spyOn(getAuth(app), 'verifyIdToken');
+    const checks = vi.spyOn(getAdminFirestore(), 'runTransaction');
+    drainChecks = async () => {
+      // An in-flight refresh can start a read after token verification. Denials and
+      // the simulated Auth outage are handled by the stream and asserted by the tests.
+      await Promise.allSettled(verify.mock.results.map(({ value }) => value));
+      await Promise.allSettled(checks.mock.results.map(({ value }) => value));
+      verify.mockRestore();
+      checks.mockRestore();
+    };
     await clearIntegrationFirestore();
     await seedData(async (context) => {
       const firestore = context.firestore();
@@ -157,9 +194,12 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
     firebase.auth.currentUser = account;
   });
 
-  afterEach(() => {
+  afterEach(async () => {
     stops.splice(0).forEach((stop) => stop());
     firebase.auth.currentUser = null;
+    await Promise.all(requests);
+    await drainChecks();
+    await Promise.all(listens);
   });
 
   afterAll(async () => {
@@ -337,9 +377,12 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
       for (const id of [ids[0], ids[1], ids[2], 'lesson']) {
         const separate = vi.fn();
         const stopSeparate = subscribeToChatMessages(id, separate);
-        await vi.waitFor(() => expect(separate).toHaveBeenCalled(), { timeout: 5_000 });
-        expect(latest.get(id)).toBe(latestFromMessages(separate.mock.lastCall![0]));
-        stopSeparate();
+        try {
+          await vi.waitFor(() => expect(separate).toHaveBeenCalled(), { timeout: 5_000 });
+          expect(latest.get(id)).toBe(latestFromMessages(separate.mock.lastCall![0]));
+        } finally {
+          stopSeparate();
+        }
       }
 
       await write(ids[2], 'own', account.uid, 40);
@@ -400,7 +443,7 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
 
       const db = getAdminFirestore();
       const runTransaction = db.runTransaction.bind(db);
-      const checks = vi.spyOn(db, 'runTransaction').mockImplementationOnce((async (
+      vi.mocked(db.runTransaction).mockImplementationOnce((async (
         ...args: Parameters<typeof runTransaction>
       ) => {
         const result = await runTransaction(...args);
@@ -409,14 +452,10 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
         await new Promise((resolve) => setTimeout(resolve, 500));
         return result;
       }) as typeof db.runTransaction);
-      try {
-        await remove('child');
-        await vi.waitFor(() => expect(failed.sort()).toEqual(['both', ids[1]].sort()), {
-          timeout: 5_000,
-        });
-      } finally {
-        checks.mockRestore();
-      }
+      await remove('child');
+      await vi.waitFor(() => expect(failed.sort()).toEqual(['both', ids[1]].sort()), {
+        timeout: 5_000,
+      });
     });
 
     it('reconnects after an outage of Auth instead of ending the chats', async () => {
@@ -431,17 +470,15 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
         )
       );
       await vi.waitFor(() => expect(latest.size).toBe(ids.length), { timeout: 10_000 });
-      const verify = vi
-        .spyOn(getAuth(app), 'verifyIdToken')
-        .mockRejectedValueOnce(Object.assign(new Error('outage'), { code: 'auth/internal-error' }));
-      try {
-        await write(ids[3], 'live', 'coach-user', 60);
-        await vi.waitFor(() => expect(latest.get(ids[3])).toBe(at(60)), { timeout: 10_000 });
-      } finally {
-        verify.mockRestore();
-      }
+      vi.mocked(getAuth(app).verifyIdToken).mockRejectedValueOnce(
+        Object.assign(new Error('outage'), { code: 'auth/internal-error' })
+      );
+      await write(ids[3], 'live', 'coach-user', 60);
+      await vi.waitFor(() => expect(latest.get(ids[3])).toBe(at(60)), { timeout: 10_000 });
       expect(failed).toEqual([]);
       expect(closedStreams).toBe(closedBefore + 1);
+      // The reconnected stream must be observable by the teardown barrier.
+      expect(listens.size).toBeGreaterThan(0);
     });
 
     it('ends every chat when the account is deactivated', async () => {
@@ -482,8 +519,13 @@ describe('coach/full-chat SSE over Auth and Firestore emulators', () => {
           headers: { Authorization: `Bearer ${await account.getIdToken()}` },
           signal: abort.signal,
         });
-        abort.abort();
-        return response.status;
+        try {
+          // Headers precede the watches. Let the first snapshot arrive before disconnecting.
+          if (response.ok) expect((await response.body!.getReader().read()).done).toBe(false);
+          return response.status;
+        } finally {
+          abort.abort();
+        }
       };
       // The background marks leave room for chats that are opened on their own.
       for (let opened = 0; opened < 20; opened += 1) expect(await openAlone()).toBe(200);

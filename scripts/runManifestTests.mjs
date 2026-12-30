@@ -2,8 +2,8 @@ import { runE2EProcess } from './e2eProcess.mjs';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
+import { isMainModule } from './isMainModule.mjs';
 import {
   ROOT,
   DEMO_PROJECT,
@@ -391,7 +391,7 @@ export async function withInterruptHandlers(action) {
     process.off('SIGTERM', interrupt);
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     const args = process.argv.slice(2);
     const groupIndex = args.indexOf('--group');

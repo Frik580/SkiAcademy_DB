@@ -31,9 +31,11 @@ export function githubChecks(sha, run = spawnSync) {
   };
 }
 
-export function gitOnMain(sha, run = spawnSync) {
+export function gitOnMain(sha, run = spawnSync, platform = process.platform) {
   const git = (args) => run('git', args, { encoding: 'utf8', windowsHide: true });
-  const fetch = git(['-c', 'http.sslBackend=schannel', 'fetch', '--quiet', 'origin', 'main']);
+  // Schannel exists only in Git for Windows; elsewhere Git rejects it before connecting.
+  const tls = platform === 'win32' ? ['-c', 'http.sslBackend=schannel'] : [];
+  const fetch = git([...tls, 'fetch', '--quiet', 'origin', 'main']);
   if (fetch.status !== 0) return { ok: false, detail: 'git fetch origin main failed' };
   const ancestor = git(['merge-base', '--is-ancestor', sha, 'origin/main']);
   return {

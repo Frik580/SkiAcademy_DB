@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from './isMainModule.mjs';
 import {
   ROOT,
   suites,
@@ -375,7 +375,7 @@ export function validateResults(suite, report, expectedFiles, root = ROOT) {
   return counts;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     const result = validateManifest();
     console.log(

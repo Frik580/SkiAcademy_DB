@@ -9,6 +9,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -73,7 +74,7 @@ describe('canonical inventory synchronization', () => {
     writeFileSync(absolute(file), '');
   }
   function run(script, ...args) {
-    const result = spawnSync(process.execPath, [absolute(`scripts/${script}.mjs`), ...args], {
+    const result = spawnSync(process.execPath, [absolute(`${script}.mjs`), ...args], {
       encoding: 'utf8',
       cwd: tmpdir(),
     });
@@ -92,7 +93,12 @@ describe('canonical inventory synchronization', () => {
     root = mkdtempSync(resolve(tmpdir(), 'carve-test-inventory-'));
     lock = absolute(inventoryPath);
     for (const file of files) createTest(file);
-    for (const script of ['syncTestManifest', 'validateTestManifest', 'testManifest'])
+    for (const script of [
+      'syncTestManifest',
+      'validateTestManifest',
+      'testManifest',
+      'isMainModule',
+    ])
       copyFileSync(resolve(ROOT, `scripts/${script}.mjs`), absolute(`scripts/${script}.mjs`));
     save(inventory);
   });
@@ -110,28 +116,28 @@ describe('canonical inventory synchronization', () => {
     save(baseline);
     createTest(unit);
     const original = read();
-    const strict = run('validateTestManifest');
+    const strict = run('scripts/validateTestManifest');
     assert.equal(strict.status, 1);
     assert.match(
       strict.stderr,
       /Inventory assignment changed: .*center\.spec\.ts \(undefined -> deferred:browser-fixtures\)/
     );
-    const check = run('syncTestManifest', '--check');
+    const check = run('scripts/syncTestManifest', '--check');
     assert.equal(check.status, 1);
     assert.ok(check.stderr.includes(`${browser} -> deferred:browser-fixtures`));
     assert.ok(check.stderr.includes(`${unit} -> app-unit`));
     assert.equal(read(), original);
 
-    const write = run('syncTestManifest', '--write');
+    const write = run('scripts/syncTestManifest', '--write');
     assert.equal(write.status, 0, write.stderr);
     const expected = { ...baseline, [browser]: 'deferred:browser-fixtures', [unit]: 'app-unit' };
     assert.deepEqual(JSON.parse(read()), expected);
     assert.equal(read(), serialize(expected));
-    assert.equal(run('validateTestManifest').status, 0);
-    assert.equal(run('syncTestManifest', '--check').status, 0);
+    assert.equal(run('scripts/validateTestManifest').status, 0);
+    assert.equal(run('scripts/syncTestManifest', '--check').status, 0);
 
     const mtime = statSync(lock).mtimeMs;
-    const repeat = run('syncTestManifest', '--write');
+    const repeat = run('scripts/syncTestManifest', '--write');
     assert.equal(repeat.status, 0, repeat.stderr);
     assert.match(repeat.stdout, /up to date/);
     assert.equal(statSync(lock).mtimeMs, mtime);
@@ -187,9 +193,43 @@ describe('canonical inventory synchronization', () => {
     const original = read().replace('{\n', `{\n  "${browser}": "playwright",\n`);
     writeFileSync(lock, original);
     rejectWithoutWriting(/Duplicate test inventory key: .*center\.spec\.ts/);
-    const strict = run('validateTestManifest');
+    const strict = run('scripts/validateTestManifest');
     assert.equal(strict.status, 1);
     assert.match(strict.stderr, /Duplicate test inventory key/);
+  });
+
+  it('validates and synchronizes inventory when invoked through a directory link', (t) => {
+    t.after(() => {
+      rmSync(absolute(unit), { force: true });
+      save(inventory);
+    });
+    symlinkSync(absolute('scripts'), absolute('linked scripts'), 'junction');
+    createTest(unit);
+    const original = read();
+    const strict = run('linked scripts/validateTestManifest');
+    assert.equal(strict.status, 1, strict.stderr);
+    assert.match(strict.stderr, /inventory-sync-example\.test\.ts/);
+    const check = run('linked scripts/syncTestManifest', '--check');
+    assert.equal(check.status, 1, check.stderr);
+    assert.match(check.stderr, /inventory-sync-example\.test\.ts/);
+    assert.equal(read(), original);
+
+    const write = run('linked scripts/syncTestManifest', '--write');
+    assert.equal(write.status, 0, write.stderr);
+    assert.equal(JSON.parse(read())[unit], 'app-unit');
+    const validated = run('linked scripts/validateTestManifest');
+    assert.equal(validated.status, 0, validated.stderr);
+    assert.match(validated.stdout, /Manifest valid:/);
+  });
+
+  it('rejects invalid runner arguments when invoked through a directory link', () => {
+    symlinkSync(resolve(ROOT, 'scripts'), absolute('linked runners'), 'junction');
+    const group = run('linked runners/runManifestTests', '--group', 'invalid');
+    assert.equal(group.status, 1, group.stderr);
+    assert.match(group.stderr, /Unknown execution group: invalid/);
+    const profile = run('linked runners/runLocalTestSuite', 'invalid');
+    assert.equal(profile.status, 1, profile.stderr);
+    assert.match(profile.stderr, /Unknown profile: invalid/);
   });
 
   it('preflight rejects an ignored test that Git would skip when staging', (t) => {

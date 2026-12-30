@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { isMainModule } from './isMainModule.mjs';
 import { ROOT } from './testManifest.mjs';
 import {
   classifyManifest,
@@ -62,7 +62,7 @@ export function syncTestManifest(mode, { root = ROOT, requireTrackable = false, 
   return additions;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     const [mode, flag, ...extra] = process.argv.slice(2);
     const validArgs = extra.length === 0 && (flag === undefined || flag === '--require-trackable');

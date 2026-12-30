@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
+import { isMainModule } from './isMainModule.mjs';
 import { ROOT, executionGroups, executionPlan } from './testManifest.mjs';
 import { validateManifest } from './validateTestManifest.mjs';
 import { runGroup, withInterruptHandlers } from './runManifestTests.mjs';
@@ -86,7 +86,7 @@ export async function runLocalTestSuite(profile = 'pr') {
     console.log(`Preserved test results and stage durations: ${reportDir}`);
   }
 }
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   try {
     await runLocalTestSuite(process.argv[2] ?? 'pr');
   } catch (error) {

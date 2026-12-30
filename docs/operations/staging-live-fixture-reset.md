@@ -206,8 +206,9 @@ Enrollment/outbox events must not recreate activity or repeat delivery/money eff
 
 ## Prepared PowerShell commands
 
-From `D:\SkiAcademy_DB`. Scope proposal and current hashes require review; a future
-window must create new private output paths and a fresh manifest.
+Run from the Carve Academy checkout root in PowerShell on Windows or
+PowerShell 7 (`pwsh`) on macOS. Review the scope proposal and current hashes. A future window must create
+new private output paths and a fresh manifest.
 
 ```powershell
 # READ ONLY: new inventory, manifest and full local recovery archive.

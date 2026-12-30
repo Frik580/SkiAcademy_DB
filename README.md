@@ -84,6 +84,8 @@ npm run dev
 
 Приложение: **http://localhost:3000**
 
+Для доступа с другого устройства в доверенной локальной сети запустите `npm run dev:lan`.
+
 ---
 
 ## Скрипты
@@ -91,6 +93,7 @@ npm run dev
 | Команда                 | Описание                                        |
 | ----------------------- | ----------------------------------------------- |
 | `npm run dev`           | Dev-сервер (порт 3000)                          |
+| `npm run dev:lan`       | Dev-сервер в локальной сети (порт 3000)         |
 | `npm run build`         | Type-check + production build                   |
 | `npm run lint`          | ESLint + `tsc --noEmit`                         |
 | `npm run test:unit`     | Unit-тесты (Vitest)                             |

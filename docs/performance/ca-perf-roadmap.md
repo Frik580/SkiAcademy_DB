@@ -110,7 +110,7 @@
 
 ## CA-PERF-06 — Кабинет клиента
 
-Статус: **`READY_FOR_STAGING`, 29.12.2026.** Реализовано и проверено на эмуляторах, не выпущено. [Отчёт](ca-perf-06-client-cabinet.md).
+Статус: **на Staging с 29.12.2026, приёмка пройдена.** Основные данные p50: 1,80 с у клиента, 2,23 с у родителя с тремя детьми. В Production не выпущено. [Отчёт](ca-perf-06-client-cabinet.md), [Staging](../operations/ca-perf-06-staging-release.md), [план Production](../operations/ca-perf-06-production-release.md).
 
 До 29.12.2026 этот номер был у регионального размещения; оно перенесено в [CA-PERF-10](#ca-perf-10--региональное-размещение).
 

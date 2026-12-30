@@ -162,9 +162,10 @@ Storage bytes. A matching recoverable staging baseline is not yet established.
 
 ## Prepared commands — do not execute mutations yet
 
-PowerShell, from `D:\SkiAcademy_DB`. The job IDs are exact observed IDs in
-us-central1. These commands require a separately approved window and working
-verified TLS/auth on the operator workstation; do not disable certificate checks.
+Run from the Carve Academy checkout root in PowerShell on Windows or
+PowerShell 7 (`pwsh`) on macOS. The job IDs are exact observed IDs in us-central1. These commands require
+a separately approved window and working verified TLS/auth on the operator
+workstation; do not disable certificate checks.
 
 ```powershell
 $stagingProject = 'ski-school-staging'

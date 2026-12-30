@@ -173,10 +173,15 @@ commit c10038d4 shows no intervening selected handler/options changes; index
 differences affect other callables/purge job, excluded from this deploy selector.
 Do not use Cloud Run traffic edits as a Functions rollback shortcut.
 
+Run from the Carve Academy checkout root in PowerShell on Windows or
+PowerShell 7 (`pwsh`) on macOS. The rollback checkout is created next to the current checkout.
+
 ```powershell
 # FUTURE separate rollback approval, no reset may have started.
-git worktree add --detach D:\SkiAcademy_DB-reset-rollback e770656293ee1ad296a646d98f08f4ac42312842
-Set-Location D:\SkiAcademy_DB-reset-rollback
+$rollbackCheckout = Join-Path (Split-Path -Parent (Get-Location).Path) 'SkiAcademy_DB-reset-rollback'
+git worktree add --detach $rollbackCheckout e770656293ee1ad296a646d98f08f4ac42312842
+if ($LASTEXITCODE -ne 0) { throw 'STOP: rollback checkout creation' }
+Set-Location -LiteralPath $rollbackCheckout -ErrorAction Stop
 npm ci --ignore-scripts
 npm ci --prefix functions --ignore-scripts
 npm run build:functions

@@ -155,7 +155,8 @@ Production migration/deploy в этом подготовительном slice �
 
 ### 1. Preflight и независимое deployment evidence
 
-Работать из `D:\SkiAcademy_DB` в новой чистой операторской PowerShell-сессии с ADC и нужными IAM правами.
+Открыть новую чистую сессию в корне рабочего checkout Carve Academy.
+На Windows использовать PowerShell, на macOS — PowerShell 7 (`pwsh`). Нужны ADC и соответствующие IAM-права.
 Перед любым подключением CLI проверяет точный `--project`, `--allow-production` и
 `--confirm-project ski-school-8f3ca`. Любая мутация дополнительно требует `--apply`.
 Это относится также к `repair`, `rollback`, `restart`; автоматического cutover/цикла страниц нет.
@@ -164,7 +165,6 @@ Production migration/deploy в этом подготовительном slice �
 Проверить переменные без вывода credentials:
 
 ```powershell
-Set-Location D:\SkiAcademy_DB
 Get-ChildItem Env: | Where-Object { $_.Name -match 'EMULATOR|^FIRESTORE_HOST$' } | Select-Object Name
 # Результат должен быть пустым, включая переменные с пустым значением.
 Get-Item Env:GCLOUD_PROJECT,Env:GOOGLE_CLOUD_PROJECT,Env:GCP_PROJECT -ErrorAction SilentlyContinue

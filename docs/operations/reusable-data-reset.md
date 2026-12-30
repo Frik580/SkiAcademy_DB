@@ -189,7 +189,8 @@ apply, even if an operator claims they passed. No production inspection was run.
 
 ## Future staging commands — approval required
 
-From D:\SkiAcademy_DB. Bucket is verified against the local staging configuration.
+Run from the Carve Academy checkout root in PowerShell on Windows or
+PowerShell 7 (`pwsh`) on macOS. Bucket is verified against the local staging configuration.
 Use a new ignored evidence directory and new output file for each preview.
 
 ```powershell

@@ -5,12 +5,15 @@ Date: 2026-09-22
 Status: **T42B-8B EXECUTED** (2026-09-22). T42B-8C is **NOT STARTED**.
 The inventory below is the approved 8A preflight. The execution record is at the end of this document.
 
-Repository: `D:\SkiAcademy_DB`  
+Repository used for the recorded preflight: `D:\SkiAcademy_DB`
+
 HEAD: `c944fce2e7da08c0d90b92680f9f8e0b1ca5612f` (`main`, even with `origin/main`)  
 Worktree at preflight start: clean.  
 Production project: `ski-school-8f3ca` (project number observed on function buckets: `782358732601`).
 
-Do not run this plan from `E:\SkiAcademy_DB`.
+This plan excludes the separate Windows checkout at `E:\SkiAcademy_DB`.
+For any separately approved follow-up on Windows or macOS, open the approved
+checkout and verify its root, commit and worktree state before using these steps.
 
 ## Inventory
 

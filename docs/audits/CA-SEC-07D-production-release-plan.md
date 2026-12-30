@@ -1,6 +1,7 @@
 # CA-SEC-07D — Production Release Plan
 
-**Статус: ПЛАН НА СОГЛАСОВАНИЕ. Не выполнен.** Основание: [CA-SEC-07D-final-security-audit.md](CA-SEC-07D-final-security-audit.md). Каждый раздел ниже выполняется только после явного разрешения владельца. Все команды — PowerShell из корня `D:\SkiAcademy_DB`, Firebase project указан явно.
+**Статус: ПЛАН НА СОГЛАСОВАНИЕ. Не выполнен.** Основание: [CA-SEC-07D-final-security-audit.md](CA-SEC-07D-final-security-audit.md). Каждый раздел ниже выполняется только после явного разрешения владельца.
+Запускайте команды из корня checkout Carve Academy в PowerShell на Windows или PowerShell 7 (`pwsh`) на macOS. Проект Firebase указан в командах явно.
 
 ## 1. Состав релиза
 
@@ -178,10 +179,11 @@ npx firebase hosting:clone carveacademy@c192bf56498d0e4a carveacademy:live --pro
 **Firestore и Storage Rules:** Firebase Console → Rules → History → выбрать ruleset `621b219b-…` (Firestore) и `cef9700f-…` (Storage) → Publish. Либо из worktree:
 
 ```powershell
-git worktree add ..\SkiAcademy_rollback 14695f71
+git worktree add ../SkiAcademy_rollback 14695f71
 ```
 ```powershell
-Set-Location ..\SkiAcademy_rollback; npx firebase deploy --project ski-school-8f3ca --only firestore:rules,storage
+Set-Location -LiteralPath ../SkiAcademy_rollback -ErrorAction Stop
+npx firebase deploy --project ski-school-8f3ca --only firestore:rules,storage
 ```
 
 Внимание: это вновь открывает исправленные P1 (06A, 05B). Применять только при массовом отказе легитимных путей.

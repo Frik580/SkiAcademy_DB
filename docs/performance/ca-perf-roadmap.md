@@ -110,7 +110,7 @@
 
 ## CA-PERF-06 — Кабинет клиента
 
-Статус: **на Staging с 29.12.2026, приёмка пройдена.** Основные данные p50: 1,80 с у клиента, 2,23 с у родителя с тремя детьми. В Production не выпущено. [Отчёт](ca-perf-06-client-cabinet.md), [Staging](../operations/ca-perf-06-staging-release.md), [план Production](../operations/ca-perf-06-production-release.md).
+Статус: **`DONE / PRODUCTION_VERIFIED`, 30.12.2026, `6c98949e`** ([итоги](../operations/ca-perf-06-production-release.md#6-итоги-30122026)). В Production основные данные p50 2,67 → 1,80 с при цели 2,5 с, полная загрузка 4,87 → 2,52 с. На Staging у родителя с тремя детьми основные данные за 2,23 с. Проверка журналов и памяти через сутки остаётся наблюдением. [Отчёт](ca-perf-06-client-cabinet.md), [Staging](../operations/ca-perf-06-staging-release.md).
 
 До 29.12.2026 этот номер был у регионального размещения; оно перенесено в [CA-PERF-10](#ca-perf-10--региональное-размещение).
 

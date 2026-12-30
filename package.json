@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite --mode staging",
+    "dev:lan": "vite --mode staging --host",
     "build": "tsc && vite build",
     "build:staging": "tsc && vite build --mode staging",
     "build:prod": "tsc && vite build --mode production",
@@ -87,7 +88,7 @@
     "motion": "^12.42.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.18.2",
+    "react-router-dom": "^7.18.5",
     "zod": "^4.6.6",
     "zustand": "^5.0.3"
   },
@@ -118,7 +119,7 @@
     "tailwindcss": "^4",
     "typescript": "^5.2.2",
     "typescript-eslint": "^8.18.0",
-    "vite": "^6.4.5",
+    "vite": "^6.4.6",
     "vitest": "4.1.12"
   },
   "overrides": {

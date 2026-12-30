@@ -76,7 +76,7 @@ export default defineConfig({
   ],
   server: {
     port: 3000,
-    host: true,
+    host: 'localhost',
     strictPort: true,
   },
   test: {

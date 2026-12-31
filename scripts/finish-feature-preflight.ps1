@@ -1,4 +1,4 @@
-# Call from a local finish-feature.ps1 before git status:
+# Called by finish-feature.ps1 before git status:
 # & (Join-Path $repoRoot "scripts/finish-feature-preflight.ps1") -Check:$SkipCommit
 param([switch]$Check)
 

@@ -90,22 +90,27 @@ function finishChecks({ root, exists, run }) {
     checks.push(warn('GitHub CLI', 'not signed in, or no network', 'Run gh auth login.'));
   } else checks.push(pass('GitHub CLI', 'signed in'));
 
-  if (!exists(join(root, 'finish-feature.ps1'))) {
-    checks.push(
-      warn('finish', 'finish-feature.ps1 is missing', `It is not in Git. See ${GUIDE}, section 6.`)
-    );
-  } else if (
-    !run('git', ['-C', root, 'ls-files', '--error-unmatch', 'finish-feature.ps1']).ok &&
-    !run('git', ['-C', root, 'check-ignore', '-q', 'finish-feature.ps1']).ok
-  ) {
+  const script = 'finish-feature.ps1';
+  const git = (...args) => run('git', ['-C', root, ...args]).ok;
+  if (!exists(join(root, script))) {
+    checks.push(warn('finish', `${script} is missing`, 'Update the branch from main.'));
+  } else if (!git('ls-files', '--error-unmatch', script)) {
     checks.push(
       warn(
         'finish',
-        'finish-feature.ps1 is not excluded, so finish would commit it (git add -A)',
-        'Add /finish-feature.ps1 to .git/info/exclude.'
+        `${script} is a local copy, not the version from Git`,
+        `Update the branch from main. See ${GUIDE}, section 6.`
       )
     );
-  } else checks.push(pass('finish', 'finish-feature.ps1 is in place'));
+  } else if (git('check-ignore', '--no-index', script, 'scripts/finish-feature.test.ps1')) {
+    checks.push(
+      warn(
+        'finish',
+        'Git exclusions still list the finish scripts',
+        'Remove the finish-feature lines from .git/info/exclude.'
+      )
+    );
+  } else checks.push(pass('finish', `${script} from Git`));
   return checks;
 }
 

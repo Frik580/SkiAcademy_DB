@@ -1,13 +1,16 @@
 // @vitest-environment node
 // CA-DEV-01: `npm run doctor` on computers described by a context, without running their tools.
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, sep } from 'node:path';
 import manifest from '../../scripts/productionIdentity.json';
 import {
   exitCodeOf,
   formatReport,
   runDoctor,
+  systemContext,
   stagingEnvironmentProblems,
 } from '../../scripts/doctor.mjs';
 import { webEnvironment } from './productionDeployFixtures';
@@ -26,7 +29,7 @@ const staging = (overrides: Record<string, string> = {}) => ({
 const answers: Record<string, string> = {
   'git --version': 'git version 2.50.1.windows.1',
   'git remote': 'https://github.com/Frik580/SkiAcademy_DB.git',
-  'git check-ignore': '',
+  'git ls-files': 'finish-feature.ps1',
   'java -version': 'openjdk version "21.0.13.1" 2026-11-17 LTS',
   'pwsh --version': 'PowerShell 7.7.1',
   'gh --version': 'gh version 2.108.0',
@@ -152,11 +155,8 @@ describe('doctor', () => {
     ['no GitHub CLI', { tools: { 'gh --version': null } }, 'GitHub CLI'],
     ['no GitHub sign-in', { tools: { 'gh auth': null } }, 'GitHub CLI'],
     ['no finish script', { missing: ['finish-feature.ps1'] }, 'finish'],
-    [
-      'a finish script that finish itself would commit',
-      { tools: { 'git check-ignore': null } },
-      'finish',
-    ],
+    ['a local copy of the finish script', { tools: { 'git ls-files': null } }, 'finish'],
+    ['an old exclusion of the finish script', { tools: { 'git check-ignore': '' } }, 'finish'],
     ['no Firebase account', { tools: { 'node login:list': '{"result":[]}' } }, 'Firebase account'],
     ['an unreadable Firebase answer', { tools: { 'node login:list': 'x' } }, 'Firebase account'],
     ['a shell override', { env: { VITE_FIREBASE_API_KEY: 'shell-value' } }, 'Shell variables'],
@@ -230,10 +230,34 @@ describe('doctor', () => {
       'gh --version',
       'gh auth status --hostname github.com',
       'git ls-files --error-unmatch finish-feature.ps1',
-      'git check-ignore -q finish-feature.ps1',
+      'git check-ignore --no-index finish-feature.ps1 scripts/finish-feature.test.ps1',
       'firebase login:list --json',
     ]);
     expect(context.run.mock.lastCall![2]).toEqual({ cwd: 'temporary-directory' });
+  });
+
+  it('recognises the finish script with real Git', async () => {
+    const repository = mkdtempSync(join(tmpdir(), 'doctor-'));
+    const git = (...args: string[]) => execFileSync('git', ['-C', repository, ...args]);
+    try {
+      const { run } = await systemContext(repository);
+      const context = computer({ root: repository });
+      context.run.mockImplementation((command: string, args: string[]) =>
+        command === 'git' ? run(command, args) : { found: true, ok: true, output: '7.7.1' }
+      );
+      const finish = async () => (await find(context, 'finish'))!;
+
+      git('init', '-q');
+      copyFileSync(join(root, '.nvmrc'), join(repository, '.nvmrc'));
+      copyFileSync(join(root, '.nvmrc'), join(repository, 'finish-feature.ps1'));
+      expect((await finish()).detail).toContain('is a local copy');
+      git('add', 'finish-feature.ps1');
+      expect((await finish()).status).toBe('PASS');
+      appendFileSync(join(repository, '.git/info/exclude'), '\n/scripts/finish-feature.test.ps1\n');
+      expect((await finish()).detail).toContain('exclusions still list');
+    } finally {
+      rmSync(repository, { recursive: true, force: true });
+    }
   });
 
   it('can start before npm ci: static imports are built-in or its own', () => {

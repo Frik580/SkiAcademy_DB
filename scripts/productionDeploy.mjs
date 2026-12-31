@@ -63,6 +63,11 @@ import {
   writeAcceptance,
   writeBundle,
 } from './release/releaseApproval.mjs';
+import {
+  hostingEnvironmentProblems,
+  shellEnvironmentProblems,
+  tlsVerificationDisabled,
+} from './release/releaseEnvironment.mjs';
 import transitions from './productionTransition.cjs';
 import { createIndexApplier } from './release/releaseIndexes.mjs';
 import {
@@ -174,6 +179,10 @@ async function defaultLiveGate(...args) {
   const { liveGate } = await import('./productionRelease.mjs');
   return liveGate(...args);
 }
+async function defaultHostingEnvironment() {
+  const { loadHostingEnvironment } = await import('./productionRelease.mjs');
+  return loadHostingEnvironment();
+}
 // Ctrl+C or a closed terminal during verification: `finish` writes the result synchronously.
 const INTERRUPTS = ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK'];
 function defaultOnInterrupt(finish) {
@@ -211,6 +220,7 @@ export function defaultDeps() {
       ...readGitProvenanceInputs(cwd),
       origin: runGit(cwd, ['remote', 'get-url', 'origin']),
     }),
+    hostingEnvironment: defaultHostingEnvironment,
     readFile: (path) => readFileSync(join(cwd, path)),
     runRelease: defaultRunRelease,
     confirm: confirmOwner,
@@ -332,6 +342,10 @@ async function observeAndPlan(
     snapshot,
     candidate,
     analysis,
+    environment: {
+      hosting: hostingEnvironmentProblems(await deps.hostingEnvironment(), deps.env),
+      shell: shellEnvironmentProblems(deps.env),
+    },
     options: { scope, functions, allowIndexDeletion, transition },
   });
   return { local, sha, candidate, analysis, reader, snapshot, plan };
@@ -1239,6 +1253,14 @@ export async function main(argv, deps = defaultDeps()) {
   const options = parseArgs(argv);
   const home = releaseHome(options.home);
   const command = COMMANDS[options.command];
+  // Before the first request of any command: a plan and a rollback send the owner's token too.
+  if (tlsVerificationDisabled(deps.env)) {
+    deps.error(
+      'BLOCKED RELEASE_ENVIRONMENT: NODE_TLS_REJECT_UNAUTHORIZED=0 turns off TLS verification. ' +
+        'Nothing was sent. Unset it, or open a new terminal, then run the command again.'
+    );
+    return { exitCode: 3, status: 'BLOCKED' };
+  }
   if (deps.env.CARVE_PRODUCTION_APPROVAL || deps.env.CARVE_APPROVAL_SHA256) {
     // Legacy: an externally prepared approval bundle keeps its original command semantics.
     if (!command.legacy)

@@ -114,6 +114,7 @@ Gate'ы guard'а после каждой фазы, затем: live-состоя
 - История uniqueId service agents не переносится между выпусками: используется прежнее допустимое состояние `serviceIdentityWithoutHistoricalUniqueId` для обоих агентов.
 - Как и раньше (07H-01 §«границы доверия»), прямой Firebase CLI, gcloud или Console при достаточном IAM обходят runner.
 - Rollback не проверялся на реальном Production: в рамках задачи запись запрещена. Сценарии покрыты автоматическими тестами против эмулированного API.
+- Изменение клиентской зависимости в корневом `package.json` (React Router, Vite) даёт `PATCH` всех Functions, хотя их код не меняется. Fingerprint включает этот файл целиком, кроме `scripts`: Functions объявляют зависимость `alpine-glide-bookings: file:..`. Проверено на `6c98949e → 51cba653`: из общих входов изменился только корневой `package.json`, а собранные `functions/lib` и `functions/shared-domain` совпали байт в байт, кроме файла provenance. Лишний выпуск безопасен, поэтому правило не менялось; сузить его можно только отдельным решением владельца.
 
 ## 11. Проверки
 
@@ -446,3 +447,57 @@ Planner теперь сравнивает профиль каждой функц
 3. Выпустить коммит до перехода памяти нельзя: его манифест ждёт 256 МиБ, и guard остановит выпуск.
 
 **Проверено:** тесты planner'а и guard'а; профили на `b0619a7e`, `c6709fc4` и `fbc239ef` отличаются от нового манифеста только этой памятью. План против Production на `6f2caa30`, 29.12.2026: `READY`, 67 `PATCH`, память показана строкой `FUNCTION_CONFIG`. [Замер на Staging](ca-perf-05-remaining-staging-release.md#повтор-с-512-миб): 46 % из 512 МиБ при 27 потоках.
+
+## 16. Локальное окружение для Hosting (CA-OPS-02)
+
+**Что было.** После перехода на новый Mac не было файла `.env.production.local`. План показывал `READY`, владелец вводил `DEPLOY`, и только потом guard останавливал выпуск: `PRECONDITION_FAILED / preflight / Hosting environment`. План локальное окружение не читал. Кроме того, guard требовал web-конфигурацию от любого выпуска через runner, даже от Functions-only, Rules-only и Indexes-only.
+
+**Как теперь.** Проверка одна, в [`releaseEnvironment.mjs`](../../scripts/release/releaseEnvironment.mjs). План вызывает её до запроса `DEPLOY`, guard повторяет её перед каждой фазой и перед clone.
+
+| Код в плане           | Когда блокирует                            | Что проверяет                                                                                                                         |
+| --------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOSTING_ENVIRONMENT` | в плане есть Hosting: и `DEPLOY`, и `SYNC` | project ID, sender ID, App ID, storage bucket, API key, auth domain, регион Functions, база Firestore, следы Staging, режим эмулятора |
+| `RELEASE_ENVIRONMENT` | в плане есть любая фаза                    | переменные shell, которые меняют проект или ослабляют выпуск: `GCLOUD_PROJECT`, `FIREBASE_CONFIG` и другие                            |
+
+- `NODE_TLS_REJECT_UNAUTHORIZED=0` останавливает любую команду выпуска, в том числе план, `complete`, `rollback` и `retire`, до первого запроса в сеть. Иначе токен владельца ушёл бы без проверки сертификата сервера. Сохранённого плана в этом случае нет.
+- Сообщения называют переменную и причину, но не значение конфигурации. Значений нет и в сохранённом плане.
+- Пометка `set in the shell` значит, что переменная задана в терминале: она сильнее любого `.env`-файла.
+- Новые требования guard'а: API key и auth domain не пусты (без них клиент собирается с демо-значениями), App ID принадлежит именно «Ski School», база Firestore не указана или `(default)`. В Production два Web App с одним project ID и sender ID, прежняя проверка их не различала. App ID публичный: он есть в коде сайта.
+- Guard требует web-конфигурацию, только если Hosting есть в утверждённых фазах выпуска. Внешний approval со scope `hosting`, `full` или `completion` требует её всегда, как и раньше, но уже с новыми требованиями.
+- Проверка не подтверждает, что API key и auth domain верны: она видит только, что они заданы. Лишний ключ App Check она тоже не замечает.
+- Сменить Web App для сайтов можно только вместе с `WEB_APP` в `releaseEnvironment.mjs`, через ревью.
+
+**Как восстановить конфигурацию** (macOS и Windows одинаково):
+
+1. Найти App ID приложения «Ski School»:
+
+   ```bash
+   npx firebase apps:list WEB --project prod
+   ```
+
+2. Получить его конфигурацию, подставив App ID:
+
+   ```bash
+   npx firebase apps:sdkconfig WEB <App ID> --project prod
+   ```
+
+3. Создать в корне репозитория `.env.production.local` (Git его игнорирует):
+
+   | Переменная                          | Поле `sdkconfig`    |
+   | ----------------------------------- | ------------------- |
+   | `VITE_FIREBASE_API_KEY`             | `apiKey`            |
+   | `VITE_FIREBASE_APP_ID`              | `appId`             |
+   | `VITE_FIREBASE_AUTH_DOMAIN`         | `authDomain`        |
+   | `VITE_FIREBASE_MESSAGING_SENDER_ID` | `messagingSenderId` |
+   | `VITE_FIREBASE_PROJECT_ID`          | `projectId`         |
+   | `VITE_FIREBASE_STORAGE_BUCKET`      | `storageBucket`     |
+
+   Общий `.env` для этого не подходит: его читает и сборка Staging. Ключ App Check не добавлять: в Production его нет намеренно.
+
+4. Проверить без выпуска. Блокировок `HOSTING_ENVIRONMENT` быть не должно:
+
+   ```bash
+   npm run deploy:prod:plan
+   ```
+
+**Проверено 31.12.2026** на macOS, read-only планами против Production. Без `.env.production.local`: общий и Hosting-only планы `BLOCKED`, Functions-only `READY`, Rules-only `NO_CHANGES`. С файлом: общий и Hosting-only `READY`. Тесты: `tests/unit/releaseEnvironment.test.ts` и раздел CA-OPS-02 в `productionDeployRunner.test.ts`. На Windows не запускалось.

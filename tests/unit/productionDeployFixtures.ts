@@ -11,6 +11,7 @@ import {
   normalizeRules,
 } from '../../scripts/release/releasePlanner.mjs';
 import { buildApproval } from '../../scripts/release/releaseApproval.mjs';
+import { WEB_APP } from '../../scripts/release/releaseEnvironment.mjs';
 
 const require = createRequire(import.meta.url);
 const { nameOf } = require('../../scripts/productionFunctions.cjs');
@@ -21,6 +22,17 @@ const sha256 = (v: string | Buffer) => createHash('sha256').update(v).digest('he
 
 export const OLD = 'a'.repeat(40);
 export const NEW = 'b'.repeat(40);
+
+// What Vite reads on a computer that is ready for a Production Hosting release.
+export const webEnvironment = (overrides: Record<string, string> = {}): Record<string, string> => ({
+  VITE_FIREBASE_API_KEY: 'test-api-key',
+  VITE_FIREBASE_APP_ID: WEB_APP.id,
+  VITE_FIREBASE_AUTH_DOMAIN: 'auth.example.com',
+  VITE_FIREBASE_MESSAGING_SENDER_ID: manifest.number,
+  VITE_FIREBASE_PROJECT_ID: project,
+  VITE_FIREBASE_STORAGE_BUCKET: project + '.firebasestorage.app',
+  ...overrides,
+});
 
 export function liveIndexes() {
   const { live } = desiredIndexes(repoIndexes.indexes, testOnly.indexes);

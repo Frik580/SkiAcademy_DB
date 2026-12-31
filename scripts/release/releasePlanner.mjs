@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import transitions from '../productionTransition.cjs';
 import { stableStringify } from './functionsFingerprint.mjs';
+import { HOSTING_ENVIRONMENT_HELP, SHELL_ENVIRONMENT_HELP } from './releaseEnvironment.mjs';
 
 export const PROJECT = 'ski-school-8f3ca';
 export const SITES = [PROJECT, 'carveacademy'];
@@ -114,8 +115,10 @@ function block(plan, code, detail) {
  * @param options    { scope: 'auto'|'full'|'hosting'|'functions'|'rules'|'indexes',
  *                     functions?: string[], allowIndexDeletion?: string[],
  *                     transition?: string  the one pinned fleet addition (productionTransition.cjs) }
+ * @param environment { hosting: string[], shell: string[] } problems of this computer
+ *                    (releaseEnvironment.mjs). Omitted when nothing will be deployed from the plan.
  */
-export function planRelease({ snapshot, candidate, analysis, options = {} }) {
+export function planRelease({ snapshot, candidate, analysis, environment, options = {} }) {
   const scope = options.scope ?? 'auto';
   const full = scope === 'full';
   const wants = (component) =>
@@ -548,6 +551,18 @@ export function planRelease({ snapshot, candidate, analysis, options = {} }) {
   }
 
   plan.phases = PHASE_ORDER.filter((phase) => plan.phases.includes(phase));
+
+  // ---------- Local environment ----------
+  // The Deploy Guard refuses the same problems after the confirmation. Say so before it.
+  if (environment && plan.phases.length) {
+    for (const problem of environment.shell) block(plan, 'RELEASE_ENVIRONMENT', problem);
+    if (environment.shell.length) plan.notes.push(SHELL_ENVIRONMENT_HELP);
+    if (plan.phases.includes('hosting') && environment.hosting.length) {
+      for (const problem of environment.hosting) block(plan, 'HOSTING_ENVIRONMENT', problem);
+      plan.notes.push(...HOSTING_ENVIRONMENT_HELP);
+    }
+  }
+
   if (plan.phases.length) plan.confirmations.unshift('DEPLOY');
   plan.status = plan.blocked.length ? 'BLOCKED' : plan.phases.length ? 'READY' : 'NO_CHANGES';
   return plan;

@@ -44,6 +44,7 @@ import {
   pinResize,
   pinRetirement,
   pinTransition,
+  webEnvironment,
 } from './productionDeployFixtures';
 
 const require = createRequire(import.meta.url);
@@ -175,12 +176,7 @@ function fixture(scope: Scope = 'full') {
     gitHead: sha,
     gitStatus: '',
     origin: 'https://github.com/Frik580/SkiAcademy_DB.git',
-    vite: {
-      VITE_FIREBASE_PROJECT_ID: project,
-      VITE_FIREBASE_MESSAGING_SENDER_ID: number,
-      VITE_FIREBASE_APP_ID: '1:' + number + ':web:test',
-      VITE_FIREBASE_STORAGE_BUCKET: project + '.firebasestorage.app',
-    },
+    vite: webEnvironment(),
   };
   const calls: string[] = [];
   const spawnDeploy = vi.fn((cmd: string) => {

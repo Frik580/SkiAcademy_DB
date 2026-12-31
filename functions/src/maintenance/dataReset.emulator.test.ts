@@ -408,12 +408,12 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
   it('rechecks Course freeze at runtime and on resume, not only at preview', async () => {
     const course = await seedCourse();
     const manifest = await preview();
-    const time = vi.spyOn(Date, 'now');
     try {
       await expect(
         executeReset(ports, manifest, manifest.sha256, {
           afterStep: () => {
-            time.mockReturnValue(course.startAt.seconds * 1000);
+            // The whole clock: gRPC compares `new Date()` deadlines with `Date.now()`.
+            vi.setSystemTime(course.startAt.seconds * 1000);
           },
         })
       ).rejects.toThrow('frozen during apply/resume');
@@ -421,7 +421,7 @@ describe.skipIf(!enabled)('business reset hermetic emulator rehearsal', () => {
         'frozen during apply/resume'
       );
     } finally {
-      time.mockRestore();
+      vi.useRealTimers();
     }
     await executeReset(ports, manifest, manifest.sha256);
   });

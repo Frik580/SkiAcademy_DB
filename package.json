@@ -124,6 +124,6 @@
     "vitest": "4.1.12"
   },
   "overrides": {
-    "@grpc/grpc-js": "1.14.5"
+    "@grpc/grpc-js": "1.14.7"
   }
 }

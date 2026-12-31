@@ -28,6 +28,10 @@ import {
   desiredIndexes,
   indexKey,
 } from './release/releasePlanner.mjs';
+import {
+  hostingEnvironmentProblems,
+  shellEnvironmentProblems,
+} from './release/releaseEnvironment.mjs';
 
 const require = createRequire(import.meta.url);
 const { check, nameOf, checkJob } = guard;
@@ -136,12 +140,15 @@ export function readApproval(env) {
   return approval;
 }
 
+// Exactly what `vite build --mode production` reads: .env files, then the shell on top of them.
+export const loadHostingEnvironment = (cwd = process.cwd()) => loadEnv('production', cwd, 'VITE_');
+
 export function checkout(env) {
   const cwd = process.cwd();
   return {
     ...readGitProvenanceInputs(cwd),
     origin: runGit(cwd, ['remote', 'get-url', 'origin']),
-    vite: loadEnv('production', cwd, 'VITE_'),
+    vite: loadHostingEnvironment(cwd),
     rc: json('.firebaserc'),
     config: json('firebase.json'),
     env,
@@ -220,36 +227,14 @@ export function validateCheckout(a, scope, env, local = checkout(env)) {
       !config.firestore.database,
     'Firebase alias, targets or configuration'
   );
-  if (resources[scope].includes('hosting')) {
-    const v = local.vite;
-    check(
-      v.VITE_FIREBASE_PROJECT_ID === project &&
-        v.VITE_FIREBASE_MESSAGING_SENDER_ID === number &&
-        v.VITE_FIREBASE_APP_ID?.startsWith('1:' + number + ':web:') &&
-        v.VITE_FIREBASE_STORAGE_BUCKET === project + '.firebasestorage.app' &&
-        (!v.VITE_FIREBASE_FUNCTIONS_REGION || v.VITE_FIREBASE_FUNCTIONS_REGION === region) &&
-        !Object.values(v).some((x) => x.includes('ski-school-staging')) &&
-        v.VITE_USE_FIREBASE_EMULATORS !== 'true',
-      'Hosting environment'
-    );
+  // A planned release lists its own phases; without Hosting nothing reads the web config.
+  const phases = scope === 'release' && Array.isArray(a.phases) ? a.phases : resources[scope];
+  if (phases.includes('hosting')) {
+    const problems = hostingEnvironmentProblems(local.vite, env);
+    check(!problems.length, 'Hosting environment: ' + problems.join('; '));
   }
-  for (const key of [
-    'GCLOUD_PROJECT',
-    'GOOGLE_CLOUD_PROJECT',
-    'FIREBASE_PROJECT',
-    'VITE_FIREBASE_PROJECT_ID',
-  ]) {
-    check(!env[key] || env[key] === project, 'ambiguous project ' + key);
-  }
-  check(
-    !env.FIREBASE_CONFIG &&
-      !env.FIREBASE_CLI_EXPERIMENTS &&
-      !env.FIREBASE_EMULATOR_HUB &&
-      !env.CARVE_STAGING_FUNCTIONS_GUARD &&
-      env.VITE_USE_FIREBASE_EMULATORS !== 'true' &&
-      env.NODE_TLS_REJECT_UNAUTHORIZED !== '0',
-    'unsafe release environment'
-  );
+  const problems = shellEnvironmentProblems(env);
+  check(!problems.length, problems.join('; '));
 }
 
 export function validatePlan(a, now = Date.now()) {

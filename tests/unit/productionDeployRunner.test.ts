@@ -35,6 +35,7 @@ import {
   analysisOf,
   pinTransition,
   snapshotOf,
+  webEnvironment,
 } from './productionDeployFixtures';
 
 // No transition is pinned in the repository; the scenarios below run the ca-perf-02 one.
@@ -246,6 +247,7 @@ function harness(
       gitStatus: '',
       origin: 'https://github.com/Frik580/SkiAcademy_DB.git',
     }),
+    hostingEnvironment: async () => webEnvironment(),
     readFile: (path: string) => readFileSync(path),
     runRelease,
     confirm,
@@ -651,6 +653,153 @@ const boom = {
   resource: { labels: { service_name: 'protectedimages' } },
   textPayload: 'TypeError: boom for ivan@example.com',
 };
+
+describe('CA-OPS-02 local environment before the confirmation', () => {
+  const FN = {
+    changed: ['protectedImages'],
+    paths: ['functions/src/security/protectedImagesHttp.ts'],
+  };
+  const CLIENT = { paths: ['src/App.tsx'] };
+  const missing = async () => ({ VITE_PUBLIC_HOME_READ_MODEL: 'true' });
+  const files = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+      e.isDirectory() ? files(join(dir, e.name)) : [join(dir, e.name)]
+    );
+
+  it.each(['release', 'hosting', 'full'])(
+    'stops %s before DEPLOY when the Hosting config is missing',
+    async (command) => {
+      const h = harness(CLIENT);
+      h.deps.hostingEnvironment = missing;
+      const result = await h.run(command);
+      expect(result).toMatchObject({ status: 'BLOCKED', exitCode: 3 });
+      expect(h.lines.join('\n')).toContain(
+        'BLOCKED HOSTING_ENVIRONMENT: VITE_FIREBASE_APP_ID is missing'
+      );
+      expect(h.lines.join('\n')).toContain('.env.production.local');
+      expect(h.lines.join('\n')).toContain('npx firebase apps:sdkconfig'); // no global CLI needed
+      expect(h.confirm).not.toHaveBeenCalled();
+      expect(h.runRelease).not.toHaveBeenCalled();
+      expect(h.writes).toEqual([]);
+      expect(findRelease(h.home)).toBeNull(); // no journal of a release that never started
+      h.cleanup();
+    }
+  );
+
+  it('releases with a correct Hosting config', async () => {
+    const h = harness(CLIENT);
+    expect((await h.run('release', '--observe', '1')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.confirm).toHaveBeenCalledTimes(1);
+    h.cleanup();
+  });
+
+  it('does not need the Hosting config for a release without Hosting', async () => {
+    for (const command of ['functions', 'release']) {
+      const h = harness(FN);
+      h.deps.hostingEnvironment = missing;
+      const result = await h.run(command, '--observe', '1');
+      expect(result.status).toBe('DEPLOYED_AND_VERIFIED');
+      expect(h.approvals[0].phases).toEqual(['functions']);
+      h.cleanup();
+    }
+    const h = harness();
+    h.deps.hostingEnvironment = missing;
+    h.prod.rules.firestore.hash = 'other';
+    expect((await h.run('rules', '--observe', '1')).status).toBe('DEPLOYED_AND_VERIFIED');
+    expect(h.approvals[0].phases).toEqual(['firestore']);
+    h.cleanup();
+  });
+
+  it('reports NO_CHANGES whatever the environment is', async () => {
+    const h = harness();
+    h.deps.hostingEnvironment = missing;
+    h.deps.env = { GCLOUD_PROJECT: 'other' };
+    expect((await h.run('release')).status).toBe('NO_CHANGES');
+    h.cleanup();
+  });
+
+  it.each([
+    ['plan'],
+    ['plan', '--json'],
+    ['release'],
+    ['full'],
+    ['hosting'],
+    ['functions'],
+    ['rules'],
+    ['indexes'],
+    ['complete'],
+    ['rollback'],
+    ['rollback', '--release-pins'],
+    ['retire', '--transition', 'ca-arch-01'],
+  ])('sends nothing from %s %s when TLS verification is off', async (...argv) => {
+    const h = harness(CLIENT);
+    const network = vi.fn(async () => {
+      throw new Error('network used');
+    });
+    Object.assign(h.deps, {
+      env: { NODE_TLS_REJECT_UNAUTHORIZED: '0' },
+      reader: network,
+      writer: network,
+      collectSnapshot: network,
+      fetchImpl: network,
+    });
+    const result = await h.run(...argv.filter(Boolean));
+    expect(result).toEqual({ exitCode: 3, status: 'BLOCKED' });
+    expect(network).not.toHaveBeenCalled();
+    expect(h.spawn).not.toHaveBeenCalled();
+    expect(h.confirm).not.toHaveBeenCalled();
+    expect(h.runRelease).not.toHaveBeenCalled();
+    expect(h.lines.join('\n')).toContain('Unset it, or open a new terminal');
+    expect(files(h.home)).toEqual([]); // no plan, no journal, no lock
+    h.cleanup();
+  });
+
+  it('stops an external approval too, and accepts TLS verification that is on', async () => {
+    const h = harness();
+    h.deps.env = { NODE_TLS_REJECT_UNAUTHORIZED: '0', CARVE_PRODUCTION_APPROVAL: 'bundle.json' };
+    expect((await h.run('release')).status).toBe('BLOCKED');
+    expect(h.runRelease).not.toHaveBeenCalled();
+    h.deps.env = { NODE_TLS_REJECT_UNAUTHORIZED: '1' };
+    expect((await h.run('release')).status).toBe('NO_CHANGES');
+    h.cleanup();
+  });
+
+  it('blocks every release on a shell variable that the guard would refuse', async () => {
+    const h = harness(FN);
+    h.deps.env = { GCLOUD_PROJECT: 'ski-school-staging' };
+    const result = await h.run('functions');
+    expect(result.status).toBe('BLOCKED');
+    expect(h.lines.join('\n')).toContain(
+      'BLOCKED RELEASE_ENVIRONMENT: ambiguous project GCLOUD_PROJECT'
+    );
+    expect(h.lines.join('\n')).toContain('Unset the shell variables');
+    expect(h.confirm).not.toHaveBeenCalled();
+    h.cleanup();
+  });
+
+  it.each([[[]], [['--json']]])(
+    'plans read-only and never shows a value of the environment %j',
+    async (flags) => {
+      const h = harness(CLIENT);
+      const secret = 'must-not-be-printed';
+      h.deps.env = { VITE_FIREBASE_APP_ID: secret, GCLOUD_PROJECT: secret };
+      h.deps.hostingEnvironment = async () =>
+        Object.fromEntries(Object.keys(webEnvironment()).map((name) => [name, secret]));
+      const result = await h.run('plan', ...flags);
+      expect(result.exitCode).toBe(3);
+      const saved = files(h.home);
+      expect(saved).toHaveLength(1); // the saved plan; no journal, no lock
+      expect(saved[0]).toMatch(/[\\/]plans[\\/]/);
+      const output = h.lines.join('\n') + readFileSync(saved[0], 'utf8');
+      expect(output).toContain('VITE_FIREBASE_APP_ID');
+      expect(output).not.toContain(secret);
+      expect(h.writes).toEqual([]);
+      expect(h.confirm).not.toHaveBeenCalled();
+      expect(h.runRelease).not.toHaveBeenCalled();
+      h.cleanup();
+    }
+  );
+});
 
 describe('CA-OPS-01 candidate is on main', () => {
   const git = (failing?: string) => {

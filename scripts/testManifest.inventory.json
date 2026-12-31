@@ -758,5 +758,6 @@
   "tests/unit/cabinetReadParticipantId.test.ts": "app-unit",
   "tests/unit/readableAccount.test.ts": "app-unit",
   "tests/unit/bookingsReviewSyncScope.test.ts": "app-unit",
-  "tests/unit/dependencySecurityFloors.test.ts": "app-unit"
+  "tests/unit/dependencySecurityFloors.test.ts": "app-unit",
+  "tests/unit/releaseEnvironment.test.ts": "app-unit"
 }

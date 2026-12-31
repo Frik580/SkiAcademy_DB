@@ -1,76 +1,94 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Firestore } from 'firebase-admin/firestore';
 import { info } from 'firebase-functions/logger';
 import { HttpsError } from 'firebase-functions/v2/https';
 import { admitRequest } from '../security/requestAdmission';
 import { readRepoFile } from '../../../tests/helpers/readRepoFile';
+// Loads the module graph while the file is collected. The first load takes seconds on a busy
+// machine, and inside a test it would count against the time limit of that test.
+import './callableTrace';
 
 vi.mock('firebase-functions/logger', () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }));
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const lines = () => vi.mocked(info).mock.calls.map((call) => call[1] as Record<string, unknown>);
 
+/** Runs the stages on the fake clock: their durations do not depend on the machine. */
+async function finish<T>(running: Promise<T>): Promise<T> {
+  await vi.runAllTimersAsync();
+  return running;
+}
+
 /** Instance counters live in the module, so every test starts as a new instance. */
 async function freshTrace() {
   vi.resetModules();
   const { markModulesLoaded } = await import('./moduleStartup');
-  return { markModulesLoaded, ...(await import('./callableTrace')) };
+  const trace = await import('./callableTrace');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  return { markModulesLoaded, ...trace };
 }
 
 describe('callable request trace', () => {
   beforeEach(() => {
     vi.mocked(info).mockReset();
   });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   it('writes one line whose stages add up to the total', async () => {
     const { traceCallable } = await freshTrace();
-    const result = await traceCallable('endpoint', {}, async (trace) => {
-      await trace.admission(async (onAttempt) => {
-        onAttempt();
-        await sleep(40);
-      });
-      await trace.admission(async (onAttempt) => {
-        onAttempt();
-        onAttempt();
-        await sleep(40);
-      });
-      return trace.handler(async () => {
-        await sleep(80);
-        return { scope: 'account_hot', items: ['private'] };
-      });
-    });
+    const result = await finish(
+      traceCallable('endpoint', {}, async (trace) => {
+        await trace.admission(async (onAttempt) => {
+          onAttempt();
+          await sleep(40);
+        });
+        await trace.admission(async (onAttempt) => {
+          onAttempt();
+          onAttempt();
+          await sleep(40);
+        });
+        await sleep(5);
+        return trace.handler(async () => {
+          await sleep(80);
+          return { scope: 'account_hot', items: ['private'] };
+        });
+      })
+    );
 
     expect(result).toEqual({ scope: 'account_hot', items: ['private'] });
     expect(lines()).toHaveLength(1);
-    const line = lines()[0] as Record<string, number>;
-    expect(line).toMatchObject({
+    expect(lines()[0]).toMatchObject({
       endpoint: 'endpoint',
       outcome: 'ok',
       scope: 'account_hot',
       admissionAttempts: 3,
+      admissionMs: 80,
+      handlerMs: 80,
+      // The two stages and the 5 ms between them.
+      totalMs: 165,
     });
-    expect(line.admissionMs).toBeGreaterThanOrEqual(70);
-    expect(line.handlerMs).toBeGreaterThanOrEqual(70);
-    expect(line.totalMs - line.admissionMs - line.handlerMs).toBeLessThanOrEqual(
-      line.totalMs * 0.1
-    );
   });
 
   it('marks one first request, reports concurrency and gives startup time to every line', async () => {
     const { markModulesLoaded, traceCallable } = await freshTrace();
+    const loadedAt = Math.round(performance.now());
     markModulesLoaded();
-    await Promise.all([
-      traceCallable('endpoint', {}, () => sleep(20)),
-      traceCallable('endpoint', {}, () => sleep(30)),
-    ]);
-    await traceCallable('endpoint', {}, () => sleep(0));
+    vi.advanceTimersByTime(100);
+    await finish(
+      Promise.all([
+        traceCallable('endpoint', {}, () => sleep(20)),
+        traceCallable('endpoint', {}, () => sleep(30)),
+      ])
+    );
+    await finish(traceCallable('endpoint', {}, () => sleep(0)));
 
     expect(lines().map((line) => line.firstOnInstance)).toEqual([true, false, false]);
     expect(lines().map((line) => line.concurrentRequests)).toEqual([1, 2, 1]);
     // Requests that waited for the same cold start are recognised by age minus startup.
-    for (const line of lines() as Record<string, number>[]) {
-      expect(line.instanceAgeMs).toBeGreaterThanOrEqual(line.startupMs);
-    }
+    expect(lines().map((line) => line.startupMs)).toEqual([loadedAt, loadedAt, loadedAt]);
+    expect(lines().map((line) => Number(line.instanceAgeMs) - loadedAt)).toEqual([100, 100, 130]);
   });
 
   it('logs request values only when they are known constants', async () => {

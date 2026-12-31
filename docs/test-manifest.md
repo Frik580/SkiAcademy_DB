@@ -116,6 +116,29 @@ Hosting configuration in this branch to validate. No production/staging origin i
 requested. Revalidate site/target-specific configuration when the dual-target change
 is present; this workflow does not synthesize deployment topology.
 
+## Stable tests
+
+Rules that follow from failures seen here:
+
+- A fixture that needs a future date reads the clock once, when its file loads. Two calls
+  of `publicHome()` on both sides of a second boundary used to differ.
+- A test that calls `vi.resetModules()` and imports a large module also imports that module
+  statically at the top of the file. Otherwise the first load counts against the time limit
+  of the first test: 4.4–4.5 s of 5 s on Windows for `callableTrace.test.ts`.
+- Durations are asserted on fake timers with exact values, not on real sleeps with a margin.
+- Before `clearFirestore()`, wait for the final gRPC status of every listener. A write or a
+  clear that meets a closing listener makes the Firestore emulator answer 500 `UNKNOWN`
+  (`Stream is already completed` in `firestore-debug.log`). `studentCoachMessages.test.ts`
+  has this barrier.
+
+Known and open: the Firestore emulator resolves two transactions on one document by a lock
+timeout. Functions run in separate emulator processes, so parallel requests of one account
+meet on its `security_request_limits` document. In 24 CI runs of December 2026 about 15 %
+of traced requests waited more than 2.5 s for it, and some gave up after five attempts with
+`internal`. An E2E test then fails on the 500 response. The release measurements of CA-PERF-06
+on Staging show no repeated attempts, so this was seen only on the emulator. It is not a
+reason to weaken that check or to raise its time limit.
+
 ## CI and evidence
 
 Existing PR job names and the fail-closed `quality` dependencies remain intact.

@@ -1,0 +1,8 @@
+# Line endings only, the same as .gitattributes. Formatting belongs to Prettier.
+root = true
+
+[*]
+end_of_line = lf
+
+[*.{bat,cmd}]
+end_of_line = crlf

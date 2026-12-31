@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest';
 const FLOORS = {
   // CA-SEC-08C: eight advisories, the last two are fixed in 0.8.3.
   'websocket-driver': '0.8.3',
+  // CA-SEC-08D: three Windows cmd.exe injection advisories, the last one is fixed in 7.1.1.
+  'cross-spawn': '7.1.1',
 };
 
 const compareVersions = (a: string, b: string) =>

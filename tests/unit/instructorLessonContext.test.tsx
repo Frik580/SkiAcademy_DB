@@ -104,6 +104,9 @@ function dialog(
     </LanguageProvider>
   );
 }
+// Browsers name the toggle "Carve 2": its spans are flex items. jsdom has no flex
+// layout and joins inline spans without the space.
+const skillGroup = (name: string, count: number) => new RegExp(`^${name} ?${count}$`);
 async function ready() {
   return screen.findByRole('region', { name: t('lessonContextSkills') });
 }
@@ -242,8 +245,8 @@ describe('instructor lesson learning context', () => {
     ).toBeVisible();
     expect(within(skills).getByText('0 / 5 · 0%')).toBeVisible();
     expect(within(skills).getByText('Not evaluated / 5')).toBeVisible();
-    await user.click(within(skills).getByRole('button', { name: 'Beginner 1' }));
-    await user.click(within(skills).getByRole('button', { name: 'Performance 1' }));
+    await user.click(within(skills).getByRole('button', { name: skillGroup('Beginner', 1) }));
+    await user.click(within(skills).getByRole('button', { name: skillGroup('Performance', 1) }));
     expect(within(skills).getByText('3 / 5 · 60%')).toBeVisible();
     expect(within(skills).getByText('5 / 5 · 100%')).toBeVisible();
     expect(skills.querySelector('progress')).toBeNull();
@@ -255,9 +258,9 @@ describe('instructor lesson learning context', () => {
     const user = userEvent.setup();
     const view = render(dialog());
     const skills = within(await ready());
-    const beginner = skills.getByRole('button', { name: 'Beginner 1' });
-    const carve = skills.getByRole('button', { name: 'Carve 2' });
-    const performance = skills.getByRole('button', { name: 'Performance 1' });
+    const beginner = skills.getByRole('button', { name: skillGroup('Beginner', 1) });
+    const carve = skills.getByRole('button', { name: skillGroup('Carve', 2) });
+    const performance = skills.getByRole('button', { name: skillGroup('Performance', 1) });
     expect(beginner).toHaveAttribute('aria-expanded', 'false');
     expect(carve).toHaveAttribute('aria-expanded', 'true');
     expect(performance).toHaveAttribute('aria-expanded', 'false');
@@ -278,18 +281,17 @@ describe('instructor lesson learning context', () => {
     const next = { ...context, participantId: 'participant_context_b', studentName: 'Bob' };
     view.rerender(dialog(next));
     const nextSkills = within(await ready());
-    expect(nextSkills.getByRole('button', { name: 'Beginner 1' })).toHaveAttribute(
+    expect(nextSkills.getByRole('button', { name: skillGroup('Beginner', 1) })).toHaveAttribute(
       'aria-expanded',
       'false'
     );
-    const nextCarve = nextSkills.getByRole('button', { name: 'Carve 2' });
+    const nextCarve = nextSkills.getByRole('button', { name: skillGroup('Carve', 2) });
     expect(nextCarve).toHaveAttribute('aria-expanded', 'true');
     await user.click(nextCarve);
     view.rerender(dialog({ ...next, bookingId: 'booking_context_b' }));
-    expect(within(await ready()).getByRole('button', { name: 'Carve 2' })).toHaveAttribute(
-      'aria-expanded',
-      'true'
-    );
+    expect(
+      within(await ready()).getByRole('button', { name: skillGroup('Carve', 2) })
+    ).toHaveAttribute('aria-expanded', 'true');
   });
   it('shows confirmed authors and date, unknown authors and retired skill text without inference', async () => {
     render(dialog());

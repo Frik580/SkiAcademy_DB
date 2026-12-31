@@ -1,1 +1,22 @@
+# CA-DEV-03: text is LF in Git and in every working copy, whatever core.autocrlf says.
+* text=auto eol=lf
+
+# cmd.exe can misread labels in files with LF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Never converted, even if the content looks like text.
+*.avif binary
+*.gif binary
+*.ico binary
+*.jpeg binary
+*.jpg binary
+*.mp4 binary
+*.pdf binary
+*.png binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.zip binary
+
 graphify-out/graph.json merge=graphify

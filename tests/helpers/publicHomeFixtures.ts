@@ -1,13 +1,14 @@
 import type { PublicHome } from '@ski-academy/shared-domain';
 
 const HOUR = 3_600;
+// Read once: two fixtures of one test are equal even when a second passes between them.
+const COURSE_START = Math.floor(Date.now() / 1_000) + 30 * 24 * HOUR;
 
 type Course = PublicHome['courses'][number];
 type Instructor = PublicHome['instructors'][number];
 
 export function publicHomeCourse(id: string, overrides: Partial<Course> = {}): Course {
-  const start = Math.floor(Date.now() / 1_000) + 30 * 24 * HOUR;
-  const startAt = { seconds: start, nanoseconds: 0 };
+  const startAt = { seconds: COURSE_START, nanoseconds: 0 };
   return {
     courseId: id,
     courseRevision: 1,
@@ -20,10 +21,10 @@ export function publicHomeCourse(id: string, overrides: Partial<Course> = {}): C
     totalSeats: 8,
     availableSeats: 4,
     startAt,
-    finalCourseDayEndsAt: { seconds: start + 26 * HOUR, nanoseconds: 0 },
+    finalCourseDayEndsAt: { seconds: COURSE_START + 26 * HOUR, nanoseconds: 0 },
     courseDayCount: 2,
     firstDay: {
-      interval: { startsAt: startAt, endsAt: { seconds: start + 2 * HOUR, nanoseconds: 0 } },
+      interval: { startsAt: startAt, endsAt: { seconds: COURSE_START + 2 * HOUR, nanoseconds: 0 } },
       timeZone: 'Asia/Almaty',
     },
     lastDayTimeZone: 'Asia/Almaty',

@@ -14,6 +14,16 @@ const NOW = 1_800_000_000_000;
 describe('public home cache', () => {
   beforeEach(() => localStorage.clear());
 
+  it('compares equal fixtures even when a second passes between them', () => {
+    const before = publicHome();
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1_000);
+    try {
+      expect(publicHome()).toEqual(before);
+    } finally {
+      later.mockRestore();
+    }
+  });
+
   it('returns the last validated snapshot within 24 hours', () => {
     writePublicHomeCache(PROJECT, publicHome(), NOW);
     expect(readPublicHomeCache(PROJECT, NOW + PUBLIC_HOME_CACHE_TTL_MS - 1)).toEqual(publicHome());

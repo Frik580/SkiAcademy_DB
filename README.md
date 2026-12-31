@@ -61,7 +61,7 @@
 
 - Node.js **22** (как в CI; см. `.nvmrc` / `.node-version`)
 - npm
-- Проект Firebase
+- Java **21** для эмуляторов Firebase
 
 С nvm-windows или fnm после клонирования:
 
@@ -74,13 +74,15 @@ Firebase Functions (`functions/`) деплоятся с runtime **Node 22** — 
 ### Установка
 
 ```bash
-git clone https://github.com/your-username/SkiAcademy_DB.git
+gh repo clone Frik580/SkiAcademy_DB
 cd SkiAcademy_DB
-npm install
-cp .env.example .env
-# заполните .env значениями из Firebase Console
-npm run dev
+npm ci --ignore-scripts
+npm ci --prefix functions --ignore-scripts
+npm run build:functions
+npm run doctor
 ```
+
+`npm run doctor` покажет, чего не хватает. Для `npm run dev` нужен файл `.env.staging`; общий `.env` не создавать. Полная инструкция для macOS и Windows: [настройка на новом компьютере](docs/operations/development-setup.md).
 
 Приложение: **http://localhost:3000**
 
@@ -92,6 +94,7 @@ npm run dev
 
 | Команда                 | Описание                                        |
 | ----------------------- | ----------------------------------------------- |
+| `npm run doctor`        | Проверка, что компьютер готов к работе          |
 | `npm run dev`           | Dev-сервер (порт 3000)                          |
 | `npm run dev:lan`       | Dev-сервер в локальной сети (порт 3000)         |
 | `npm run build`         | Type-check + production build                   |
@@ -122,11 +125,7 @@ npm run dev
 
 GitHub Actions (`.github/workflows/ci.yml`) на каждый push/PR в `main`:
 
-1. `npm run lint`
-2. `npm run i18n:check`
-3. `npm run test:unit`
-4. `npm run test:coverage`
-5. `npm run build`
+lint и i18n, unit-тесты клиента и Functions, наборы на эмуляторах, Firestore Rules, production-сборка и E2E. Состав: [docs/test-manifest.md](docs/test-manifest.md).
 
 ---
 

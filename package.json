@@ -7,6 +7,7 @@
     "node": ">=22"
   },
   "scripts": {
+    "doctor": "node scripts/doctor.mjs",
     "dev": "vite --mode staging",
     "dev:lan": "vite --mode staging --host",
     "build": "tsc && vite build",

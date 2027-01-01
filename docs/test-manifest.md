@@ -135,6 +135,15 @@ Rules that follow from failures seen here:
   or a participant switch the tiles are in the DOM with their text, but hidden for up to
   `CABINET_LOADING_LIMIT_MS`. Text assertions pass on them, and focus is silently ignored:
   9 of 12 measured attempts in the Skill Rings scenario.
+- The limit of `waitForCabinetTiles()` and `waitForCabinetReady()` starts when the cabinet has
+  mounted, not at the navigation: on Windows, Chromium can freeze for 10 s on local files.
+- Visible tiles do not prove that the cabinet loaded: after `CABINET_LOADING_LIMIT_MS` the app shows
+  them even if the server is silent. A test about loading uses `expectCabinetLoaded()`, which
+  also requires successful answers to the main reads.
+- The Functions emulator runs a separate process for every function and every parallel call.
+  `warmCabinetFunctions()` starts those of the cabinet in the global setup, otherwise the first
+  cabinet of a run waits for a dozen cold starts. A new read on the cabinet home belongs in
+  `CABINET_FUNCTIONS`.
 - To wait until requests are finished, use `trackFirebaseRequests()`. It leaves out
   `chatMessagesStream`, which stays open while a chat is on the page.
 - A success message from an earlier action must be gone before the action is repeated.

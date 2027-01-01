@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { waitForFunctionsEmulatorReady } from '../../e2e/functions-readiness';
+import {
+  CABINET_FUNCTIONS,
+  waitForFunctionsEmulatorReady,
+  warmCabinetFunctions,
+} from '../../e2e/functions-readiness';
 import { functionsCallableUrl } from '../../e2e/emulator-config';
 
 const readinessEndpoints = [
@@ -169,5 +173,39 @@ describe('Functions readiness diagnostics', () => {
     }
     expect(Date.now() - started).toBeGreaterThanOrEqual(3_000);
     expect(Date.now() - started).toBeLessThan(4_500);
+  });
+});
+
+describe('cabinet warm-up', () => {
+  const nameOf = (url: unknown) => String(url).split('/').at(-1)!;
+
+  it('starts as many workers of each cabinet function as the cabinet uses at once', async () => {
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => healthyProbeResponse(init));
+    vi.stubGlobal('fetch', fetch);
+    await warmCabinetFunctions();
+    const calls: Record<string, number> = {};
+    for (const [url, init] of fetch.mock.calls) {
+      calls[nameOf(url)] = (calls[nameOf(url)] ?? 0) + 1;
+      // The SDK rejects this body before admission and domain code, so nothing is written.
+      expect(init).toMatchObject({ method: 'POST', body: '{}' });
+    }
+    expect(calls).toEqual(CABINET_FUNCTIONS);
+  });
+
+  it('names the function that never starts', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init: RequestInit) =>
+        nameOf(url) === 'queryLessonBookingReadModels'
+          ? new Response('Unavailable', { status: 503 })
+          : healthyProbeResponse(init)
+      )
+    );
+    const outcome = warmCabinetFunctions().catch((error) => error);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(String(await outcome)).toContain(
+      'Cabinet function "queryLessonBookingReadModels" did not start within 60000ms'
+    );
   });
 });

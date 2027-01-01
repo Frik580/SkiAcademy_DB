@@ -9,6 +9,7 @@ import {
   waitForNewBlockingBookingForPayer,
   signInAccount,
 } from './fixtures';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import { getBlockingBookingIdsForPayer } from './firestore-admin';
 import { E2E_PROJECT_ID, functionsCallableUrl } from './emulator-config';
 
@@ -560,6 +561,7 @@ test('authenticated lesson chat uploads, sends and reloads a private image and p
     expect(viewer.url()).toBe('about:blank');
     await viewer.close();
     await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+    await waitForCabinetTiles(page);
     const homeworkHistory = page.getByRole('region', { name: 'Homework', exact: true });
     await expect(homeworkHistory.getByText(/Archived homework/).first()).toBeVisible();
     const mislabeledVideo = homeworkHistory.getByRole('button', {

@@ -2,7 +2,7 @@
 
 **Дата** 31.12.2026. **База** `6886f2b569acadafaea931a7cba207c8eacf36b2`. **Ветка** `fix/ca-sec-08d-cross-spawn`.
 
-**READY_TO_COMMIT, WINDOWS_VERIFICATION_PENDING.** Изменение закрывает находку P2 по `cross-spawn` из [CA-SEC-08A](CA-SEC-08A-SECURITY_ASSESSMENT.md), последний critical в `npm audit`. В Production ничего не выпускалось.
+**WINDOWS_VERIFIED, в Production с 01.01.2027** ([выпуск](../operations/ca-sec-08-production-release.md)). Изменение закрывает находку P2 по `cross-spawn` из [CA-SEC-08A](CA-SEC-08A-SECURITY_ASSESSMENT.md), последний critical в `npm audit`.
 
 ## Находка
 
@@ -71,6 +71,15 @@ macOS arm64, Node.js 22.24.0, npm 10.9.9.
 
 ## Приёмка на Windows
 
+Владелец проекта выполнил её 01.01.2027 на чистой копии `main`, `6e4fd27a`, и сообщил, что все проверки прошли. Статус: **WINDOWS_VERIFIED**. Журналы Windows в репозиторий не переданы.
+
+- `cross-spawn` 7.1.2, файлов с CRLF нет, план Production — `NO_CHANGES`.
+- Doctor — 14 PASS и 1 WARN: на этом компьютере нет локальной конфигурации Production.
+- ESLint без ошибок. Quick, Rules, Integration и тесты finish — PASS.
+- E2E smoke сначала дал 20 из 23. Причина была в тестовой среде, а не в `cross-spawn`: эмулятор Functions не успевал запустить обработчики кабинета. После CA-TEST-03 auth-smoke и все 23 smoke прошли.
+
+Полный E2E и выпуск с Windows не проверялись. Порядок проверки:
+
 Главный путь — запуск `node_modules\.bin\firebase-functions.cmd`, через который Firebase CLI читает список функций. Checkout лучше взять в каталоге с пробелом в пути.
 
 ```powershell
@@ -100,5 +109,4 @@ npm run test:e2e:smoke
 
 ## Остаточный риск
 
-- На Windows обновление не запускалось.
-- До выпуска Functions версия 7.0.6 остаётся в развёрнутых образах, но не загружается.
+- Полный E2E и выпуск с Windows не проверялись.

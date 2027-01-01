@@ -33,7 +33,8 @@ test('wallet history survives reload and participant changes in RU/EN, mobile/de
   ) as typeof import('firebase-admin/auth');
   // Other specs leave real monetary events on the shared student. Keep this
   // history below the UI page size without deleting or reordering those events.
-  const suffix = randomUUID();
+  // Dashed UUIDs can look like a phone number to the canonical identity validation.
+  const suffix = randomUUID().replaceAll('-', '');
   const studentEmail = `wallet-${suffix}@e2e.test`;
   const student = await getAuth().createUser({
     email: studentEmail,

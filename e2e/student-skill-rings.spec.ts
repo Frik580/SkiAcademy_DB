@@ -6,6 +6,7 @@ import {
   buildRadarDimensions,
   getChartDimensions,
 } from '../src/features/student-cabinet/components/student/studentSkillRadarData';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import { loadRuntimeConfig, signInStudent, watchBrowserFailures } from './fixtures';
 
 const requireRoot = createRequire(`${process.cwd()}/package.json`);
@@ -88,6 +89,7 @@ test('Skill Rings preserves participant scores, selection, Development and four 
         }
       } else for (const button of await legend.all()) await expect(button).toContainText('0%');
     }
+    await waitForCabinetTiles(page);
     const legend = tile.locator('.student-radar-skill');
     await legend.nth(0).focus();
     await page.keyboard.press('Enter');

@@ -358,7 +358,8 @@ for (const kind of ['lesson', 'course'] as const) {
     expect(process.env.GCLOUD_PROJECT).toBe('demo-ski-school-e2e');
     const db = ensureFirestore();
     const runtime = loadRuntimeConfig();
-    const suffix = randomUUID();
+    // Dashed UUIDs can look like a phone number to the canonical identity validation.
+    const suffix = randomUUID().replaceAll('-', '');
     const configRef = db.doc(KASPI_CONFIGURATION_PATH);
     const previous = await configRef.get();
     const adminContext = await browser.newContext({ locale: 'en-US', timezoneId: 'UTC' });
@@ -693,7 +694,8 @@ for (const kind of ['lesson', 'course'] as const) {
     expect(process.env.GCLOUD_PROJECT).toBe('demo-ski-school-e2e');
     const db = ensureFirestore();
     const runtime = loadRuntimeConfig();
-    const suffix = randomUUID();
+    // Dashed UUIDs can look like a phone number to the canonical identity validation.
+    const suffix = randomUUID().replaceAll('-', '');
     const configRef = db.doc(KASPI_CONFIGURATION_PATH);
     const previous = await configRef.get();
     const adminContext = await browser.newContext({ locale: 'en-US' });

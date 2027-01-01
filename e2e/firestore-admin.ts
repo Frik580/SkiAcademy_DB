@@ -70,9 +70,17 @@ export async function seedE2ECourse(input: {
   discipline?: 'ski' | 'snowboard';
 }): Promise<void> {
   const firestore = ensureFirestore();
-  const startsAt = new Date();
-  startsAt.setUTCDate(startsAt.getUTCDate() + input.dayOffset);
-  startsAt.setUTCHours(input.startHourUtc ?? 9, 0, 0, 0);
+  // Count days from the local date, as the browser and the booking helpers do. Counted from the
+  // UTC date, "tomorrow" is still today during the first hours of a day east of Greenwich.
+  const today = new Date();
+  const startsAt = new Date(
+    Date.UTC(
+      today.getFullYear(),
+      today.getMonth(),
+      today.getDate() + input.dayOffset,
+      input.startHourUtc ?? 9
+    )
+  );
   const endsAt = new Date(startsAt.getTime() + 2 * 60 * 60 * 1000);
   const decidedAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
   const metadata = {

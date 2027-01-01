@@ -130,6 +130,24 @@ Rules that follow from failures seen here:
   clear that meets a closing listener makes the Firestore emulator answer 500 `UNKNOWN`
   (`Stream is already completed` in `firestore-debug.log`). `studentCoachMessages.test.ts`
   has this barrier.
+- Before focus, a key, a click or a visibility check on a cabinet tile, call
+  `waitForCabinetTiles()`. After a load
+  or a participant switch the tiles are in the DOM with their text, but hidden for up to
+  `CABINET_LOADING_LIMIT_MS`. Text assertions pass on them, and focus is silently ignored:
+  9 of 12 measured attempts in the Skill Rings scenario.
+- To wait until requests are finished, use `trackFirebaseRequests()`. It leaves out
+  `chatMessagesStream`, which stays open while a chat is on the page.
+- A success message from an earlier action must be gone before the action is repeated.
+  A toast stays for 6 s.
+- Canonical IDs in fixtures use a UUID without dashes after `_`, as the app does. With dashes
+  6.5 % of them look like a phone number to the canonical identity validation, and the read
+  model answers 500 `INTERNAL`.
+- `dayOffset` in E2E fixtures counts from the local date everywhere. Course fixtures used the
+  UTC date: from 00:00 to 05:00 in Almaty a course of "tomorrow" took the coach's time today.
+- A color or another animated value is read after its transition, never right after the hover
+  or the theme change.
+- An isolated fixture page sets the server settings its component waits for. `level-modals`
+  marks the skill settings as confirmed; without that the ratings are not rendered.
 
 Known and open: the Firestore emulator resolves two transactions on one document by a lock
 timeout. Functions run in separate emulator processes, so parallel requests of one account

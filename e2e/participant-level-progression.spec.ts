@@ -62,7 +62,8 @@ test('authenticated mastery progression and admin qualification preserve factual
   const coach = await login(runtime.instructorEmail, runtime.instructorPassword);
   const admin = await login(runtime.adminEmail, runtime.adminPassword);
   const student = await login(runtime.studentEmail, runtime.studentPassword);
-  const attemptId = randomUUID();
+  // Dashed UUIDs can look like a phone number to the canonical identity validation.
+  const attemptId = randomUUID().replaceAll('-', '');
   const participantId = ParticipantIdSchema.parse(`participant_levels_e2e_${attemptId}`);
   const managementId = ParticipantManagementIdSchema.parse(`management_levels_e2e_${attemptId}`);
   const at = timestampFromDate(new Date());

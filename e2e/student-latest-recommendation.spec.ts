@@ -1,6 +1,7 @@
 import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
 import { createRequire } from 'node:module';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import { loadRuntimeConfig, signInStudent, watchBrowserFailures } from './fixtures';
 import { FIRESTORE_EMULATOR_HOST } from './emulator-config';
 import { waitForFunctionsEmulatorReady } from './global-setup';
@@ -227,6 +228,7 @@ test('Coach recommendations paginate within a lesson and preserve participant sc
       const selectB = selector.locator(`[data-participant-id="${ids[1]}"]`);
       await expect(selectB).toBeVisible({ timeout: 60_000 });
       await selectB.click({ timeout: 15_000 });
+      await waitForCabinetTiles(page);
     });
     await expect(tile).toContainText('Completed balance practice for B');
     await expect(tile.getByText('Completed', { exact: true })).toHaveCount(2);
@@ -257,6 +259,7 @@ test('Coach recommendations paginate within a lesson and preserve participant sc
     await page.goto('/cabinet/history', { waitUntil: 'domcontentloaded' });
     await historyLoaded;
     await page.getByRole('button', { name: 'Home', exact: true }).last().click();
+    await waitForCabinetTiles(page);
     const weather = page.locator('[data-dashboard-tile="weather"] section');
     // Weather is conditional on a session today; these isolated lessons are historical.
     await expect(weather).toHaveCount(0);
@@ -267,6 +270,7 @@ test('Coach recommendations paginate within a lesson and preserve participant sc
       [0, ids[0]],
     ] as const) {
       await selector.locator(`[data-participant-id="${id}"]`).click();
+      await waitForCabinetTiles(page);
       await expect(tile).toContainText(i ? 'Completed balance practice for B' : quoteA);
       await expect(tile).not.toContainText(i ? quoteA : 'Completed balance practice for B');
       await expect(tile.locator('[data-participant-scope]')).toHaveAttribute(
@@ -380,6 +384,7 @@ test('Coach recommendations paginate within a lesson and preserve participant sc
       )
       .delete();
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForCabinetTiles(page);
     await expect(tile).toContainText('Пока нет рекомендаций от тренеров');
     await expect(tile.getByRole('button', { name: 'Подробнее', exact: true })).toHaveCount(0);
     await expect(tile).not.toContainText(quoteA);

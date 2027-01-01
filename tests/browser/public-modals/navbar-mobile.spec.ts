@@ -113,12 +113,15 @@ test('icon highlights are centered and the dropdown keeps the header language pi
     expect(Math.abs(haloBox.x + 16 - (buttonBox.x + 22))).toBeLessThan(1);
     expect(Math.abs(haloBox.y + 16 - (buttonBox.y + 22))).toBeLessThan(1);
     await button.hover();
-    expect(
-      await button
-        .locator('span')
-        .first()
-        .evaluate((el) => getComputedStyle(el).backgroundColor)
-    ).not.toBe('rgba(0, 0, 0, 0)');
+    // The highlight fades in, so it is still fully transparent right after the pointer arrives.
+    await expect
+      .poll(() =>
+        button
+          .locator('span')
+          .first()
+          .evaluate((el) => getComputedStyle(el).backgroundColor)
+      )
+      .not.toMatch(/, 0\)$/);
     expect(await button.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
       'rgba(0, 0, 0, 0)'
     );

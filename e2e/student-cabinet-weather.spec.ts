@@ -1,6 +1,7 @@
 import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
 import { createRequire } from 'node:module';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import {
   loadRuntimeConfig,
   signInStudent,
@@ -183,6 +184,7 @@ test('Student Cabinet weather shares data and unit preference across participant
     await page.clock.setFixedTime(mockNow);
     await signInStudent(page, runtime);
     await expect(page).toHaveURL(/\/cabinet$/);
+    await waitForCabinetTiles(page);
     await expect
       .poll(() => lessonReadModel, { timeout: 30_000, message: 'Seeded lesson in account_hot' })
       .toMatchObject({
@@ -226,6 +228,7 @@ test('Student Cabinet weather shares data and unit preference across participant
       'true'
     );
     await selectParticipant(runtime.studentChildParticipantId).click();
+    await waitForCabinetTiles(page);
     await expect(selectParticipant(runtime.studentChildParticipantId)).toHaveAttribute(
       'aria-pressed',
       'true'
@@ -234,6 +237,7 @@ test('Student Cabinet weather shares data and unit preference across participant
     await expect(resortName).toHaveText('E2E Alpine Resort');
     await expect(tile).toContainText('82 cm');
     await selectParticipant(runtime.studentParticipantId).click();
+    await waitForCabinetTiles(page);
     await expect(selectParticipant(runtime.studentParticipantId)).toHaveAttribute(
       'aria-pressed',
       'true'
@@ -296,6 +300,7 @@ test('Student Cabinet weather shares data and unit preference across participant
       'fahrenheit'
     );
     await page.reload({ waitUntil: 'domcontentloaded' });
+    await waitForCabinetTiles(page);
     await expect(tile).toBeVisible();
     await tile.scrollIntoViewIfNeeded();
     await expect(tile.getByTestId('weather-temperature')).toHaveText('25°F');
@@ -307,6 +312,7 @@ test('Student Cabinet weather shares data and unit preference across participant
     lessonReadModel = undefined;
     await signInStudentB(page, runtime);
     await expect(page).toHaveURL(/\/cabinet$/);
+    await waitForCabinetTiles(page);
     await expect
       .poll(() => lessonReadModel, { timeout: 30_000, message: 'Second account data loaded' })
       .toMatchObject({ result: { scope: 'account_hot' } });

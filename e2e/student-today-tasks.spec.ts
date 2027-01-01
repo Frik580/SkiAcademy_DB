@@ -1,5 +1,6 @@
 import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import { loadRuntimeConfig, signInStudent, watchBrowserFailures } from './fixtures';
 
 function emulatorDb() {
@@ -50,6 +51,7 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
       response.request().method() === 'POST'
   );
   await signInStudent(page, r);
+  await waitForCabinetTiles(page);
   expect((await participantRead).ok()).toBe(true);
   // Sign-in routes to Cabinet; wait for participant hydration before using scoped tasks.
   const header = page
@@ -93,11 +95,13 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
     )
     .toContain('Bring water');
   await page.reload();
+  await waitForCabinetTiles(page);
   await expect(first).toBeChecked();
   await expect(tile.getByRole('checkbox', { name: 'Bring water' })).toBeVisible();
   await expect(header).toBeVisible();
   await input.fill('Alice draft');
   await header.locator(`[data-participant-id="${b}"]`).click();
+  await waitForCabinetTiles(page);
   await expect(tile.getByRole('checkbox', { name: 'Bob reminder' })).toBeVisible();
   await expect(first).toHaveCount(0);
   await expect(input).toHaveValue('');
@@ -108,6 +112,7 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
     )
     .toEqual(['custom:b']);
   await header.locator(`[data-participant-id="${a}"]`).click();
+  await waitForCabinetTiles(page);
   await expect(first).toBeChecked();
   await expect(tile.getByRole('checkbox', { name: 'Bob reminder' })).toHaveCount(0);
   expect((await db.doc(`participant_progress/${a}`).get()).data()).toEqual(progressBefore.data());
@@ -135,6 +140,7 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
     )
     .toBe(1);
   await page.goto('/cabinet');
+  await waitForCabinetTiles(page);
   await expect(pinned).toHaveCount(1);
   await pinned.getByRole('button', { name: 'Remove task' }).click();
   await expect
@@ -175,6 +181,7 @@ test('Today Tasks preserves participant persistence, pinning, keyboard and four 
     .poll(async () => (await profile.get()).data()?.participantTodayChecklists[a].customTodayTasks)
     .toEqual([]);
   await page.reload();
+  await waitForCabinetTiles(page);
   await expect(tile).toContainText('No tasks for today yet.');
   await expect(input).toBeVisible();
   expect((await profile.get()).data()?.participantTodayChecklists[b].completedTodayTaskIds).toEqual(

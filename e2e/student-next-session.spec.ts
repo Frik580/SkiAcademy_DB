@@ -2,6 +2,7 @@ import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { writeFileSync } from 'node:fs';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import {
   loadRuntimeConfig,
   signInStudent,
@@ -142,6 +143,7 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
     const endsAt = canonicalTimestampToEpochMs(day.interval.endsAt);
     await page.clock.install({ time: new Date(startsAt - 3_600_000) });
     await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+    await waitForCabinetTiles(page);
     const tile = page.locator('[data-dashboard-tile="nextSession"]');
     const course = tile.locator(
       `article[data-session-id="course_day:${courseId}:${courseId}_day_1"]`
@@ -245,6 +247,7 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
     const header = page.getByTestId('navbar-participant-switcher').filter({ visible: true });
     for (const id of [r.studentChildParticipantId, r.studentParticipantId]) {
       await header.locator(`[data-participant-id="${id}"]`).click();
+      await waitForCabinetTiles(page);
       await expect(header.locator(`[data-participant-id="${id}"]`)).toHaveAttribute(
         'aria-pressed',
         'true'
@@ -362,6 +365,7 @@ test('Next Session keeps account courses and family lesson actions, calendar, li
       page.getByRole('heading', { name: 'Your Slopes Calendar', exact: true })
     ).toBeVisible();
     await page.goto('/cabinet', { waitUntil: 'domcontentloaded' });
+    await waitForCabinetTiles(page);
     await expect(course).toBeVisible();
     await info.attach('pending-read-observations', {
       body: JSON.stringify([...pendingReads].map((request) => request.url())),

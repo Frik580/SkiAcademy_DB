@@ -4,7 +4,13 @@ import { test, expect } from '@playwright/test';
 import { ensureFirestore } from './firestore-admin';
 import { getSkillItemTitle } from '../src/domain/achievements/skillData';
 import { E2E_PROJECT_ID, FIRESTORE_EMULATOR_HOST } from './emulator-config';
-import { loadRuntimeConfig, signInAccount, signInStudent, watchBrowserFailures } from './fixtures';
+import { waitForCabinetTiles } from './cabinet-readiness';
+import {
+  loadRuntimeConfig,
+  signInAccount,
+  signInStudent,
+  watchBrowserFailures,
+} from './fixtures';
 
 const requireFunctions = createRequire(new URL('../functions/package.json', import.meta.url));
 const {
@@ -13,8 +19,7 @@ const {
   ParticipantManagementActiveOwnerGuardSchema,
   PaymentSchema,
   timestampFromDate,
-} =
-  requireFunctions('@ski-academy/shared-domain') as typeof import('@ski-academy/shared-domain');
+} = requireFunctions('@ski-academy/shared-domain') as typeof import('@ski-academy/shared-domain');
 
 // Real UI, Auth, callable Functions and Firestore; only fixture setup/assertions use Admin SDK.
 test('maximum skill rating removes only its participant Today task live and preserves history after correction', async ({
@@ -27,7 +32,8 @@ test('maximum skill rating removes only its participant Today task live and pres
   const runtime = loadRuntimeConfig();
   expect(runtime.projectId).toBe(E2E_PROJECT_ID);
   const db = ensureFirestore();
-  const suffix = randomUUID();
+  // Dashed UUIDs can look like a phone number to the canonical identity validation.
+  const suffix = randomUUID().replaceAll('-', '');
   const participantId = `participant_today_${suffix}`;
   const managementId = `management_today_${suffix}`;
   const bookingId = `booking_today_${suffix}`;
@@ -86,6 +92,7 @@ test('maximum skill rating removes only its participant Today task live and pres
     await expect(button).toBeVisible();
     await button.click();
     await expect(button).toHaveAttribute('aria-pressed', 'true');
+    if (new URL(page.url()).pathname === '/cabinet') await waitForCabinetTiles(page);
   };
   const tile = page.locator('[data-dashboard-tile="todayTasks"]');
   const developmentRow = () =>
@@ -100,6 +107,9 @@ test('maximum skill rating removes only its participant Today task live and pres
     await expect(coach.locator('.ui-modal')).toBeVisible();
   };
   const assess = async (score: number) => {
+    const savedToast = coach.getByText('Ratings Saved', { exact: true });
+    // A toast stays for 6 s: the one from the previous save must not stand in for this one.
+    await expect(savedToast).toHaveCount(0);
     await openEvaluation();
     const modal = coach.locator('.ui-modal');
     await modal
@@ -119,7 +129,7 @@ test('maximum skill rating removes only its participant Today task live and pres
     expect(response.ok()).toBe(true);
     expect((await response.json()).result.status).toBe('success');
     await expect(modal).toHaveCount(0);
-    await expect(coach.getByText('Ratings Saved', { exact: true })).toBeVisible();
+    await expect(savedToast).toBeVisible();
   };
   try {
     const source = (

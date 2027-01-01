@@ -45,6 +45,11 @@ test('instructor sees an assigned course in the protected workspace', async ({
   await assignments.json();
   await expect(page).toHaveURL(/\/instructor$/);
   await expect(page.getByRole('heading', { name: config.workspaceInstructorName })).toBeVisible();
-  await expect(page.getByRole('button', { name: new RegExp(courseTitle) })).toBeVisible();
+  // The course day below the list is a button with the same title, but only the course card has a heading.
+  await expect(
+    page
+      .getByRole('button')
+      .filter({ has: page.getByRole('heading', { name: courseTitle, exact: true }) })
+  ).toBeVisible();
   assertNoBrowserFailures();
 });

@@ -178,7 +178,9 @@ export async function signInAccount(
 ): Promise<void> {
   await page.goto('/', { waitUntil: 'domcontentloaded' });
   await page.getByRole('button', { name: 'Sign In', exact: true }).first().click();
-  const authModal = page.getByRole('dialog').filter({ has: page.getByPlaceholder('Email Address') });
+  const authModal = page
+    .getByRole('dialog')
+    .filter({ has: page.getByPlaceholder('Email Address') });
   await expect(authModal).toBeVisible();
   await authModal.getByPlaceholder('Email Address').fill(credentials.email);
   await authModal.getByPlaceholder('Password').fill(credentials.password);
@@ -202,6 +204,29 @@ export async function signInStudent(
     password: config.studentPassword,
     expectedPath: '/cabinet',
   });
+}
+
+/**
+ * Unfinished requests to the Functions and Auth emulators, by name. The chat stream is left out:
+ * it stays open for as long as a chat is on the page, so waiting for it to finish never ends.
+ */
+export function trackFirebaseRequests(page: Page): {
+  pending: () => string[];
+  count: () => number;
+} {
+  const pending = new Map<Request, string>();
+  let count = 0;
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    const name = url.pathname.split('/').at(-1)!;
+    if (url.hostname !== '127.0.0.1' || !['5001', '9299'].includes(url.port)) return;
+    if (name === 'chatMessagesStream') return;
+    pending.set(request, name);
+    count += 1;
+  });
+  page.on('requestfinished', (request) => pending.delete(request));
+  page.on('requestfailed', (request) => pending.delete(request));
+  return { pending: () => [...pending.values()], count: () => count };
 }
 
 export async function signInStudentB(page: Page, config = loadRuntimeConfig()): Promise<void> {

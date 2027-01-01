@@ -2,7 +2,12 @@ import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
 import { createRequire } from 'node:module';
 import { DEFAULT_SKILL_CONFIG } from '../src/domain/achievements';
-import { loadRuntimeConfig, signInStudent, watchBrowserFailures } from './fixtures';
+import {
+  loadRuntimeConfig,
+  signInStudent,
+  trackFirebaseRequests,
+  watchBrowserFailures,
+} from './fixtures';
 
 const requireFunctions = createRequire(`${process.cwd()}/functions/package.json`);
 const requireRoot = createRequire(`${process.cwd()}/package.json`);
@@ -80,27 +85,22 @@ test('Today achievements isolates canonical participant fixtures and renders fou
       );
     }
     const healthy = watchBrowserFailures(page);
-    const pending = new Set<import('@playwright/test').Request>();
-    let requestCount = 0;
-    page.on('request', (request) => {
-      if (/^http:\/\/127\.0\.0\.1:(5001|9299)\//.test(request.url())) {
-        pending.add(request);
-        requestCount += 1;
-      }
-    });
-    page.on('requestfinished', (request) => pending.delete(request));
-    page.on('requestfailed', (request) => pending.delete(request));
+    const requests = trackFirebaseRequests(page);
     const waitForFirebaseIdle = async () => {
       // The tile can render before catalogue/auth hydration finishes. Fast-forwarding
       // also fires Firebase's 70s callable deadline, while network time stays real.
       // Wait for bodies and chained requests, using the test runner's real clock.
+      // The emulator can hold one request for 20 s while calls compete for the limiter's document.
       await expect
-        .poll(async () => {
-          const count = requestCount;
-          await new Promise((resolve) => setTimeout(resolve, 1000));
-          return pending.size === 0 && requestCount === count;
-        })
-        .toBe(true);
+        .poll(
+          async () => {
+            const count = requests.count();
+            await new Promise((resolve) => setTimeout(resolve, 1000));
+            return { pending: requests.pending(), started: requests.count() - count };
+          },
+          { timeout: 60_000 }
+        )
+        .toEqual({ pending: [], started: 0 });
     };
     const reloadTodayData = async () => {
       const progressResponse = page.waitForResponse(

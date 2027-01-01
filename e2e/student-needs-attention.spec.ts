@@ -1,6 +1,7 @@
 import { ensureFirestore } from './firestore-admin';
 import { test, expect } from '@playwright/test';
 import { createRequire } from 'node:module';
+import { waitForCabinetTiles } from './cabinet-readiness';
 import { loadRuntimeConfig, signInStudent, watchBrowserFailures } from './fixtures';
 
 const requireRoot = createRequire(`${process.cwd()}/package.json`);
@@ -190,6 +191,7 @@ test('Needs Attention preserves mixed scope, navigation, dismissal and responsiv
       [0, ids[0]],
     ] as const) {
       await selector.locator(`[data-participant-id="${id}"]`).click();
+      await waitForCabinetTiles(page);
       await expect(tile.getByRole('listitem')).toHaveCount(2);
       for (const lesson of lessons) {
         await expect(
@@ -276,9 +278,11 @@ test('Needs Attention preserves mixed scope, navigation, dismissal and responsiv
     }
     await page.setViewportSize({ width: 1440, height: 1000 });
     await selector.locator(`[data-participant-id="${ids[0]}"]`).click();
+    await waitForCabinetTiles(page);
     await row(lessons[1]).getByRole('button', { name: 'Скрыть', exact: true }).click();
     await expect(row(lessons[1])).toHaveCount(0);
     await selector.locator(`[data-participant-id="${ids[1]}"]`).click();
+    await waitForCabinetTiles(page);
     await expect(
       rowForCoach(coachNames[1]).getByRole('button', { name: 'Открыть рекомендации' })
     ).toBeVisible();
@@ -288,12 +292,14 @@ test('Needs Attention preserves mixed scope, navigation, dismissal and responsiv
     await rowForCoach(coachNames[0]).getByRole('button', { name: 'Скрыть', exact: true }).click();
     await expect(rowForCoach(coachNames[0])).toHaveCount(0);
     await selector.locator(`[data-participant-id="${ids[0]}"]`).click();
+    await waitForCabinetTiles(page);
     await expect(tile.getByRole('button', { name: 'Оставить отзыв' })).toHaveCount(0);
     await expect(
       rowForCoach(coachNames[0]).getByRole('button', { name: 'Открыть рекомендации' })
     ).toBeVisible();
     await expect(rowForCoach(coachNames[1])).toHaveCount(0);
     await page.reload();
+    await waitForCabinetTiles(page);
     await expect(tile.getByRole('button', { name: 'Оставить отзыв' })).toHaveCount(0);
     // Factual completion fixture removes A's pending state; existing projection determines visibility.
     const aFeedback = db.doc(
@@ -301,8 +307,10 @@ test('Needs Attention preserves mixed scope, navigation, dismissal and responsiv
     );
     await aFeedback.update({ completedItemIds: ['attention_item'], revision: 2 });
     await page.reload();
+    await waitForCabinetTiles(page);
     await expect(tile).toHaveCount(0);
     await selector.locator(`[data-participant-id="${ids[1]}"]`).click();
+    await waitForCabinetTiles(page);
     const reloadedFeedbackRow = row(lessons[1]);
     await expect(
       reloadedFeedbackRow.getByRole('button', { name: 'Открыть рекомендации' })

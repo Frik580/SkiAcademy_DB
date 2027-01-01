@@ -8,6 +8,8 @@ import { AdminModal } from '../../../src/features/admin/components/AdminModal';
 import { ParticipantLevelManager } from '../../../src/features/participant-progress/ParticipantLevelManager';
 import { useParticipantProgressStore } from '../../../src/features/participant-progress';
 import { emptyParticipantProgressView } from '../../../src/features/participant-progress';
+import { useSettingsStore } from '../../../src/features/settings/settingsStore';
+import { DEFAULT_SKILL_CONFIG } from '../../../src/domain/achievements';
 import type { InstructorLessonBookingItem } from '../../../src/features/booking-collaboration';
 import type { UserProfile } from '../../../src/types';
 import '../../../src/index.css';
@@ -18,6 +20,8 @@ localStorage.setItem('theme', params.get('theme') === 'dark' ? 'dark' : 'light')
 document.documentElement.classList.toggle('dark', params.get('theme') === 'dark');
 const progress = emptyParticipantProgressView('participant_modal_01');
 useParticipantProgressStore.setState({ byId: { [progress.participantId]: progress } });
+// The ratings appear only after the server has confirmed the skill settings.
+useSettingsStore.getState().receiveSecondarySetting('skillConfig', DEFAULT_SKILL_CONFIG, true);
 const booking = {
   bookingId: 'booking_modal_01',
   revision: 1,

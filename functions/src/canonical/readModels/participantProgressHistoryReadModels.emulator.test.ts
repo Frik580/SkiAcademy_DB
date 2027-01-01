@@ -11,6 +11,7 @@ import {
   instructorRelationshipIdFromPair,
   instructorRelationshipExpiresAt,
   participantBlockIdFromDirection,
+  timestampFromDate,
 } from '@ski-academy/shared-domain';
 import {
   revenueAccount,
@@ -59,6 +60,8 @@ async function observations(count = 25, patch = {}) {
 }
 async function relationship() {
   const id = instructorRelationshipIdFromPair({ participantId, instructorId });
+  // The handler checks access at the real current time, so validity must start from it.
+  const validFrom = timestampFromDate(new Date(Date.now() - 60_000));
   await db.doc(`instructor_relationships/${id}`).set(
     InstructorRelationshipSchema.parse({
       instructorRelationshipId: id,
@@ -70,9 +73,11 @@ async function relationship() {
         participantManagementId: 'history_management',
         grantedByAccountId: 'history_owner',
       },
-      validFrom: revenueAt,
-      expiresAt: instructorRelationshipExpiresAt(revenueAt),
+      validFrom,
+      expiresAt: instructorRelationshipExpiresAt(validFrom),
       ...metadata,
+      createdAt: validFrom,
+      updatedAt: validFrom,
     })
   );
   return id;

@@ -2,9 +2,19 @@ import { expect, test, type Locator } from '@playwright/test';
 
 // Resolve modern CSS colors through the browser, then composite alpha in sRGB.
 async function contrast(locator: Locator, placeholder = false) {
+  // A color read during a theme or hover transition belongs to neither state.
   await expect
     .poll(() =>
       locator.evaluate((element) => {
+        const changing = document
+          .getAnimations()
+          .some(
+            (animation) =>
+              animation instanceof CSSTransition &&
+              animation.playState === 'running' &&
+              (animation.effect as KeyframeEffect).target?.contains(element)
+          );
+        if (changing) return false;
         let node: Element | null = element;
         while (node) {
           if (Number(getComputedStyle(node).opacity) !== 1) return false;

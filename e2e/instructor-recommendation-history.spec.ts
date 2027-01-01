@@ -74,7 +74,9 @@ test('instructor lesson context combines live progress, homework and recommendat
   test.setTimeout(300_000);
   const fixture = loadRuntimeConfig();
   const db = ensureFirestore();
-  const prefix = `rec_history_${info.repeatEachIndex}_${info.retry}_${randomUUID()}`;
+  // Dashed UUIDs can look like a phone number to the canonical identity validation.
+  const id = randomUUID().replaceAll('-', '');
+  const prefix = `rec_history_${info.repeatEachIndex}_${info.retry}_${id}`;
   const participantId = ParticipantIdSchema.parse(`${prefix}_participant`);
   const siblingId = ParticipantIdSchema.parse(`${prefix}_sibling`);
   const instructorId = `${prefix}_author`;

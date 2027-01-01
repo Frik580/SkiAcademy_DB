@@ -41,7 +41,9 @@ test('instructor homework uses authenticated lesson chats and paginates by sourc
   const app = initializeApp({ projectId: E2E_PROJECT_ID }, 'instructor-homework');
   const db = getFirestore(app);
   db.settings({ host: FIRESTORE_EMULATOR_HOST, ssl: false });
-  const suffix = `${testInfo.repeatEachIndex}_${testInfo.retry}_${randomUUID()}`;
+  // Dashed UUIDs can look like a phone number to the canonical identity validation.
+  const id = randomUUID().replaceAll('-', '');
+  const suffix = `${testInfo.repeatEachIndex}_${testInfo.retry}_${id}`;
   const instructorId = `homework_${suffix}_instructor`;
   const instructorEmail = `homework-${suffix}@e2e.test`;
   const instructorPassword = 'homework-fixture-password';

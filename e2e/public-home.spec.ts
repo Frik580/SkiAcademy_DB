@@ -1,4 +1,4 @@
-import { test, type Locator, type Page, type Request } from '@playwright/test';
+import { test, type Locator, type Page } from '@playwright/test';
 import { E2E_LIVE_APP_URL } from './emulator-config';
 import { ensureFirestore, hasCourseEnrollment, seedE2ECourse } from './firestore-admin';
 import {
@@ -7,6 +7,7 @@ import {
   loadRuntimeConfig,
   signInStudent,
   signOutAccount,
+  trackFirebaseRequests,
   watchBrowserFailures,
 } from './fixtures';
 import { waitForFunctionsEmulatorReady } from './global-setup';
@@ -171,12 +172,7 @@ test.describe('guest public home projection', () => {
     const config = loadRuntimeConfig();
     const healthy = watchBrowserFailures(page);
     const calls = countCallables(page);
-    const pending = new Set<Request>();
-    page.on('request', (request) => {
-      if (request.url().includes(':5001/')) pending.add(request);
-    });
-    page.on('requestfinished', (request) => pending.delete(request));
-    page.on('requestfailed', (request) => pending.delete(request));
+    const requests = trackFirebaseRequests(page);
     await page.goto('/', { waitUntil: 'domcontentloaded' });
     await expect(cardOf(page, title)).toBeVisible();
     expect(calls).toEqual(none);
@@ -184,7 +180,7 @@ test.describe('guest public home projection', () => {
     await expect.poll(() => calls.queryCourseCatalogReadModels).toBeGreaterThan(0);
     expect(await hasCourseEnrollment(config.studentParticipantId, courseId)).toBe(false);
     // A dozen cold emulator workers stall Firestore too, which is not the case under test.
-    await expect.poll(() => pending.size, { timeout: 120_000 }).toBe(0);
+    await expect.poll(requests.pending, { timeout: 120_000 }).toEqual([]);
     await signOutAccount(page);
     await page.waitForURL((url) => url.pathname === '/');
     await expect(

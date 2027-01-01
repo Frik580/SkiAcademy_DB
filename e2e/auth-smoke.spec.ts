@@ -1,22 +1,24 @@
 import { test } from '@playwright/test';
-import { expect, signInStudent } from './fixtures';
+import { expectCabinetLoaded } from './cabinet-readiness';
+import { expect, loadRuntimeConfig, signInStudent } from './fixtures';
 
 test('student signs in and sees their cabinet', async ({ page }) => {
-  await signInStudent(page);
+  const { studentParticipantId } = loadRuntimeConfig();
+  await expectCabinetLoaded(page, studentParticipantId, () => signInStudent(page));
 
   const greeting = page.getByText(/^Good (morning|afternoon|evening), E2E 👋$/);
   await expect(greeting).toBeVisible();
   await expect(page.getByRole('button', { name: 'Book Lesson' })).toBeVisible();
 
   const cabinetUrl = '/cabinet/home/?source=smoke#today';
-  await page.goto(cabinetUrl);
+  await expectCabinetLoaded(page, studentParticipantId, () => page.goto(cabinetUrl));
   await expect(greeting).toBeVisible();
   await expect(page).toHaveURL(cabinetUrl);
-  await page.reload();
+  await expectCabinetLoaded(page, studentParticipantId, () => page.reload());
   await expect(greeting).toBeVisible();
   await expect(page).toHaveURL(cabinetUrl);
 
-  await page.goto('/cabinet/unknown-tab/');
+  await expectCabinetLoaded(page, studentParticipantId, () => page.goto('/cabinet/unknown-tab/'));
   await expect(page).toHaveURL('/cabinet');
   await expect(greeting).toBeVisible();
 });

@@ -8,6 +8,25 @@ const FUNCTIONS_READINESS_RETRY_INTERVAL_MS = 250;
 const FUNCTIONS_READINESS_ATTEMPT_TIMEOUT_MS = 3_000;
 const FUNCTIONS_READINESS_STABLE_PROBES = 3;
 const FUNCTIONS_READINESS_STABLE_INTERVAL_MS = 500;
+/** The emulator itself gives up on starting a worker after 30 s. */
+const FUNCTIONS_WARMUP_ATTEMPT_TIMEOUT_MS = 30_000;
+const FUNCTIONS_WARMUP_BATCH = 3;
+
+/** What the client cabinet reads on load, with how many of these reads it sends at once. */
+export const CABINET_FUNCTIONS: Readonly<Record<string, number>> = {
+  queryManagedParticipantPickerReadModels: 1,
+  queryParticipantProgressReadModels: 1,
+  queryParticipantAchievementsReadModels: 1,
+  queryLessonBookingReadModels: 2,
+  queryCourseEnrollmentReadModels: 2,
+  queryParticipantLessonFeedbackReadModels: 2,
+  queryScopedClientDocuments: 2,
+  queryCourseCatalogReadModels: 1,
+  queryBookingInstructorCatalogueReadModels: 1,
+  queryBookingProposalReadModels: 1,
+  queryBookingChangeRequestReadModels: 1,
+  queryInstructorReviewReadModels: 1,
+};
 
 async function probeFunctionsHttp(functionName: string): Promise<boolean> {
   try {
@@ -27,7 +46,10 @@ async function probeFunctionsHttp(functionName: string): Promise<boolean> {
   }
 }
 
-async function probeFunctionsCallable(functionName: string): Promise<boolean> {
+async function probeFunctionsCallable(
+  functionName: string,
+  timeoutMs = FUNCTIONS_READINESS_ATTEMPT_TIMEOUT_MS
+): Promise<boolean> {
   try {
     const response = await fetch(functionsCallableUrl(functionName), {
       method: 'POST',
@@ -36,7 +58,7 @@ async function probeFunctionsCallable(functionName: string): Promise<boolean> {
       // Missing callable envelope is rejected by the SDK before admission or
       // domain handlers. Readiness must not write counters or contend on them.
       body: JSON.stringify({}),
-      signal: AbortSignal.timeout(FUNCTIONS_READINESS_ATTEMPT_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (response.status !== 400) {
       await response.body?.cancel();
@@ -128,4 +150,32 @@ export async function waitForFunctionsEmulatorReady(
     `Functions emulator did not become ready for "${functionName}" at ${functionsCallableUrl(functionName)} within ${timeoutMs}ms. ` +
       'Ensure E2E runs via `npm run test:e2e` so auth, firestore, functions, and storage emulators are started.'
   );
+}
+
+/**
+ * Start the workers of the client cabinet before the first test. The emulator runs a separate
+ * process for every function and for every parallel call of it, and the browser keeps at most six
+ * connections to its port. On a slow machine the first cabinet of a run then waits for a dozen cold
+ * starts one wave after another, which says nothing about the cabinet itself.
+ */
+export async function warmCabinetFunctions(
+  timeoutMs = FUNCTIONS_READINESS_TIMEOUT_MS
+): Promise<void> {
+  const started = Date.now();
+  const warm = async ([name, parallel]: [string, number]) => {
+    const probe = () => probeFunctionsCallable(name, FUNCTIONS_WARMUP_ATTEMPT_TIMEOUT_MS);
+    const functionStarted = Date.now();
+    while (!(await Promise.all(Array.from({ length: parallel }, probe))).every(Boolean)) {
+      if (Date.now() - functionStarted >= timeoutMs) {
+        throw new Error(`Cabinet function "${name}" did not start within ${timeoutMs}ms.`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, FUNCTIONS_READINESS_RETRY_INTERVAL_MS));
+    }
+  };
+  const functions = Object.entries(CABINET_FUNCTIONS);
+  diagnose('cabinet-warmup:start', { functions: functions.length });
+  for (let index = 0; index < functions.length; index += FUNCTIONS_WARMUP_BATCH) {
+    await Promise.all(functions.slice(index, index + FUNCTIONS_WARMUP_BATCH).map(warm));
+  }
+  diagnose('cabinet-warmup:ready', { elapsedMs: Date.now() - started });
 }

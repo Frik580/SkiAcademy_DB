@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { diagnose } from '../scripts/e2eDiagnostics.mjs';
-import { waitForFunctionsEmulatorReady } from './functions-readiness';
+import { waitForFunctionsEmulatorReady, warmCabinetFunctions } from './functions-readiness';
 export { waitForFunctionsEmulatorReady } from './functions-readiness';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -462,5 +462,6 @@ export default async function globalSetup(): Promise<void> {
 
   markSetupTiming('fixturesReadyAt');
   await waitForFunctionsEmulatorReady();
+  await warmCabinetFunctions();
   markSetupTiming('functionsReadyAt');
 }

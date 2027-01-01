@@ -36,6 +36,8 @@ const relationshipId = instructorRelationshipIdFromPair({
   instructorId,
 });
 const decidedAt = timestampFromDate(new Date('2026-01-01T00:00:00.000Z'));
+/** Inside the 12-month relationship validity that starts at `decidedAt`. */
+const withinRelationshipValidity = () => new Date('2026-01-02T09:00:00.000Z');
 const metadata = {
   revision: 1,
   createdAt: decidedAt,
@@ -433,7 +435,7 @@ describe('participant progress read models', () => {
     const result = await queryParticipantProgressReadModels(
       createFixtureFirestore(),
       { scope: 'instructor', participantIds: [selfParticipantId, childParticipantId] },
-      { accountId: instructorAccountId, instructorId }
+      { accountId: instructorAccountId, instructorId, now: withinRelationshipValidity }
     );
     expect(result.items.map((item) => item.participantId)).toEqual([selfParticipantId]);
     expect(result.items[0]?.level).toBe(3);
@@ -444,7 +446,7 @@ describe('participant progress read models', () => {
       queryParticipantProgressReadModels(
         createFixtureFirestore(),
         { scope: 'instructor', participantIds: [childParticipantId] },
-        { accountId: instructorAccountId, instructorId }
+        { accountId: instructorAccountId, instructorId, now: withinRelationshipValidity }
       )
     ).rejects.toBeInstanceOf(ParticipantProgressReadDeniedError);
   });

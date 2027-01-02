@@ -35,6 +35,7 @@ export function createQueryLessonBookingReadModelsHandler(firestore: Firestore) 
       input.scope === 'admin_hot' ||
       input.scope === 'admin_pending_guest' ||
       input.scope === 'admin_history' ||
+      input.scope === 'admin_outcome_totals' ||
       input.scope === 'admin_detail';
     const isAuthenticatedScope =
       input.scope === 'account_hot' ||

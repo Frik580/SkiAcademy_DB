@@ -37,7 +37,11 @@ vi.mock('../../src/features/admin/components/finance/FinancialOverview', () => (
 }));
 
 vi.mock('../../src/features/admin/operations/AdminOperationalMetrics', () => ({
-  AdminOperationalMetrics: () => <div data-testid="operational-metrics" />,
+  AdminOperationalMetrics: (props: { completedBookings: number; noShowBookings: number }) => (
+    <div data-testid="operational-metrics">
+      {props.completedBookings}/{props.noShowBookings}
+    </div>
+  ),
 }));
 
 vi.mock('../../src/features/admin/components/bookings/BookingsLog', () => ({
@@ -51,8 +55,13 @@ import {
 import { AdminOperationalMetricsHost } from '../../src/features/admin/operations/AdminOperationalMetricsHost';
 import { AdminActiveBookingMonitor } from '../../src/features/admin/operations/AdminActiveBookingMonitor';
 
-function emptyLessonResult(scope: 'admin_hot' | 'admin_history') {
-  return { scope, items: [], hasMore: false };
+function lessonResult(scope: string) {
+  return {
+    scope,
+    items: [],
+    hasMore: false,
+    ...(scope === 'admin_outcome_totals' ? { outcomeTotals: { completed: 3001, noShow: 4 } } : {}),
+  };
 }
 
 function emptyEnrollmentResult(
@@ -74,7 +83,7 @@ describe('Admin monitor single owner', () => {
     queryLessonBookingReadModelsMock.mockReset();
     queryAdminCourseEnrollmentReadModelsMock.mockReset();
     queryLessonBookingReadModelsMock.mockImplementation(async (input: { scope: string }) =>
-      emptyLessonResult(input.scope as 'admin_hot' | 'admin_history')
+      lessonResult(input.scope)
     );
     queryAdminCourseEnrollmentReadModelsMock.mockImplementation(async (input: { scope: string }) =>
       emptyEnrollmentResult(
@@ -105,7 +114,7 @@ describe('Admin monitor single owner', () => {
       (call) => (call[0] as { scope: string }).scope
     );
 
-    expect(lessonScopes.sort()).toEqual(['admin_history', 'admin_hot']);
+    expect(lessonScopes.sort()).toEqual(['admin_hot', 'admin_outcome_totals']);
     // The enrollment history is not requested: no Operations screen shows it.
     expect(enrollmentScopes.sort()).toEqual(['admin_course_roster', 'admin_pending_guest']);
     expect(queryLessonBookingReadModelsMock).toHaveBeenCalledTimes(2);
@@ -151,5 +160,63 @@ describe('Admin monitor single owner', () => {
       expect(queryLessonBookingReadModelsMock).toHaveBeenCalledTimes(2);
       expect(queryAdminCourseEnrollmentReadModelsMock).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it('shows the server totals and keeps them when a later refresh fails', async () => {
+    let refreshAll: (() => Promise<void>) | undefined;
+    const { getByTestId } = render(
+      <MemoryRouter>
+        <AdminMonitorReadModelsProvider>
+          <AdminOperationalMetricsHost instructorsCount={1} />
+          <RefreshProbe
+            onReady={(fn) => {
+              refreshAll = fn;
+            }}
+          />
+        </AdminMonitorReadModelsProvider>
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(getByTestId('operational-metrics').textContent).toBe('3001/4'));
+
+    queryLessonBookingReadModelsMock.mockRejectedValue(new Error('offline'));
+    await act(async () => {
+      await refreshAll?.();
+    });
+    expect(getByTestId('operational-metrics').textContent).toBe('3001/4');
+  });
+
+  it('ignores an older answer that arrives after a newer one', async () => {
+    let refreshAll: (() => Promise<void>) | undefined;
+    const answers: Array<(completed: number) => void> = [];
+    queryLessonBookingReadModelsMock.mockImplementation(({ scope }: { scope: string }) =>
+      scope === 'admin_outcome_totals'
+        ? new Promise((resolve) =>
+            answers.push((completed) =>
+              resolve({ ...lessonResult(scope), outcomeTotals: { completed, noShow: 0 } })
+            )
+          )
+        : Promise.resolve(lessonResult(scope))
+    );
+    const { getByTestId } = render(
+      <MemoryRouter>
+        <AdminMonitorReadModelsProvider>
+          <AdminOperationalMetricsHost instructorsCount={1} />
+          <RefreshProbe
+            onReady={(fn) => {
+              refreshAll = fn;
+            }}
+          />
+        </AdminMonitorReadModelsProvider>
+      </MemoryRouter>
+    );
+    await waitFor(() => expect(answers).toHaveLength(1));
+    expect(getByTestId('operational-metrics').textContent).toBe('0/0');
+    await act(async () => {
+      const refreshed = refreshAll?.();
+      answers[1]!(8);
+      await refreshed;
+      answers[0]!(7);
+    });
+    expect(getByTestId('operational-metrics').textContent).toBe('8/0');
   });
 });

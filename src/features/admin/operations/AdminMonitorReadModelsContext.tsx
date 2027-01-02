@@ -19,14 +19,14 @@ export function AdminMonitorReadModelsProvider({
   const refreshAll = useCallback(async () => {
     await Promise.all([
       monitor.lessonsHot.retryList(),
-      monitor.lessonsHistory.retryList(),
+      monitor.lessonOutcomeTotals.refresh(),
       monitor.enrollmentsRoster.refreshList(),
       monitor.enrollmentsPending.refreshList(),
     ]);
   }, [
     monitor.enrollmentsPending,
     monitor.enrollmentsRoster,
-    monitor.lessonsHistory,
+    monitor.lessonOutcomeTotals,
     monitor.lessonsHot,
   ]);
   const registerPlannerRefresh = useCallback((refresh: (() => Promise<void>) | null) => {

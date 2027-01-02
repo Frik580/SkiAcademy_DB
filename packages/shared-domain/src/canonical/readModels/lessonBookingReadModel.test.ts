@@ -355,6 +355,20 @@ describe('lessonBookingReadModel contracts', () => {
     ).toBe(false);
   });
 
+  it('accepts admin_outcome_totals only without other fields', () => {
+    const accepts = (extra: Record<string, unknown>) =>
+      QueryLessonBookingReadModelsInputSchema.safeParse({ scope: 'admin_outcome_totals', ...extra })
+        .success;
+    expect(accepts({})).toBe(true);
+    expect(accepts({ idempotencyKey: 'read:lesson_booking:admin_outcome_totals:start:none' })).toBe(
+      true
+    );
+    expect(accepts({ pageSize: 1 })).toBe(false);
+    expect(accepts({ cursor: 'abc' })).toBe(false);
+    expect(accepts({ bookingId: 'booking_admin_detail_01' })).toBe(false);
+    expect(accepts({ guestActionNonce: 'a', guestActionSignature: 'b' })).toBe(false);
+  });
+
   it('accepts a complete guest status credential only for its guest_single read', () => {
     const status = {
       guestStatusNonce: 'status_nonce_16chars',

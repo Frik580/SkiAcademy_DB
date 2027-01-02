@@ -763,5 +763,7 @@
   "tests/unit/doctor.test.ts": "app-unit",
   "tests/unit/lineEndings.test.ts": "app-unit",
   "tests/unit/contentSecurityPolicy.test.ts": "app-unit",
-  "functions/src/functionsBundle.test.ts": "functions-unit"
+  "functions/src/functionsBundle.test.ts": "functions-unit",
+  "functions/src/canonical/readModels/lessonOutcomeTotals.emulator.test.ts": "canonical-backend",
+  "e2e/admin-operations-totals.spec.ts": "playwright"
 }

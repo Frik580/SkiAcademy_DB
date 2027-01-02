@@ -1,5 +1,6 @@
 import {
   BookingIdSchema,
+  BOOKING_LIFECYCLE_STATUSES,
   ATTENDANCE_IDENTITY_STRATEGY_VERSION,
   attendanceIdFromBookingIdentity,
   CanonicalTimestampSchema,
@@ -83,6 +84,7 @@ import {
   type ReadModelRequestContext,
 } from './readModelRequestContext';
 import { parseIfLive } from './readModelScope';
+import { countLessonOutcomeTotals } from './lessonOutcomeTotals';
 
 export interface LessonBookingReadAuthorizationContext {
   readonly account?: Account;
@@ -1289,12 +1291,8 @@ function isAfterCursor(booking: Booking, cursor: LessonBookingReadModelCursor): 
   return booking.bookingId > cursor.bookingId;
 }
 
-function adminListQuery(
-  firestore: Firestore,
-  cursor: LessonBookingReadModelCursor | undefined
-): Query {
-  let query: Query = firestore
-    .collection('bookings')
+function adminListQuery(bookings: Query, cursor: LessonBookingReadModelCursor | undefined): Query {
+  let query: Query = bookings
     .orderBy('updatedAt.seconds', 'desc')
     .orderBy('updatedAt.nanoseconds', 'desc')
     .orderBy('bookingId', 'asc');
@@ -1306,6 +1304,20 @@ function adminListQuery(
     );
   }
   return query;
+}
+
+/**
+ * Current lessons only. Without the filters every page of the list would also scan
+ * finished lessons, and the number of pages would grow with the whole history.
+ * `isLessonBookingHot` stays the authority: it also compares nanoseconds.
+ */
+function currentBookingsQuery(bookings: Query, now: CanonicalTimestamp): Query {
+  const currentStatuses = BOOKING_LIFECYCLE_STATUSES.filter((lifecycleStatus) =>
+    isLessonBookingHot({ lifecycleStatus, endsAt: now, now })
+  );
+  return bookings
+    .where('lifecycle.status', 'in', currentStatuses)
+    .where('occurrence.interval.endsAt.seconds', '>=', now.seconds);
 }
 
 /** Same membership as course `admin_pending_guest`: guest origin + pending lifecycle. */
@@ -1570,12 +1582,28 @@ export async function queryLessonBookingReadModels(
     };
   }
 
+  if (input.scope === 'admin_outcome_totals') {
+    if (!options.administratorActor) {
+      return { scope: input.scope, items: [], hasMore: false };
+    }
+    return {
+      scope: input.scope,
+      items: [],
+      hasMore: false,
+      outcomeTotals: await countLessonOutcomeTotals(firestore),
+    };
+  }
+
   if (input.scope === 'admin_hot' || input.scope === 'admin_history') {
     const actor = options.administratorActor;
     if (!actor) {
       return { scope: input.scope, items: [], hasMore: false };
     }
-    const snapshot = await adminListQuery(firestore, cursor)
+    const allBookings = firestore.collection('bookings');
+    const snapshot = await adminListQuery(
+      input.scope === 'admin_hot' ? currentBookingsQuery(allBookings, now) : allBookings,
+      cursor
+    )
       .limit(pageSize + 1)
       .get();
     const scannedDocuments = snapshot.docs.slice(0, pageSize);

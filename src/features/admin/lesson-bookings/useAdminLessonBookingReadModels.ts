@@ -65,7 +65,7 @@ export function useAdminLessonBookingReadModels(input: {
   readonly enabled: boolean;
   readonly view: AdminLessonBookingView;
   readonly selectedBookingId?: BookingId;
-  /** Follow every page so lifetime KPIs cannot undercount the first page. */
+  /** Follow every page. Only for a bounded scope: the history is read page by page. */
   readonly drainAll?: boolean;
 }) {
   const { enabled, view, selectedBookingId, drainAll = false } = input;

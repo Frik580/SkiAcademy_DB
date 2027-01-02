@@ -524,6 +524,45 @@ describe('CA-OPS-01 Function fingerprints on git trees', () => {
     }
   }, 60000);
 
+  it('treats the bundler and the stack helper as inputs of every Function', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ca-perf-08-fp-'));
+    try {
+      git(dir, 'init', '-q');
+      const bundler = 'functions/scripts/bundleFunctions.cjs';
+      const stacks = 'functions/src/observability/sourceMappedStacks.ts';
+      const before = commit(dir, {
+        'functions/package.json': '{"name":"f","main":"lib/index.js"}',
+        'functions/src/index.ts':
+          "export const alpha = () => import('./alpha');\nexport const beta = () => import('./beta');\n",
+        'functions/src/alpha.ts': 'export const alpha = 1;\n',
+        'functions/src/beta.ts': 'export const beta = 1;\n',
+      });
+      const bundled = commit(dir, {
+        'functions/package.json': '{"name":"f","main":"lib/bundle/index.js"}',
+        [bundler]: '1;\n',
+        [stacks]: 'export const a = 1;\n',
+      });
+      const handler = commit(dir, { 'functions/src/alpha.ts': 'export const alpha = 2;\n' });
+      const builder = commit(dir, { [bundler]: '2;\n' });
+      const helper = commit(dir, { [stacks]: 'export const a = 2;\n' });
+      const ids = ['alpha', 'beta'];
+      const reader = createGitTreeReader(dir);
+      const fp = (sha: string) => computeFunctionFingerprints({ reader, sha, ids }).functions;
+      const changed = (from: string, to: string) => {
+        const [a, b] = [fp(from), fp(to)];
+        return ids.filter((id) => a[id].hash !== b[id].hash);
+      };
+      // The first bundled release and its rollback replace every Function, later ones do not.
+      expect(changed(before, bundled)).toEqual(ids);
+      expect(changed(bundled, before)).toEqual(ids);
+      expect(changed(bundled, handler)).toEqual(['alpha']);
+      expect(changed(handler, builder)).toEqual(ids);
+      expect(changed(builder, helper)).toEqual(ids);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60000);
+
   it('resolves every Production Function at HEAD of this repository', () => {
     const reader = createGitTreeReader(process.cwd());
     const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();

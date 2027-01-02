@@ -123,6 +123,12 @@ describe('doctor', () => {
       'npm run build:functions',
     ],
     [
+      'a Functions build without the bundle',
+      { missing: ['functions/lib/bundle/index.js'] },
+      'Functions build',
+      'npm run build:functions',
+    ],
+    [
       'no shared-domain build',
       { missing: ['functions/shared-domain/dist/index.js'] },
       'Functions build',

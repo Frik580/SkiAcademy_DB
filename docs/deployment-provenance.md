@@ -26,7 +26,7 @@ These fields do not include secrets, credentials, filesystem paths, usernames, o
 
 Hosting: `vite build` writes `dist/build-info.json` through the build plugin. Vite clears `dist` first, so an older manifest is not reused. Firebase Hosting serves that file with `Cache-Control: no-cache, no-store, must-revalidate`. The SPA rewrite does not replace an existing file.
 
-Functions: `npm run build:functions` writes `functions/src/generated/deploymentProvenance.ts` before `tsc`, then checks that the commit and dirty flag did not change during the compile. The file is gitignored. Every function in that build receives the same `commit_sha` and `commit_dirty` Cloud Run labels. A later selective deploy updates only the functions included in that deploy.
+Functions: `npm run build:functions` writes `functions/src/generated/deploymentProvenance.ts` before `tsc`, then bundles the code into `functions/lib/bundle`, the entry point that Firebase deploys ([CA-PERF-08](performance/ca-perf-08-functions-bundle.md)), and checks that the commit and dirty flag did not change during the build. The Production guard checks the commit in the compiled module and in the bundle. The file is gitignored. Every function in that build receives the same `commit_sha` and `commit_dirty` Cloud Run labels. A later selective deploy updates only the functions included in that deploy.
 
 SHA lookup order:
 

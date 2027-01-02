@@ -762,5 +762,6 @@
   "tests/unit/releaseEnvironment.test.ts": "app-unit",
   "tests/unit/doctor.test.ts": "app-unit",
   "tests/unit/lineEndings.test.ts": "app-unit",
-  "tests/unit/contentSecurityPolicy.test.ts": "app-unit"
+  "tests/unit/contentSecurityPolicy.test.ts": "app-unit",
+  "functions/src/functionsBundle.test.ts": "functions-unit"
 }

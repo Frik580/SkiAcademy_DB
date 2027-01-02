@@ -20,6 +20,7 @@ import {
   readEvidence,
   validatePlan,
   readApproval,
+  verifyBundledProvenance,
   verifyCompiledProvenance,
 } from '../../scripts/productionRelease.mjs';
 import {
@@ -2379,6 +2380,22 @@ it('rejects a different baked SHA even if the approved values occur in a comment
   expect(() =>
     verifyCompiledProvenance(source.replace(sha, 'a'.repeat(40)), compiled, sha)
   ).toThrow('source provenance');
+});
+
+it('accepts only a bundle that carries the approved commit, clean and from the same build', () => {
+  const buildTimestamp = '2026-12-12T01:00:00.000Z';
+  const source = renderFunctionsProvenanceModule({ commitSha: sha, dirty: false, buildTimestamp });
+  const baked = (commit: string, time = buildTimestamp, dirty = 'false') =>
+    `var A={commitSha:"${commit}",buildTimestamp:"${time}",dirty:${dirty}};`;
+  verifyBundledProvenance(source, baked(sha), sha);
+  for (const bundle of [
+    '',
+    baked('a'.repeat(40)),
+    baked(sha, '2026-12-11T01:00:00.000Z'),
+    baked(sha, buildTimestamp, 'true'),
+    baked(sha) + baked('a'.repeat(40)),
+  ])
+    expect(() => verifyBundledProvenance(source, bundle, sha)).toThrow('Functions bundle');
 });
 
 it('checks pinned CREATE invoker calls for the entire 12-function transition without sending requests', async () => {

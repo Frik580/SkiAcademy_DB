@@ -931,6 +931,21 @@ export function verifyCompiledProvenance(source, compiled, sha) {
   );
 }
 
+// Firebase deploys the bundle, so the bundle itself must carry the approved commit.
+export function verifyBundledProvenance(source, bundle, sha) {
+  const buildTimestamp = source.match(/buildTimestamp: '([^']+)'/)?.[1];
+  const baked = [
+    ...bundle.matchAll(/commitSha:"([0-9a-f]{40})",buildTimestamp:"([^"]+)",dirty:(true|false)/g),
+  ];
+  check(
+    baked.length === 1 &&
+      baked[0][1] === sha &&
+      baked[0][2] === buildTimestamp &&
+      baked[0][3] === 'false',
+    'Functions bundle'
+  );
+}
+
 export function checkArtifact(phase, sha) {
   if (phase === 'hosting') {
     const info = parseHostingBuildInfo(json('dist/build-info.json'));
@@ -942,11 +957,9 @@ export function checkArtifact(phase, sha) {
       'Hosting artifact'
     );
   } else {
+    const source = readFileSync('functions/src/generated/deploymentProvenance.ts', 'utf8');
     const compiled = readFileSync('functions/lib/generated/deploymentProvenance.js', 'utf8');
-    verifyCompiledProvenance(
-      readFileSync('functions/src/generated/deploymentProvenance.ts', 'utf8'),
-      compiled,
-      sha
-    );
+    verifyCompiledProvenance(source, compiled, sha);
+    verifyBundledProvenance(source, readFileSync('functions/lib/bundle/functions.js', 'utf8'), sha);
   }
 }

@@ -151,6 +151,7 @@ function buildCheck({ root, exists }) {
     'functions/shared-domain/dist/index.js',
     'functions/src/generated/deploymentProvenance.ts',
     'functions/lib/index.js',
+    'functions/lib/bundle/index.js',
   ].filter((path) => !exists(join(root, path)));
   return missing.length === 0
     ? pass('Functions build', 'present')

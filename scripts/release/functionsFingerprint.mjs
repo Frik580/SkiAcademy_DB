@@ -25,6 +25,9 @@ export const GLOBAL_FILES = [
   'functions/package.json',
   'functions/package-lock.json',
   'functions/tsconfig.json',
+  'functions/scripts/bundleFunctions.cjs',
+  // Runs before the bundle in every Function, outside the imports of index.ts.
+  'functions/src/observability/sourceMappedStacks.ts',
   'functions/shared-domain/package.json',
   'scripts/writeFunctionsProvenance.mjs',
 ];

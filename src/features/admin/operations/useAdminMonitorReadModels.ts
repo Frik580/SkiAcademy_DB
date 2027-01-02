@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useAdminLessonBookingReadModels } from '../lesson-bookings/useAdminLessonBookingReadModels';
+import { useAdminLessonOutcomeTotals } from './useAdminLessonOutcomeTotals';
 import { useAdminCourseEnrollmentReadModels } from '../course-enrollments/useAdminCourseEnrollmentReadModels';
 import {
   mergeAdminBookingMonitorRows,
@@ -12,11 +13,7 @@ export function useAdminMonitorReadModels() {
     view: 'hot',
     drainAll: true,
   });
-  const lessonsHistory = useAdminLessonBookingReadModels({
-    enabled: true,
-    view: 'history',
-    drainAll: true,
-  });
+  const lessonOutcomeTotals = useAdminLessonOutcomeTotals();
   const enrollmentsRoster = useAdminCourseEnrollmentReadModels({ view: 'roster' });
   const enrollmentsPending = useAdminCourseEnrollmentReadModels({ view: 'pending_guest' });
 
@@ -31,7 +28,7 @@ export function useAdminMonitorReadModels() {
   return {
     bookings: activeBookings,
     lessonsHot,
-    lessonsHistory,
+    lessonOutcomeTotals,
     enrollmentsRoster,
     enrollmentsPending,
   };

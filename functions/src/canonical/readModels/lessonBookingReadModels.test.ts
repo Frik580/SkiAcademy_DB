@@ -198,19 +198,24 @@ function createAdminReadFirestore(input: {
     typeof value === 'string' ? value === bookingId : value.includes(String(bookingId));
 
   const bookingsQuery = (
-    filters: ReadonlyArray<{ field: string; value: unknown }> = [],
+    filters: ReadonlyArray<{ field: string; operator: string; value: unknown }> = [],
     cursor?: readonly [number, number, string],
     maximum?: number
   ): Record<string, unknown> => ({
     orderBy: () => bookingsQuery(filters, cursor, maximum),
-    where: (field: string, _operator: string, value: unknown) =>
-      bookingsQuery([...filters, { field, value }], cursor, maximum),
+    where: (field: string, operator: string, value: unknown) =>
+      bookingsQuery([...filters, { field, operator, value }], cursor, maximum),
     startAfter: (seconds: number, nanoseconds: number, id: string) =>
       bookingsQuery(filters, [seconds, nanoseconds, id], maximum),
     limit: (value: number) => bookingsQuery(filters, cursor, value),
     get: async () => {
       const filteredBookings = input.bookings.filter((document) =>
-        filters.every(({ field, value }) => readNested(document.data, field) === value)
+        filters.every(({ field, operator, value }) => {
+          const actual = readNested(document.data, field);
+          if (operator === 'in') return (value as readonly unknown[]).includes(actual);
+          if (operator === '>=') return (actual as number) >= (value as number);
+          return actual === value;
+        })
       );
       const ordered = [...filteredBookings].sort((left, right) => {
         const leftUpdated = readNested(left.data, 'updatedAt') as {
@@ -1144,25 +1149,8 @@ describe('Admin lesson booking read models', () => {
       { administratorActor: adminActor, now: new Date('2026-08-01T10:00:00.000Z') }
     );
     expect(first.items.map((item) => item.bookingId)).toEqual([hot.bookingId]);
-    expect(first.hasMore).toBe(true);
-    const skippedLegacy = await queryLessonBookingReadModels(
-      firestore,
-      { scope: 'admin_hot', pageSize: 1, cursor: first.nextCursor },
-      { administratorActor: adminActor, now: new Date('2026-08-01T10:00:00.000Z') }
-    );
-    expect(skippedLegacy.items).toEqual([]);
-    expect(skippedLegacy.hasMore).toBe(true);
-    const finalHotPage = await queryLessonBookingReadModels(
-      firestore,
-      {
-        scope: 'admin_hot',
-        pageSize: 1,
-        cursor: skippedLegacy.nextCursor,
-      },
-      { administratorActor: adminActor, now: new Date('2026-08-01T10:00:00.000Z') }
-    );
-    expect(finalHotPage.items).toEqual([]);
-    expect(finalHotPage.hasMore).toBe(false);
+    // Legacy and finished records do not add empty pages to the current list.
+    expect(first.hasMore).toBe(false);
 
     const historyResult = await queryLessonBookingReadModels(
       firestore,

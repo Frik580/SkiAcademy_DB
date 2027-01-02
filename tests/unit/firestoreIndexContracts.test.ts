@@ -73,6 +73,20 @@ const assignmentDaysIndex: CompositeIndex = {
 
 const criticalIndexContracts: Array<{ name: string; index: CompositeIndex }> = [
   {
+    name: 'admin current lessons without a scan of the history',
+    index: {
+      collectionGroup: 'bookings',
+      queryScope: 'COLLECTION',
+      fields: [
+        { fieldPath: 'lifecycle.status', order: 'ASCENDING' },
+        { fieldPath: 'updatedAt.seconds', order: 'DESCENDING' },
+        { fieldPath: 'updatedAt.nanoseconds', order: 'DESCENDING' },
+        { fieldPath: 'bookingId', order: 'ASCENDING' },
+        { fieldPath: 'occurrence.interval.endsAt.seconds', order: 'ASCENDING' },
+      ],
+    },
+  },
+  {
     name: 'participant progress history numeric revision pagination',
     index: {
       collectionGroup: 'participant_progress_events',

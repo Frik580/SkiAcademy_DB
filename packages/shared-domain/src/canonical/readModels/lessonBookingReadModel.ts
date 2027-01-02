@@ -50,6 +50,7 @@ export const LESSON_BOOKING_READ_SCOPES = [
   'admin_hot',
   'admin_pending_guest',
   'admin_history',
+  'admin_outcome_totals',
   'admin_detail',
 ] as const;
 export type LessonBookingReadScope = (typeof LESSON_BOOKING_READ_SCOPES)[number];
@@ -565,6 +566,20 @@ export const QueryLessonBookingReadModelsInputSchema = z
       }
     }
     if (
+      input.scope === 'admin_outcome_totals' &&
+      (input.pageSize !== undefined ||
+        input.cursor !== undefined ||
+        input.bookingId !== undefined ||
+        input.guestActionNonce !== undefined ||
+        input.guestActionSignature !== undefined)
+    ) {
+      context.addIssue({
+        code: 'custom',
+        path: ['scope'],
+        message: 'admin_outcome_totals scope takes no other fields',
+      });
+    }
+    if (
       input.scope === 'admin_hot' ||
       input.scope === 'admin_pending_guest' ||
       input.scope === 'admin_history'
@@ -590,12 +605,24 @@ export type QueryLessonBookingReadModelsInput = z.output<
   typeof QueryLessonBookingReadModelsInputSchema
 >;
 
+/** Lifetime count of LIVE lessons by final state. One lesson counts once, whatever its party. */
+export const LessonBookingOutcomeTotalsSchema = z
+  .object({
+    completed: z.number().int().nonnegative(),
+    noShow: z.number().int().nonnegative(),
+  })
+  .strict();
+
+export type LessonBookingOutcomeTotals = z.output<typeof LessonBookingOutcomeTotalsSchema>;
+
 export const QueryLessonBookingReadModelsResultSchema = z
   .object({
     scope: LessonBookingReadScopeSchema,
     items: z.array(LessonBookingReadModelSchema),
     nextCursor: z.string().trim().min(1).max(512).optional(),
     hasMore: z.boolean(),
+    /** `admin_outcome_totals` only. */
+    outcomeTotals: LessonBookingOutcomeTotalsSchema.optional(),
   })
   .strict();
 

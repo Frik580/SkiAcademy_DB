@@ -1,9 +1,4 @@
-import {
-  bookingIsCompletedService,
-  bookingIsNoShowOutcome,
-  bookingOccupiesInstructorSlot,
-  type BookingLifecycleStatus,
-} from '@ski-academy/shared-domain';
+import type { LessonBookingOutcomeTotals } from '@ski-academy/shared-domain';
 import { isCourseBooking } from '../../../domain/availability';
 import type { Booking, BookingStatus } from '../../../types';
 
@@ -12,18 +7,12 @@ import type { Booking, BookingStatus } from '../../../types';
  *
  * Windows (do not mix):
  * - active: current admin_hot operational snapshot (confirmed | pending_cancellation)
- * - completed / no_show / occupied: lifetime lesson bookings in drained
- *   admin_hot ∪ admin_history (hot intentionally excludes completed/no_show)
+ * - completed / no_show / occupied: lifetime lesson bookings, counted by the server
+ *   (`admin_outcome_totals`); the browser never loads the history for them
  *
  * Not today/month/season — those belong to canonical finance overview.
  * Revenue is never derived here.
  */
-export type AdminOperationalLessonRead = {
-  readonly bookingId: string;
-  readonly revision: number;
-  readonly lifecycle: { readonly status: BookingLifecycleStatus };
-};
-
 export interface AdminOperationalOverviewMetrics {
   readonly activeBookings: number;
   readonly completedBookings: number;
@@ -37,26 +26,13 @@ export interface AdminOperationalOverviewMetrics {
 const isSystemBlock = (booking: Pick<Booking, 'userId'>) =>
   Boolean(booking.userId?.startsWith('system_block_'));
 
-export function mergeAdminOperationalLessonReads(
-  items: readonly AdminOperationalLessonRead[]
-): AdminOperationalLessonRead[] {
-  const merged = new Map<string, AdminOperationalLessonRead>();
-  for (const item of items) {
-    const cached = merged.get(item.bookingId);
-    if (!cached || item.revision >= cached.revision) {
-      merged.set(item.bookingId, item);
-    }
-  }
-  return [...merged.values()];
-}
-
 function isHotOperationalStatus(status: BookingStatus): boolean {
   return status === 'confirmed' || status === 'pending_cancellation';
 }
 
 export function computeAdminOperationalOverview(input: {
   readonly hotMonitorRows: readonly Booking[];
-  readonly lessonReadModels: readonly AdminOperationalLessonRead[];
+  readonly outcomeTotals: LessonBookingOutcomeTotals;
   readonly instructorsCount: number;
 }): AdminOperationalOverviewMetrics {
   let activeBookings = 0;
@@ -72,27 +48,12 @@ export function computeAdminOperationalOverview(input: {
     }
   }
 
-  let completedBookings = 0;
-  let noShowBookings = 0;
-  let occupiedBookings = 0;
-  for (const lesson of mergeAdminOperationalLessonReads(input.lessonReadModels)) {
-    const status = lesson.lifecycle.status;
-    if (bookingIsCompletedService(status)) {
-      completedBookings += 1;
-    }
-    if (bookingIsNoShowOutcome(status)) {
-      noShowBookings += 1;
-    }
-    if (bookingOccupiesInstructorSlot(status)) {
-      occupiedBookings += 1;
-    }
-  }
-
+  const { completed, noShow } = input.outcomeTotals;
   return {
     activeBookings,
-    completedBookings,
-    noShowBookings,
-    occupiedBookings,
+    completedBookings: completed,
+    noShowBookings: noShow,
+    occupiedBookings: completed + noShow,
     instructorsCount: input.instructorsCount,
     lessonCount,
     courseEnrollmentCount,

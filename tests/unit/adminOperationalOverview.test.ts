@@ -20,101 +20,35 @@ function hotRow(overrides: Partial<Booking> = {}): Booking {
 }
 
 describe('admin operational lesson metrics — canonical lifecycle', () => {
-  it('13. completed booking not in hot still contributes to completed KPI', () => {
+  it('13–15. shows the server totals and never mixes completed with no_show', () => {
     const metrics = computeAdminOperationalOverview({
       hotMonitorRows: [hotRow()],
-      lessonReadModels: [
-        { bookingId: 'booking_hot_1', revision: 1, lifecycle: { status: 'confirmed' } },
-        { bookingId: 'booking_history_completed', revision: 1, lifecycle: { status: 'completed' } },
-      ],
+      outcomeTotals: { completed: 7, noShow: 2 },
       instructorsCount: 1,
     });
     expect(metrics.activeBookings).toBe(1);
-    expect(metrics.completedBookings).toBe(1);
+    expect(metrics.completedBookings).toBe(7);
+    expect(metrics.noShowBookings).toBe(2);
+    expect(metrics.occupiedBookings).toBe(9);
   });
 
-  it('14. no_show contributes to no_show KPI', () => {
+  it('16–18. does not derive the lifetime totals from the loaded rows', () => {
     const metrics = computeAdminOperationalOverview({
-      hotMonitorRows: [],
-      lessonReadModels: [
-        { bookingId: 'booking_no_show', revision: 1, lifecycle: { status: 'no_show' } },
-      ],
+      hotMonitorRows: [hotRow({ status: 'completed' }), hotRow({ id: '2', status: 'no_show' })],
+      outcomeTotals: { completed: 0, noShow: 0 },
       instructorsCount: 0,
     });
-    expect(metrics.noShowBookings).toBe(1);
-  });
-
-  it('15. no_show is not counted as completed', () => {
-    const metrics = computeAdminOperationalOverview({
-      hotMonitorRows: [],
-      lessonReadModels: [
-        { bookingId: 'booking_no_show', revision: 1, lifecycle: { status: 'no_show' } },
-        { bookingId: 'booking_completed', revision: 1, lifecycle: { status: 'completed' } },
-      ],
-      instructorsCount: 0,
-    });
-    expect(metrics.completedBookings).toBe(1);
-    expect(metrics.noShowBookings).toBe(1);
-    expect(metrics.occupiedBookings).toBe(2);
-  });
-
-  it('16. group booking counts once', () => {
-    const metrics = computeAdminOperationalOverview({
-      hotMonitorRows: [],
-      lessonReadModels: [
-        { bookingId: 'booking_group', revision: 1, lifecycle: { status: 'completed' } },
-      ],
-      instructorsCount: 0,
-    });
-    expect(metrics.completedBookings).toBe(1);
-    expect(metrics.occupiedBookings).toBe(1);
-  });
-
-  it('17. partial first history page cannot stand in for the drained KPI', () => {
-    const firstPage = Array.from({ length: 25 }, (_, index) => ({
-      bookingId: `booking_history_${String(index + 1).padStart(2, '0')}`,
-      revision: 1,
-      lifecycle: { status: 'completed' as const },
-    }));
-    const rest = Array.from({ length: 5 }, (_, index) => ({
-      bookingId: `booking_history_${String(index + 26).padStart(2, '0')}`,
-      revision: 1,
-      lifecycle: { status: 'completed' as const },
-    }));
-    const partial = computeAdminOperationalOverview({
-      hotMonitorRows: [],
-      lessonReadModels: firstPage,
-      instructorsCount: 0,
-    });
-    const full = computeAdminOperationalOverview({
-      hotMonitorRows: [],
-      lessonReadModels: [...firstPage, ...rest],
-      instructorsCount: 0,
-    });
-    expect(partial.completedBookings).toBe(25);
-    expect(full.completedBookings).toBe(30);
-    expect(full.completedBookings).toBeGreaterThan(partial.completedBookings);
-  });
-
-  it('18. duplicate hot/history is not double counted', () => {
-    const metrics = computeAdminOperationalOverview({
-      hotMonitorRows: [hotRow({ id: 'booking_moved', status: 'confirmed' })],
-      lessonReadModels: [
-        { bookingId: 'booking_moved', revision: 1, lifecycle: { status: 'confirmed' } },
-        { bookingId: 'booking_moved', revision: 2, lifecycle: { status: 'completed' } },
-      ],
-      instructorsCount: 1,
-    });
-    expect(metrics.completedBookings).toBe(1);
+    expect(metrics.activeBookings).toBe(0);
+    expect(metrics.completedBookings).toBe(0);
     expect(metrics.noShowBookings).toBe(0);
+    const monitor = readRepoFile('src/features/admin/operations/useAdminMonitorReadModels.ts');
+    expect(monitor).not.toContain("view: 'history'");
   });
 
   it('19–20. revenue authority stays on canonical finance, not booking lifecycle', () => {
     const metrics = computeAdminOperationalOverview({
       hotMonitorRows: [hotRow({ totalPrice: 999_999, status: 'completed' })],
-      lessonReadModels: [
-        { bookingId: 'booking_hot_1', revision: 1, lifecycle: { status: 'completed' } },
-      ],
+      outcomeTotals: { completed: 1, noShow: 0 },
       instructorsCount: 1,
     });
     expect(metrics).not.toHaveProperty('settledPaymentTotalKzt');
@@ -151,7 +85,7 @@ describe('admin operational lesson metrics — canonical lifecycle', () => {
       hotMonitorRows: [
         hotRow({ id: 'enrollment_1', instructorId: 'course_alpine', status: 'completed' }),
       ],
-      lessonReadModels: [],
+      outcomeTotals: { completed: 0, noShow: 0 },
       instructorsCount: 0,
     });
     expect(metrics.courseEnrollmentCount).toBe(1);

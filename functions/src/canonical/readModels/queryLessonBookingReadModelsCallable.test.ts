@@ -75,7 +75,8 @@ function createInstructorPanelFirestore(
 
 function createAdminFirestore(
   role: 'admin' | 'user',
-  lifecycleStatus: 'active' | 'disabled' = 'active'
+  lifecycleStatus: 'active' | 'disabled' = 'active',
+  profile: Record<string, unknown> = {}
 ): Firestore {
   const bookingsQuery = {
     where: () => bookingsQuery,
@@ -92,6 +93,7 @@ function createAdminFirestore(
             get: async () => ({
               exists: true,
               data: () => ({
+                ...profile,
                 role,
                 accountId,
                 lifecycle:
@@ -115,6 +117,7 @@ function createAdminFirestore(
         };
       }
       if (name === 'bookings') return bookingsQuery;
+      if (name === 'instructors') return { select: () => ({ get: async () => ({ docs: [] }) }) };
       throw new Error(`Unexpected collection: ${name}`);
     },
   } as unknown as Firestore;
@@ -214,6 +217,49 @@ describe('queryLessonBookingReadModelsCallable instructor panel contract', () =>
         data: { scope: 'admin_detail', bookingId: 'booking_admin_callable_01' },
       } as CallableRequest<Record<string, unknown>>)
     ).rejects.toMatchObject({ code: 'unauthenticated' });
+  });
+
+  it('returns outcome totals to an active administrator only', async () => {
+    const call = (
+      firestore: Firestore,
+      auth: Record<string, unknown> | undefined,
+      data: Record<string, unknown> = {}
+    ) =>
+      createQueryLessonBookingReadModelsHandler(firestore)({
+        data: { scope: 'admin_outcome_totals', ...data },
+        auth,
+      } as unknown as CallableRequest<Record<string, unknown>>);
+    const auth = { uid: instructorAccountId };
+    await expect(call(createAdminFirestore('admin'), auth)).resolves.toEqual({
+      scope: 'admin_outcome_totals',
+      items: [],
+      hasMore: false,
+      outcomeTotals: { completed: 0, noShow: 0 },
+    });
+    await expect(call(createAdminFirestore('admin'), undefined)).rejects.toMatchObject({
+      code: 'unauthenticated',
+    });
+    for (const firestore of [
+      createAdminFirestore('user'),
+      createAdminFirestore('admin', 'disabled'),
+      createInstructorPanelFirestore(),
+    ]) {
+      await expect(call(firestore, auth)).rejects.toMatchObject({ code: 'permission-denied' });
+    }
+    const revoked = createAdminFirestore('admin', 'active', { adminSessionsRevokedThrough: 100 });
+    await expect(call(revoked, { ...auth, token: { auth_time: 100 } })).rejects.toMatchObject({
+      code: 'unauthenticated',
+      details: { code: 'ADMIN_SESSION_INVALID' },
+    });
+    await expect(call(revoked, { ...auth, token: { auth_time: 101 } })).resolves.toHaveProperty(
+      'outcomeTotals'
+    );
+    await expect(
+      call(createAdminFirestore('admin', 'active', { adminTotpRequired: true }), auth)
+    ).rejects.toMatchObject({ details: { code: 'ADMIN_TOTP_REQUIRED' } });
+    await expect(
+      call(createAdminFirestore('admin'), auth, { bookingId: 'booking_admin_callable_01' })
+    ).rejects.toMatchObject({ code: 'invalid-argument' });
   });
 
   it('denies Admin scopes when the canonical Account is disabled', async () => {

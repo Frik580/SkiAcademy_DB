@@ -200,13 +200,7 @@ describe('T32.9A Admin UX parity behavior', () => {
         lesson({ totalPrice: 25000 }),
         lesson({ id: '2', status: 'pending', totalPrice: 10000, instructorId: 'course_x' }),
       ],
-      lessonReadModels: [
-        {
-          bookingId: 'booking_completed_history',
-          revision: 1,
-          lifecycle: { status: 'completed' },
-        },
-      ],
+      outcomeTotals: { completed: 1, noShow: 0 },
       instructorsCount: 3,
     });
     expect(metrics).not.toHaveProperty('settledPaymentTotalKzt');

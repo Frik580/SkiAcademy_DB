@@ -133,7 +133,7 @@ describe('useAdminLessonBookingReadModels', () => {
     expect(result.current.list.error).toBe('read-failed');
   });
 
-  it('drainAll follows every history page so lifetime KPIs cannot stop at the first page', async () => {
+  it('drainAll follows every page of its scope', async () => {
     queryMock.mockImplementation(async (...args: unknown[]) => {
       const input = args[0] as { scope?: string; cursor?: string } | undefined;
       if (input?.scope !== 'admin_history') {

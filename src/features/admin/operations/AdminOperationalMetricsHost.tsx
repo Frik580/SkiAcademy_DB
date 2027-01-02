@@ -9,20 +9,20 @@ interface AdminOperationalMetricsHostProps {
 
 /**
  * Operations surface owner for active/completed/no-show booking counters.
- * Requires AdminMonitorReadModelsProvider (monitor scopes, fully drained).
+ * Requires AdminMonitorReadModelsProvider (monitor scopes and server totals).
  */
 export function AdminOperationalMetricsHost({
   instructorsCount,
 }: AdminOperationalMetricsHostProps) {
-  const { bookings, lessonsHot, lessonsHistory } = useSharedAdminMonitorReadModels();
+  const { bookings, lessonOutcomeTotals } = useSharedAdminMonitorReadModels();
   const metrics = useMemo(
     () =>
       computeAdminOperationalOverview({
         hotMonitorRows: bookings,
-        lessonReadModels: [...lessonsHot.list.items, ...lessonsHistory.list.items],
+        outcomeTotals: lessonOutcomeTotals.totals,
         instructorsCount,
       }),
-    [bookings, instructorsCount, lessonsHistory.list.items, lessonsHot.list.items]
+    [bookings, instructorsCount, lessonOutcomeTotals.totals]
   );
 
   return (
